@@ -8,9 +8,9 @@ from datetime import datetime, timedelta, timezone
 
 from f1sim.data import Race
 from f1sim.tyres import (
-    AFTER_FINISH, FEW_COMPOUND, LAP_ONE, NO_TIME, NOT_DRY, OUTLIER, PIT_IN, PIT_OUT,
+    AFTER_FINISH, FEW_COMPOUND, HELD_OUT, LAP_ONE, NO_TIME, NOT_DRY, OUTLIER, PIT_IN, PIT_OUT,
     RED_FLAG, SAFETY_CAR, SLOW, STINT_PROBLEM, _parse_time, assumed_fuel_per_lap,
-    clean_laps, fit_tyre_model, main, sc_laps,
+    clean_laps, fit_tyre_model, main, neutral_laps, sc_laps,
 )
 
 START = datetime(2024, 9, 1, 13, 3, tzinfo=timezone.utc)
@@ -299,6 +299,16 @@ class SafetyCars(unittest.TestCase):
         self.assertIn(13, laps_2)
         laps_1 = {r["lap_number"] for r in rows if r["driver_number"] == 1}
         self.assertEqual({10, 11, 12, 13} - laps_1, {11, 12})
+        # neutral_laps gives the same laps per driver.
+        self.assertEqual(neutral_laps(race, 2), {10, 11, 12})
+        self.assertEqual(neutral_laps(race, 1), {11, 12})
+
+    def test_neutral_laps_without_times(self):
+        rc = [{"category": "SafetyCar", "lap_number": 10, "message": "SAFETY CAR DEPLOYED"},
+              {"category": "SafetyCar", "lap_number": 12, "message": "SAFETY CAR IN THIS LAP"}]
+        race = make_race(self.plans(), race_control=rc)
+        self.assertEqual(neutral_laps(race, 1), {10, 11, 12, 13})
+        self.assertEqual(neutral_laps(make_race(self.plans()), 1), set())
 
     def test_unmatched_end_is_warned(self):
         rc = [{"category": "SafetyCar", "lap_number": 12,
@@ -333,6 +343,24 @@ class FuelFallback(unittest.TestCase):
 
     def test_assumed_fuel_value(self):
         self.assertAlmostEqual(assumed_fuel_per_lap(50), 3.3 / 50)
+
+
+class HoldOut(unittest.TestCase):
+    def test_exclude_drivers(self):
+        race = make_race(standard_plans())
+        full = fit_tyre_model(race)
+        model = fit_tyre_model(race, exclude_drivers={1, 2})
+        self.assertNotIn(1, model.driver_pace)
+        self.assertNotIn(2, model.driver_pace)
+        self.assertEqual(set(model.driver_pace), set(full.driver_pace) - {1, 2})
+        rows, _ = clean_laps(race)
+        held = sum(r["driver_number"] in (1, 2) for r in rows)
+        self.assertEqual(model.excluded[HELD_OUT], held)
+        self.assertEqual(model.laps_used + sum(model.excluded.values()), len(race.laps))
+        for c in ("SOFT", "MEDIUM", "HARD"):
+            self.assertAlmostEqual(model.compounds[c].deg_per_lap, TRUTH["deg"][c], delta=0.015)
+        self.assertNotIn(HELD_OUT, full.excluded)
+        self.assertEqual(fit_tyre_model(race, exclude_drivers=()).driver_pace, full.driver_pace)
 
 
 class Flags(unittest.TestCase):

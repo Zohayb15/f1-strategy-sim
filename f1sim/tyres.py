@@ -70,11 +70,13 @@ DUPLICATE = "duplicate lap row"
 STINT_PROBLEM = "no stint, or stints overlap"
 NOT_DRY = "wet, intermediate or unknown compound"
 SLOW = f"slow lap (> {SLOW_LAP_FACTOR - 1:.0%} over driver's median)"
+HELD_OUT = "driver held out of the fit"
 FEW_COMPOUND = f"compound with < {MIN_COMPOUND_LAPS} clean laps"
 FEW_DRIVER = f"driver with < {MIN_DRIVER_LAPS} clean laps"
 OUTLIER = f"residual outlier (> {OUTLIER_MADS:g} MADs)"
 REASONS = (AFTER_FINISH, LAP_ONE, NO_TIME, RED_FLAG, SAFETY_CAR, PIT_IN, PIT_OUT,
-           DUPLICATE, STINT_PROBLEM, NOT_DRY, SLOW, FEW_COMPOUND, FEW_DRIVER, OUTLIER)
+           DUPLICATE, STINT_PROBLEM, NOT_DRY, SLOW, HELD_OUT, FEW_COMPOUND, FEW_DRIVER,
+           OUTLIER)
 
 
 # --------------------------------------------------------------------------
@@ -173,6 +175,35 @@ def sc_laps(race: Race, include_restart: bool = False) -> set[int]:
     laps: set[int] = set()
     for p in _neutral_periods(race)[0]:
         laps.update(range(p.start_lap, p.end_lap + 1 + (1 if include_restart else 0)))
+    return laps
+
+
+def neutral_laps(race: Race, driver_number: int) -> set[int]:
+    """One driver's own lap numbers that ran under a safety car, VSC or red
+    flag, plus the restart lap after each period.
+
+    The same rule ``clean_laps`` uses: the leader's lap count from race
+    control, and the clock (a lap that overlaps a period in time, and the
+    first lap that starts after it ends), which catches lapped cars whose own
+    lap numbers lag the leader's.
+    """
+    periods, _ = _neutral_periods(race)
+    laps = sc_laps(race, include_restart=True)
+    timed = [(_parse_time(lap.get("date_start")), lap) for lap in race.laps_for(driver_number)]
+    for p in periods:
+        if p.start_time is None:
+            continue
+        p_end = p.end_time if p.end_time is not None else math.inf
+        restart_found = False
+        for t0, lap in timed:
+            if t0 is None or lap.get("lap_number") is None:
+                continue
+            dur = lap.get("lap_duration") or 0.0
+            if t0 <= p_end and t0 + dur >= p.start_time:
+                laps.add(lap["lap_number"])
+            elif t0 > p_end and not restart_found:
+                laps.add(lap["lap_number"])
+                restart_found = True
     return laps
 
 
@@ -535,9 +566,19 @@ def assumed_fuel_per_lap(total_laps: int) -> float:
     return FUEL_SECONDS_PER_KG * FUEL_KG_PER_RACE / max(total_laps, 1)
 
 
-def fit_tyre_model(race: Race) -> TyreModel:
-    """Fit the tyre model for one race. Raises ValueError if nothing can be fitted."""
+def fit_tyre_model(race: Race, exclude_drivers=()) -> TyreModel:
+    """Fit the tyre model for one race. Raises ValueError if nothing can be fitted.
+
+    ``exclude_drivers``: driver numbers whose laps are left out of the fit (for
+    a holdout test). Their clean laps are counted under ``HELD_OUT`` and they
+    get no ``driver_pace``.
+    """
     rows, excluded = clean_laps(race)
+    held = set(exclude_drivers)
+    if held:
+        kept = [r for r in rows if r["driver_number"] not in held]
+        excluded[HELD_OUT] += len(rows) - len(kept)
+        rows = kept
     warnings = list(_neutral_periods(race)[1])
     before: dict[str, list[dict]] = {}
     for r in rows:
