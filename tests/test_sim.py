@@ -125,6 +125,17 @@ class RealStrategy(unittest.TestCase):
         self.assertEqual(s, Strategy(["MEDIUM", "HARD"], [20]))
         self.assertTrue(any("treated as one stint" in n for n in notes))
 
+    def test_stint_starting_a_lap_early(self):
+        # Like Montreal, Melbourne and Monaco: the stint data starts the new
+        # tyre on the in-lap; the pit record and the out-lap are a lap later.
+        race = make_race({1: (80.0, [("MEDIUM", 15, 0), ("HARD", 25, 0)])})
+        race.stints[0]["lap_end"] = 14
+        race.stints[1]["lap_start"] = 15
+        notes = []
+        self.assertEqual(real_strategy(race, 1, notes=notes).pit_laps, (15,))
+        self.assertTrue(any("starts the new tyre on lap 15" in n for n in notes))
+        self.assertFalse(any("no tyre change" in n for n in notes))
+
     def test_missing_age_and_stop_without_tyre_change(self):
         race = make_race({1: (80.0, [("MEDIUM", 15, 0), ("HARD", 25, 0)])})
         race.stints[1]["tyre_age_at_start"] = None

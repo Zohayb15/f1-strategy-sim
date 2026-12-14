@@ -425,6 +425,13 @@ def real_strategy(race: Race, driver_number: int, laps: int | None = None,
                              "stint starts on its own start lap.")
             pit = start - 1
             stopped = pit in pit_rows or start in out_laps
+            if not stopped and start in pit_rows and (start + 1) in out_laps:
+                # The stint data starts the new tyre one lap early: the pit
+                # record and the pit-out lap agree the stop was a lap later.
+                notes.append(f"{who}: stint data starts the new tyre on lap {start}, but the "
+                             f"pit stop is on lap {start} (out-lap {start + 1}); the stop is "
+                             f"taken on lap {start}.")
+                pit, stopped = start, True
             if not stopped and compound == compounds[-1]:
                 notes.append(f"{who}: stint split on lap {start} with no pit stop and the same "
                              "compound; treated as one stint.")
