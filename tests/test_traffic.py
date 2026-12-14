@@ -10,18 +10,21 @@ from f1sim.data import Race
 from f1sim.sim import Strategy, real_strategy
 from f1sim.tyres import fit_tyre_model
 from f1sim.traffic import (
-    DIRTY_AIR_GAP, ENCOUNTER_GAP, MEASURED_PARAMS, MIN_CIRCUIT_PASSES, CircuitPassing, Field,
-    Ghost, GhostField, TrafficParams, UserPlan, _logistic, check_race, code_block,
-    first_difference, fit_params, lap_crossings, main, measure_race, pit_laps_of, what_if,
+    BLUE_GAP, COVER_GAP, DIRTY_AIR_GAP, DRS_SPLIT, ENCOUNTER_GAP, MEASURED_PARAMS,
+    MIN_CIRCUIT_PASSES, MIN_RACE_BLUE_LAPS, CircuitPassing, CoverRow, Encounter, Field, Ghost,
+    GhostField, RaceMeasure, TrafficParams, UserPlan, _fit_logit, _logistic, _measure_blue,
+    _measure_covers, check_race, code_block, cover_loro, covered_ghost, first_difference,
+    fit_covers, fit_params, format_loro, lap_crossings, main, measure_race, pass_loro,
+    pit_laps_of, what_if,
 )
 from tests.test_compare import named
 from tests.test_tyres import iso, make_race, standard_plans
 
 
-def params(pass_a=-30.0, pass_b=1.0, dirty=0.0, follow=0.5, circuits=None):
+def params(pass_a=-30.0, pass_b=1.0, dirty=0.0, follow=0.5, circuits=None, **extra):
     """Traffic numbers for tests: pass_a -30 never passes, +30 always does."""
     return TrafficParams(dirty, 0.0, 2, follow, 10, pass_a, 0.0, pass_b, 0.0, 100, 10, 2,
-                         "2024", circuits or {})
+                         "2024", circuits or {}, **extra)
 
 
 def ghost(number, ends, pits=(), pace=None, classified=True):
@@ -30,10 +33,31 @@ def ghost(number, ends, pits=(), pace=None, classified=True):
     return Ghost(number, f"G{number}", dict(ends), set(pits), pred, max(ends), classified)
 
 
-def plan(free, anchor_lap=1, anchor_time=0.0, pits=(), neutral=(), stops=()):
+def plan(free, anchor_lap=1, anchor_time=0.0, pits=(), neutral=(), stops=(), ages=None,
+         real_stops=()):
     laps = max(free)
     return UserPlan(99, anchor_lap, anchor_time, laps, dict(free), dict(free), set(pits),
-                    set(neutral), tuple(stops))
+                    set(neutral), tuple(stops), dict(ages or {}), frozenset(real_stops))
+
+
+def hand_field(ends, residual=None, ins=None, tyres=None, neutral=None):
+    """A ``Field`` from end-of-lap times {driver: {lap: s}}, with no race or
+    model behind it: enough for the blue-flag and cover measures."""
+    f = Field.__new__(Field)
+    f.cross = {d: dict(e) for d, e in ends.items()}
+    f.drivers = sorted(f.cross)
+    f.order = {}
+    for d, e in f.cross.items():
+        for n, t in e.items():
+            f.order.setdefault(n, []).append((t, d))
+    for rows in f.order.values():
+        rows.sort()
+    f.residual = dict(residual or {})
+    f.ins = {d: set((ins or {}).get(d, ())) for d in f.drivers}
+    f.outs = {d: {n + 1 for n in f.ins[d]} for d in f.drivers}
+    f.neutral = {d: set((neutral or {}).get(d, ())) for d in f.drivers}
+    f.tyres = {d: dict((tyres or {}).get(d, {})) for d in f.drivers}
+    return f
 
 
 def tiny_race():
@@ -134,6 +158,13 @@ class Params(unittest.TestCase):
         space = {"TrafficParams": TrafficParams, "CircuitPassing": CircuitPassing}
         exec(code_block(p, "today"), space)
         self.assertEqual(space["MEASURED_PARAMS"], p)
+        p = params(pass_a=-2.5, pass_b=1.4, pass_age=0.05, pass_age_stderr=0.004,
+                   pass_close=1.6, pass_close_stderr=0.05, blue_leader=0.15,
+                   blue_leader_stderr=0.07, blue_leader_laps=150, blue_lapped=1.5,
+                   blue_lapped_stderr=0.1, blue_lapped_laps=110, blue_races=14,
+                   cover_ahead=(0.1, 0.2, 0.3), cover_behind=(0.05, 0.1, 0.0), cover_events=900)
+        exec(code_block(p, "today"), space)
+        self.assertEqual(space["MEASURED_PARAMS"], p)
 
     def test_measured_numbers_make_sense(self):
         p = MEASURED_PARAMS
@@ -143,6 +174,9 @@ class Params(unittest.TestCase):
         self.assertLess(p.pass_chance(0.0, "Monza"), p.pass_chance(1.0, "Monza"))
         # Monte Carlo has too few passes, so it falls back to all circuits.
         self.assertEqual(p.intercept("Monte Carlo")[0], p.pass_a)
+        self.assertGreater(p.blue_lapped, 0)
+        self.assertEqual(len(p.cover_ahead), 3)
+        self.assertTrue(all(0.0 <= x <= 1.0 for x in p.cover_ahead + p.cover_behind))
 
 
 class GhostRuns(unittest.TestCase):
@@ -221,6 +255,175 @@ class GhostRuns(unittest.TestCase):
         self.assertEqual(field.finish_position(3, 275.0, {2: 10.0}), 1)
 
 
+class PassTerms(unittest.TestCase):
+    def test_features_and_chance(self):
+        e = Encounter(1, 2, 5, 0.3, 0.8, True, 6.0)
+        self.assertEqual(e.features(()), [1.0, 0.8])
+        self.assertEqual(e.features(("age", "close")), [1.0, 0.8, 6.0, 1.0])
+        far = Encounter(1, 2, 5, DRS_SPLIT, 0.8, False, -2.0)
+        self.assertEqual(far.features(("close",)), [1.0, 0.8, 0.0])
+        p = params(pass_a=-2.0, pass_b=1.0, pass_age=0.1, pass_close=1.0)
+        self.assertAlmostEqual(p.pass_chance(2.0), 0.5)
+        self.assertAlmostEqual(p.pass_chance(1.0, age_diff=0.0, close=True), 0.5)
+        self.assertAlmostEqual(p.pass_chance(0.0, age_diff=20.0), 0.5)
+
+    def test_fit_logit_recovers_three_terms_and_an_offset(self):
+        rng = random.Random(5)
+        xs = [[1.0, rng.uniform(-2, 4), rng.uniform(-10, 10)] for _ in range(6000)]
+        truth = (-2.0, 1.2, 0.15)
+        ys = [rng.random() < 1 / (1 + 2.718281828 ** -sum(c * v for c, v in zip(truth, x)))
+              for x in xs]
+        coef, errs = _fit_logit(xs, ys)
+        for c, t, e in zip(coef, truth, errs):
+            self.assertAlmostEqual(c, t, delta=4 * e)
+        # The same with the slopes held as an offset: only the intercept is fitted.
+        offsets = [1.2 * x[1] + 0.15 * x[2] for x in xs]
+        (a,), _ = _fit_logit([[1.0]] * len(xs), ys, offsets)
+        self.assertAlmostEqual(a, -2.0, delta=0.1)
+        # Two terms reproduce the old two-parameter fit.
+        a2, b2, _, _ = _logistic([x[1] for x in xs], ys)
+        coef2, _ = _fit_logit([x[:2] for x in xs], ys)
+        self.assertAlmostEqual(coef2[0], a2, places=6)
+        self.assertAlmostEqual(coef2[1], b2, places=6)
+
+    def test_ghost_on_older_tyres_is_easier_to_pass(self):
+        """Your car 0.5 s behind a ghost on lap 2; only the tyre-age term differs."""
+        slow = ghost(1, {1: 99.5, 2: 190.0, 3: 280.0}, pace=89.0)
+        slow.ages.update({2: 30, 3: 31})
+        user = plan({2: 89.0, 3: 89.0}, anchor_time=100.0, ages={2: 5, 3: 6})
+        p = params(pass_a=0.0, pass_b=0.0, pass_age=-30.0)     # older leader: never by
+        run = GhostField.from_ghosts([slow], p).run(user, random.Random(1))
+        self.assertEqual(run.passes, 0)
+        p = params(pass_a=0.0, pass_b=0.0, pass_age=30.0)
+        run = GhostField.from_ghosts([slow], p).run(user, random.Random(1))
+        self.assertEqual(run.passes, 1)
+
+
+class BlueFlags(unittest.TestCase):
+    def test_lapping_and_being_lapped_cost_time(self):
+        p = params(blue_leader=0.3, blue_lapped=1.5)
+        # A car a lap down crossed the line (into its lap 1) 0.5 s before your lap 2 starts.
+        backmarker = ghost(5, {0: 99.5, 1: 199.5, 2: 299.5})
+        user = plan({2: 90.0, 3: 90.0}, anchor_time=100.0)
+        run = GhostField.from_ghosts([backmarker], p, blue_flags=True).run(user, random.Random(1))
+        self.assertAlmostEqual(run.lap_times[2], 90.3)
+        self.assertAlmostEqual(run.lost, 0.3)
+        off = GhostField.from_ghosts([backmarker], p, blue_flags=False).run(user, random.Random(1))
+        self.assertAlmostEqual(off.lap_times[2], 90.0)
+        default = GhostField.from_ghosts([backmarker], p).run(user, random.Random(1))
+        self.assertAlmostEqual(default.lap_times[2], 90.0)     # off by default
+        # A car a lap up 0.5 s behind you at the line that gets by in the lap.
+        leader = ghost(6, {1: 10.0, 2: 100.5, 3: 185.0, 4: 270.0})
+        run = GhostField.from_ghosts([leader], p, blue_flags=True).run(user, random.Random(1))
+        self.assertAlmostEqual(run.lap_times[2], 91.5)
+        # One that does not get by in the lap costs nothing.
+        slow = ghost(6, {1: 10.0, 2: 100.5, 3: 195.0, 4: 290.0})
+        run = GhostField.from_ghosts([slow], p, blue_flags=True).run(user, random.Random(1))
+        self.assertAlmostEqual(run.lap_times[2], 90.0)
+
+    def test_measure_blue(self):
+        # Car 1 (fast) starts lap 3 0.5 s behind car 2, which is starting its lap 2.
+        ends = {1: {1: 80.0, 2: 160.0, 3: 240.0, 4: 320.0},
+                2: {1: 159.5, 2: 249.5, 3: 339.5}}
+        f = hand_field(ends, residual={(1, 3): 0.4, (1, 2): 0.0, (1, 4): 0.1,
+                                       (2, 2): 1.6, (2, 3): 0.0})
+        leader, lapped = _measure_blue(f)
+        # Free air: (1, 2) 0.0, (1, 4) 0.1, (2, 3) 0.0 -> mean 1/30.
+        self.assertEqual(len(leader), 1)
+        self.assertAlmostEqual(leader[0], 0.4 - 0.1 / 3)
+        # Car 2's lap 2 starts at 159.5; car 1 (a lap up) starts lap 3 at 160.0, done at 240.
+        self.assertEqual(len(lapped), 1)
+        self.assertAlmostEqual(lapped[0], 1.6 - 0.1 / 3)
+        self.assertLess(0.5, BLUE_GAP)
+
+    def test_races_need_enough_blue_laps(self):
+        m = RaceMeasure("R", 2024, "X", [], [], [], [0.2] * MIN_RACE_BLUE_LAPS,
+                        [1.0] * (MIN_RACE_BLUE_LAPS - 1))
+        self.assertAlmostEqual(m.blue("leader")[0], 0.2)
+        self.assertIsNone(m.blue("lapped"))
+
+
+class Covers(unittest.TestCase):
+    def cover_ghost(self, number=1, offset=0.0):
+        """A ghost on 90 s laps that really pits on lap 6 (in-lap 6, out-lap 7,
+        each 10 s slower), from age 0 on HARD; the model's lap: 90 + 0.1 s per
+        lap of tyre age on MEDIUM, 90.5 + 0.05 per lap on HARD."""
+        laps = {1: 90.0, 2: 90.0, 3: 90.0, 4: 90.0, 5: 90.0, 6: 100.0, 7: 100.0,
+                8: 90.0, 9: 90.0, 10: 90.0}
+        ends, t = {}, offset
+        for n in sorted(laps):
+            t += laps[n]
+            ends[n] = t
+        g = ghost(number, ends, pits={6, 7})
+        model = {"MEDIUM": lambda age: 90.0 + 0.1 * age, "HARD": lambda age: 90.5 + 0.05 * age}
+        g.ages.update({n: (10 + n if n <= 6 else n - 7) for n in ends})
+        g.pred.update({n: model["MEDIUM" if n <= 6 else "HARD"](g.ages[n]) for n in ends})
+        g.ins = (6,)
+        g.next_tyre.update({6: ("HARD", 0)})
+        g.lap_time = lambda compound, age, lap: model[compound](age)
+        return g
+
+    def test_covered_ghost_moves_the_stop(self):
+        g = self.cover_ghost()
+        c = covered_ghost(g, 3)
+        self.assertEqual(c.pits, {3, 4})
+        self.assertEqual(c.ins, (3,))
+        self.assertEqual(c.cross[2], g.cross[2])
+        # In-lap 3: its real lap plus the in-lap loss it really had (100 - pred 6).
+        e_in = 100.0 - g.pred[6]
+        self.assertAlmostEqual(c.cross[3] - c.cross[2], 90.0 + e_in)
+        # Lap 5: on HARD at age 1 instead of MEDIUM at 15.
+        self.assertAlmostEqual(c.pred[5], 90.55)
+        self.assertEqual(c.ages[5], 1)
+        self.assertAlmostEqual((c.cross[5] - c.cross[4]) - (g.cross[5] - g.cross[4]),
+                               90.55 - g.pred[5])
+        # Lap 6 is no longer an in-lap: the model's HARD lap at age 2.
+        self.assertAlmostEqual(c.cross[6] - c.cross[5], 90.6)
+        # Later laps keep their real times plus the older tyre (3 laps older).
+        self.assertAlmostEqual((c.cross[9] - c.cross[8]) - (g.cross[9] - g.cross[8]), 0.15)
+        self.assertIsNone(covered_ghost(g, 5))      # the stop is already on the next lap
+        self.assertIsNone(covered_ghost(g, 8))      # no stop left
+        g.neutral = frozenset({3})
+        self.assertIsNone(covered_ghost(g, 3))
+
+    def test_a_close_ghost_covers_a_stop_you_did_not_really_make(self):
+        g = self.cover_ghost(offset=-1.0)           # 1 s ahead of you at every line
+        user = plan({n: 90.0 for n in range(2, 11)}, anchor_time=90.0, pits={2, 3}, stops=(2,))
+        user.free[2] = user.free[3] = 100.0
+        sure = params(cover_ahead=(1.0, 1.0, 1.0), cover_behind=(1.0, 1.0, 1.0))
+        run = GhostField.from_ghosts([g], sure).run(user, random.Random(1))
+        self.assertEqual(run.covers, 1)
+        self.assertLess(abs(g.cross[1] - user.anchor_time), COVER_GAP)
+        real = plan({n: 90.0 for n in range(2, 11)}, anchor_time=90.0, pits={2, 3}, stops=(2,),
+                    real_stops=(2,))
+        self.assertEqual(GhostField.from_ghosts([g], sure).run(real, random.Random(1)).covers, 0)
+        self.assertEqual(GhostField.from_ghosts([g], sure, covers=False)
+                         .run(user, random.Random(1)).covers, 0)
+        never = params(cover_ahead=(0.0, 0.0, 0.0), cover_behind=(0.0, 0.0, 0.0))
+        self.assertEqual(GhostField.from_ghosts([g], never).run(user, random.Random(1)).covers, 0)
+
+    def test_measure_covers_and_fit(self):
+        # Three cars 1 s apart on 90 s laps; car 2 (middle) pits on lap 3; car 1 (ahead of
+        # it) pits on lap 4, car 3 (behind) on lap 9.
+        ends = {d: {n: 90.0 * n + d for n in range(0, 12)} for d in (1, 2, 3)}
+        tyres = {d: {n: ("MEDIUM", n) for n in range(0, 12)} for d in (1, 2, 3)}
+        f = hand_field(ends, ins={1: {4}, 2: {3}, 3: {9}}, tyres=tyres)
+        rows = _measure_covers(f)
+        lap3 = [r for r in rows if r.age == 3]
+        self.assertEqual(sorted((r.side, r.covered) for r in lap3),
+                         [("ahead", True), ("behind", False)])
+        self.assertTrue(all(abs(r.gap - 1.0) < 1e-9 for r in lap3))
+        self.assertTrue(all(r.side == "none" for r in rows if r.age != 3))
+        self.assertLess(1.0, COVER_GAP)
+        # (r - b) / (1 - b): 3 of 4 close cars against 1 of 4 others.
+        cover = [CoverRow("ahead", 5, 1.0, x) for x in (True, True, True, False)] + \
+            [CoverRow("none", 5, None, x) for x in (True, False, False, False)]
+        ahead, behind, events = fit_covers(cover)
+        self.assertAlmostEqual(ahead[0], (0.75 - 0.25) / 0.75)
+        self.assertEqual(behind, (0.0, 0.0, 0.0))
+        self.assertEqual(events, 4)
+
+
 class Strategies(unittest.TestCase):
     def test_first_difference(self):
         a = Strategy(["MEDIUM", "HARD"], [15])
@@ -253,6 +456,21 @@ class SyntheticRace(unittest.TestCase):
         p = fit_params([m, m])   # the same race twice: only the plumbing is tested
         self.assertEqual(p.races, 2)
         self.assertEqual(p.chances, 2 * len(m.encounters))
+        plain = fit_params([m, m], ())
+        self.assertEqual((plain.pass_age, plain.pass_close), (0.0, 0.0))
+        self.assertTrue(m.covers)
+        for r in m.covers:
+            self.assertIn(r.side, ("ahead", "behind", "none"))
+
+    def test_leave_one_race_out(self):
+        m = measure_race(self.race, self.model)
+        loss, n = pass_loro([m, m], ())
+        self.assertEqual(n, 2 * len(m.encounters))
+        self.assertTrue(0 < loss < 5)
+        a, b, rows = cover_loro([m, m])
+        self.assertEqual(rows, 2 * len(m.covers))
+        self.assertTrue(a > 0 and b > 0)
+        self.assertIn("Leave-one-race-out", format_loro([m, m]))
 
     def test_what_if_runs_both_strategies(self):
         real = real_strategy(self.race, 1)
@@ -264,6 +482,17 @@ class SyntheticRace(unittest.TestCase):
         self.assertEqual(sum(w.yours.positions().values()), 5)
         with self.assertRaises(ValueError):
             what_if(self.race, self.model, 1, real, params(), runs=2)
+
+    def test_what_if_switches(self):
+        real = real_strategy(self.race, 1)
+        later = Strategy(real.compounds, [p + 2 for p in real.pit_laps])
+        sure = params(pass_a=-2.0, cover_ahead=(1.0, 1.0, 1.0), cover_behind=(1.0, 1.0, 1.0),
+                      blue_leader=0.5, blue_lapped=1.0)
+        on = what_if(self.race, self.model, 1, later, sure, runs=3)
+        off = what_if(self.race, self.model, 1, later, sure, runs=3, covers=False,
+                      blue_flags=False)
+        self.assertTrue(all(r.covers == 0 for r in off.yours.runs))
+        self.assertTrue(all(r.covers == 0 for r in on.real.runs))   # real stops: no covers
 
     def test_check_race_rows(self):
         c = check_race(self.race, params(pass_a=-2.0), runs=3)
