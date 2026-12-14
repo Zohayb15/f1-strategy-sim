@@ -4,7 +4,7 @@ What if a team had pitted five laps later? Picked hard tyres instead of mediums?
 
 This project replays real Formula 1 races lap by lap and lets you test a different strategy against what actually happened.
 
-> **Status:** early work in progress. The data loader, the tyre model, the race simulator and the compare command work; the optimizer is next.
+> **Status:** early work in progress. The data loader, the tyre model, the race simulator, the compare command and the optimizer work; safety cars are next.
 
 ## What it will do
 
@@ -27,7 +27,7 @@ Later:
 | Tyre model | Fits how much slower each compound gets per lap, from the real lap times. |
 | Race simulator | Rebuilds a race from a strategy: lap times, pit losses, total time. |
 | Compare | Simulates your strategy and the real one for a driver, and gives the difference with a +- range. |
-| Optimizer | Tries the possible strategies and ranks them. |
+| Optimizer | Tries every strategy inside stated limits (1 to 3 stops, two dry compounds, stint lengths the race supports), ranks them exactly and explains why the best wins. |
 
 ## Data
 
@@ -238,6 +238,85 @@ c = compare_strategies(sim, 16, real_strategy(race, 16), mine)
 c.delta, c.delta_stderr, c.too_close_to_call   # seconds, seconds, bool
 ```
 
+### Find the best strategy
+
+Give a race and a driver, and it tries every strategy inside the limits it prints, ranks them and explains why the best one wins:
+
+```bash
+python -m f1sim.optimize 2024 Monza LEC
+```
+
+```
+Strategy optimizer: LEC Charles LECLERC (#16), Monza 2024, 53 laps
+...
+Limits:
+  Stops: 1 to 3 (--max-stops); at least two different dry compounds; new tyres every stint
+  Compounds: MEDIUM, HARD (SOFT not fitted: too few clean laps)
+  Shortest stint: 5 laps (--min-stint)
+  Longest stint: the oldest tyre age on a clean lap at this race, plus 1 lap, plus --stretch 0:
+    MEDIUM   21 laps (oldest clean lap: age 20, OCO)
+    HARD     43 laps (oldest clean lap: age 42, RIC)
+  Pit loss: 26.00 s per stop (median of 29 green-flag stops at this race)
+  Searched 75,300 strategies (1 stop 24, 2 stops 2,448, 3 stops 72,828),
+  every one costed exactly, in 0.1 s
+
+Top 10 compound orders, the best pit laps of each. "Pits within window": the in-laps
+that keep that order within 1 s of its own best (each stop on its own; --all lists every one).
+Rank  Strategy                        Stops    Total s   Gap s  +- s  Pits within window
+   1  MEDIUM 21 HARD                      1    4479.62    0.00      -  20-21
+  =1  HARD 32 MEDIUM                      1    4479.62    0.00    0.0* 32-33
+   3  MEDIUM 15 HARD 34 HARD              2    4491.95   12.33    1.8  10-21, 29-39
+  =3  HARD 19 MEDIUM 34 HARD              2    4491.95   12.33    1.8  14-24, 29-39
+...
+Best for each number of stops:
+  1 stop   MEDIUM 21 HARD                    4479.62  best overall
+  2 stops  MEDIUM 15 HARD 34 HARD            4491.95  +12.3 s (+- 1.8 s)
+  3 stops  MEDIUM 10 HARD 24 HARD 38 HARD    4511.22  +31.6 s (+- 2.8 s)
+Note: the best strategy's MEDIUM stint is at its 21-lap cap, so the cap may be what sets
+its length. The model has no evidence past that tyre age; --stretch N shows what it would
+pick without the cap.
+
+Real strategy: MEDIUM 15 HARD, 4483.86 s simulated
+  Rank 13 of 75,300 strategies.
+  4.2 s slower than the best (+- 1.9 s).
+
+Why MEDIUM 21 HARD wins: best minus the other, seconds (exact; the parts add up):
+                                             vs real  vs best 2-stop  vs best 3-stop
+  Pit stops (stops x pit loss)                 +0.00          -26.00          -51.99
+  Tyre wear (deg x tyre age, all laps)           -6.35          +11.55          +16.52
+  Compound pace (offset, all laps)             +2.11           +2.11           +3.88
+  Total                                        -4.24          -12.33          -31.60
+  Stops (best, other)                           1, 1            1, 2            1, 3
+  Vs real: Less tyre wear saves 6.4 s; the compound mix (MEDIUM +6, HARD -6 laps) costs
+  2.1 s in pace. Net: the best is 4.2 s faster.
+  Vs best 2-stop: One fewer stop saves 26.0 s; more tyre wear costs 11.6 s; the compound
+  mix (MEDIUM +6, HARD -6 laps) costs 2.1 s in pace. Net: the best is 12.3 s faster.
+...
+```
+
+Every candidate is costed exactly, not sampled: for new tyres the simulator's total has a closed form, and the tests check it against `Simulator.simulate` (to 1e-6 s) and the whole ranking against brute force on a small race. The biggest search so far, Jeddah 2024 with three fitted compounds, is 351,436 strategies in 0.4 s. Strategies that differ only in the order of their stints tie exactly ("=" in the rank), because in this model a new set wears the same whenever it is fitted.
+
+With no driver, `python -m f1sim.optimize 2024 Monza` runs a field check: the model's best strategy for every classified driver it can model, and how far each real strategy was from it. Driver pace adds the same time to every strategy, so every driver on the same number of laps gets the same best strategy.
+
+| Race | Model's best (full distance) | Stops, model's best | Stops, really | Real minus best, median |
+|---|---|---|---|---|
+| Monza 2024 | MEDIUM 21 HARD (medium at its cap) | 1 for all 19 drivers | 9 one-stop, 9 two-stop, 1 three-stop | one-stoppers +3.3 s, two-stoppers +13.0 s |
+| Spielberg 2024 | MEDIUM 22 MEDIUM 45 HARD | 2 for all 20 drivers | 16 two-stop, 3 three-stop, 1 four-stop | two-stoppers +2.3 s |
+
+At Monza the model sides with the winner's one-stop, not the two-stoppers behind him: a second stop costs 26.0 s, and fresher tyres give back only 11.6 s of it (the compound mix 2.1 s more). Degradation on both compounds would have to be about twice the fitted rate for the best two-stop to draw level. At Spielberg it agrees with the field: no one-stop fits the caps, and with the caps lifted (`--stretch 40`) the best one-stop is still 8.8 s slower than the best two-stop.
+
+Limits: the tyre model is a straight line, so each compound's stint is capped at the oldest tyre age it really reached on a clean lap at that race, plus one lap; `--stretch N` allows N more, and the output says when the best strategy sits on a cap. Every stint is a new set, there is no traffic, safety car, undercut or tyre allocation, and the numbers come from the race itself, so this shows what the race's own clean-air numbers favour in hindsight, not what a team could have known on the grid.
+
+```python
+from f1sim.optimize import Limits, breakdown, optimize
+
+result = optimize(sim, 16, Limits(max_stops=3, min_stint=5, stretch=0))
+result.best.strategy, result.best.total_time   # equals sim.simulate(...).total_time
+result.best_by_stops[2]                        # fastest two-stop, or None
+result.best_by_family[0].pit_ranges            # in-laps within 1 s of that order's best
+breakdown(sim, 16, result.best.strategy, real_strategy(race, 16))  # pit, wear, pace
+```
+
 Run the tests (offline, no internet needed):
 
 ```bash
@@ -252,7 +331,8 @@ f1-strategy-sim/
 │   ├── data.py   # OpenF1 loader: cache, rate limit, retries
 │   ├── tyres.py  # tyre model: clean laps, fit pace and wear per compound
 │   ├── sim.py    # race simulator: strategies, pit and start loss, replay and holdout checks
-│   └── compare.py  # your strategy vs the real one: text, +- range, HTML charts
+│   ├── compare.py  # your strategy vs the real one: text, +- range, HTML charts
+│   └── optimize.py # best strategy search, why it wins, field check
 ├── tests/        # offline tests
 ├── data/         # local cache of downloaded race data (not committed)
 ├── README.md
