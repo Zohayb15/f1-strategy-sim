@@ -13,9 +13,15 @@ Python 3.10 or newer, standard library only: nothing to install.
 ```bash
 git clone https://github.com/Zohayb15/f1-strategy-sim.git
 cd f1-strategy-sim
-python -m f1sim.compare 2024 Monza LEC "M 20 H" --summary   # Leclerc pitting on lap 20 instead of 15
-python -m f1sim.optimize 2024 Monza LEC                      # the best 1 to 3 stop strategies
-python -m f1sim.web 2024 Monza --html monza.html             # a page to try strategies in the browser
+
+# Leclerc at Monza 2024, pitting on lap 20 instead of 15
+python -m f1sim.compare 2024 Monza LEC "M 20 H" --summary
+
+# The best 1 to 3 stop strategies for him
+python -m f1sim.optimize 2024 Monza LEC
+
+# A page to try strategies in the browser
+python -m f1sim.web 2024 Monza --html monza.html
 ```
 
 The first run of a race downloads about 8 small files from [OpenF1](https://openf1.org) (about 15 seconds); later runs use a local cache. Any race from 2023 on works: `python -m f1sim.compare 2025 Suzuka NOR "M 25 H"` (Norris stopping 4 laps later than he did).
