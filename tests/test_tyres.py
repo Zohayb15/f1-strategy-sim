@@ -4,12 +4,14 @@ import io
 import random
 import unittest
 from contextlib import redirect_stdout
+from unittest import mock
 from datetime import datetime, timedelta, timezone
 
 from f1sim.data import Race
 from f1sim.tyres import (
     AFTER_FINISH, FEW_COMPOUND, HELD_OUT, LAP_ONE, NO_TIME, NOT_DRY, OUTLIER, PIT_IN, PIT_OUT,
-    RED_FLAG, SAFETY_CAR, SLOW, STINT_PROBLEM, _parse_time, assumed_fuel_per_lap,
+    KNOWN_BAD_LABELS, RED_FLAG, SAFETY_CAR, SLOW, STINT_PROBLEM, _parse_time,
+    assumed_fuel_per_lap,
     clean_laps, fit_tyre_model, main, neutral_laps, sc_laps,
 )
 
@@ -430,9 +432,11 @@ class Flags(unittest.TestCase):
 class Misc(unittest.TestCase):
     def test_known_bad_labels_are_refused(self):
         race = make_race(standard_plans())
-        race.session.update(year=2025, location="Spa-Francorchamps")
-        with self.assertRaisesRegex(ValueError, "labels the intermediate laps"):
-            fit_tyre_model(race)
+        race.session.update(year=2025, location="Testland")
+        with mock.patch.dict(KNOWN_BAD_LABELS, {(2025, "Testland"): "labels are wrong"}):
+            with self.assertRaisesRegex(ValueError, "labels are wrong"):
+                fit_tyre_model(race)
+        fit_tyre_model(race)   # Spa 2025 is no longer there: relabels finds its stints
 
     def test_parse_time(self):
         a = _parse_time("2024-06-30T14:20:23+00:00")

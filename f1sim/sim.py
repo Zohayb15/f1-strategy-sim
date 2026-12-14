@@ -42,7 +42,7 @@ from typing import Mapping, Sequence
 
 from f1sim.data import OpenF1Error, Race, load_race
 from f1sim.tyres import (DRY_COMPOUNDS, TyreModel, _median, _neutral_periods, _parse_time,
-                         clean_laps, fit_tyre_model, neutral_laps)
+                         clean_laps, fit_tyre_model, neutral_laps, stints_for)
 
 KNOWN_COMPOUNDS = DRY_COMPOUNDS + ("INTERMEDIATE", "WET")
 
@@ -322,7 +322,8 @@ def tyres_before_restart(race: Race, driver_number: int,
     start = race_start(race) if start is None else start
     if not start.restarted:
         return []
-    stints = sorted((s for s in race.stints_for(driver_number) if s.get("lap_start") is not None),
+    stints = sorted((s for s in stints_for(race, driver_number)
+                     if s.get("lap_start") is not None),
                     key=lambda s: (s["lap_start"], s.get("stint_number") or 0))
     before = [s for s in stints if s["lap_start"] <= start.lap]
     return [str(s.get("compound") or "").strip().upper() for s in before]
@@ -402,7 +403,7 @@ def real_strategy(race: Race, driver_number: int, laps: int | None = None,
     laps = completed_laps(race, driver_number) if laps is None else laps
     if laps < 1:
         raise ValueError(f"{who}: completed no laps")
-    stints = race.stints_for(driver_number)
+    stints = stints_for(race, driver_number)
     if not stints:
         raise ValueError(f"{who}: no tyre stints in the data")
     for s in stints:
@@ -588,8 +589,9 @@ def estimate_pit_loss(race: Race, model: TyreModel, exclude_drivers=(),
     Uses every stop of every driver with a fitted pace, except tyre changes
     during a red flag (free, ``red_flag_laps``), stops whose in- or out-lap
     ran under a safety car / VSC / red flag or was the restart lap
-    (``tyres.neutral_laps``), stops on lap 1, stops whose in- or out-lap has no
-    time, and stops onto or off an unfitted compound.
+    (``tyres.neutral_laps``), stops whose in- or out-lap is the first racing lap
+    after a red flag later in the race (``RestartLoss``), stops on lap 1, stops
+    whose in- or out-lap has no time, and stops onto or off an unfitted compound.
 
     Always measured against the model as fitted (``model.unadjusted()``), so an
     assumed temperature change does not move the pit loss.
@@ -604,6 +606,7 @@ def estimate_pit_loss(race: Race, model: TyreModel, exclude_drivers=(),
     def skip(reason: str) -> None:
         excluded[reason] = excluded.get(reason, 0) + 1
 
+    restarts = [r for r in _restart_laps(race, start) if not r.reason]
     for d in sorted(model.driver_pace):
         if d in held:
             continue
@@ -614,6 +617,7 @@ def estimate_pit_loss(race: Race, model: TyreModel, exclude_drivers=(),
         times = _lap_times(race, d)
         near = neutral_laps(race, d)
         red = red_flag_laps(race, d)
+        after_red = {r.lap_for(d) for r in restarts}
         stints = strategy.stints(completed_laps(race, d), start.lap)
         for k, pit in enumerate(strategy.pit_laps):
             c_in, start_in, _, age_in = stints[k]
@@ -624,6 +628,8 @@ def estimate_pit_loss(race: Race, model: TyreModel, exclude_drivers=(),
                 skip("tyre change during a red flag (free)")
             elif pit in near or pit + 1 in near:
                 skip("safety car / VSC nearby")
+            elif pit in after_red or pit + 1 in after_red:
+                skip("first lap after a red flag restart")
             elif pit not in times or pit + 1 not in times:
                 skip("no lap time")
             elif c_in not in model.compounds or c_out not in model.compounds:
@@ -632,7 +638,9 @@ def estimate_pit_loss(race: Race, model: TyreModel, exclude_drivers=(),
                 ins.append(times[pit] - model.lap_time(d, c_in, age_in + pit - start_in, pit))
                 outs.append(times[pit + 1] - model.lap_time(d, c_out, age_out, pit + 1))
     if not ins:
-        raise ValueError(f"{race.name}: no green-flag pit stops to measure the pit loss from")
+        why = "; ".join(f"{n} {reason}" for reason, n in excluded.items())
+        raise ValueError(f"{race.name}: no green-flag pit stops to measure the pit loss from"
+                         + (f" (stops left out: {why})" if why else ""))
     in_lap, out_lap = _median(ins), _median(outs)
     totals = [a + b for a, b in zip(ins, outs)]
     mid = _median(totals)
@@ -682,6 +690,155 @@ def estimate_start_loss(race: Race, model: TyreModel, exclude_drivers=(),
     return StartLoss(_median(losses), len(losses), lap)
 
 
+# --------------------------------------------------------------------------
+# Restart loss: the first racing lap after a red flag later in the race
+# --------------------------------------------------------------------------
+# Rule, set before the replay and holdout numbers were looked at. For each red
+# flag that starts on or after the race start lap, has a restart signal, and
+# ends at least 2 laps before the flag: the red flag's laps and its restart
+# lap (the leader's end_lap + 1, which holds the laps behind the safety car,
+# the formation lap and often the launch) are neutral; the loss lap is the
+# next one, end_lap + 2, in the leader's count. Each car's own loss lap is its
+# first lap that starts at or after the moment the first car began that lap
+# (less RESTART_SLACK x a typical lap, for timing noise), and within one
+# typical lap of it: the field restarts in one queue, so a lapped car's own
+# lap number there can be one lower. The
+# loss is the median over the field of real minus model on that lap, leaving
+# out drivers who pitted on it or on the lap before, or ran an unfitted
+# compound. It is used only when at least RESTART_MIN_DRIVERS drivers give a
+# number; otherwise that lap is not modelled, as before. Standing or rolling
+# comes from race control ("ROLLING START" during the red flag); the loss is
+# measured either way. A loss lap under a safety car or VSC is not modelled.
+RESTART_MIN_DRIVERS = 3
+RESTART_SLACK = 0.1
+
+
+@dataclass
+class RestartLoss:
+    """Extra seconds on the first racing lap after a red flag later in the race.
+
+    ``red_lap``: the lap the red flag was shown; ``lap``: the loss lap in the
+    leader's count; ``own_laps``: each car's own loss lap (driver -> lap);
+    ``seconds`` is None when it could not be measured (``reason`` says why),
+    and then nothing is added.
+    """
+
+    red_lap: int
+    lap: int
+    kind: str                     # STANDING_RESTART or ROLLING_RESTART
+    seconds: float | None
+    drivers_used: int
+    own_laps: dict[int, int] = field(default_factory=dict)
+    reason: str = ""
+
+    def lap_for(self, driver_number: int) -> int:
+        """The driver's own loss lap (the leader's count if their laps do not say)."""
+        return self.own_laps.get(driver_number, self.lap)
+
+
+def _restart_laps(race: Race, start: RaceStart, periods=None) -> list[RestartLoss]:
+    """The loss lap of each red flag after the race start (``RESTART_MIN_DRIVERS``
+    rule above), with no seconds yet. Uses lap timing only, not the model."""
+    periods = _neutral_periods(race)[0] if periods is None else periods
+    total = race.total_laps
+    covered: set[int] = set()
+    for p in periods:
+        covered.update(range(p.start_lap, p.end_lap + 1))
+    drivers = sorted({row["driver_number"] for row in race.laps
+                      if row.get("driver_number") is not None})
+    timed = {d: _lap_end_times(race, d) for d in drivers}
+    all_times = [t for d in drivers for t in _lap_times(race, d).values()]
+    typical = _median(all_times) if all_times else 0.0
+    out: list[RestartLoss] = []
+    seen: set[int] = set()
+    for p in sorted(periods, key=lambda p: (p.start_lap, p.end_lap)):
+        if p.kind != "RED" or p.start_lap < start.lap or p.end_time is None:
+            continue
+        lap = p.end_lap + 2
+        if not total or lap > total or lap in seen:
+            continue
+        seen.add(lap)
+        rolling = any("ROLLING START" in str(m.get("message") or "").upper()
+                      and p.start_lap <= (m.get("lap_number") or 0) <= p.end_lap + 1
+                      for m in race.race_control)
+        kind = ROLLING_RESTART if rolling else STANDING_RESTART
+        if lap in covered:
+            out.append(RestartLoss(p.start_lap, lap, kind, None, 0,
+                                   reason="under a safety car, VSC or red flag"))
+            continue
+        begins = [laps[lap][0] for laps in timed.values() if lap in laps]
+        if not begins:
+            out.append(RestartLoss(p.start_lap, lap, kind, None, 0, reason="no lap times"))
+            continue
+        reference = min(begins)
+        own: dict[int, int] = {}
+        for d, laps in timed.items():
+            after = [(t0, n) for n, (t0, _) in laps.items()
+                     if n >= p.start_lap and t0 >= reference - RESTART_SLACK * typical]
+            if after:
+                t0, n = min(after)
+                if t0 - reference <= typical:
+                    own[d] = n
+        out.append(RestartLoss(p.start_lap, lap, kind, None, 0, own))
+    return out
+
+
+def estimate_restart_losses(race: Race, model: TyreModel, exclude_drivers=(),
+                            start: RaceStart | None = None) -> list[RestartLoss]:
+    """The restart loss of each red flag after the race start lap (rule above
+    ``RESTART_MIN_DRIVERS``), measured against the model as fitted
+    (``model.unadjusted()``), leaving out ``exclude_drivers``."""
+    model = model.unadjusted()
+    start = race_start(race) if start is None else start
+    held = set(exclude_drivers)
+    out = _restart_laps(race, start)
+    if not any(r.reason == "" for r in out):
+        return out
+    strategies = {}
+    for d in sorted(model.driver_pace):
+        if d in held:
+            continue
+        try:
+            strategies[d] = real_strategy(race, d, start=start)
+        except ValueError:
+            continue
+    for r in out:
+        if r.reason:
+            continue
+        losses = []
+        for d, strategy in strategies.items():
+            lap = r.own_laps.get(d)
+            real = _lap_times(race, d).get(lap) if lap is not None else None
+            if real is None:
+                continue
+            pits = {p.get("lap_number") for p in race.pits_for(d)}
+            if lap in pits or lap - 1 in pits or lap in strategy.pit_laps \
+                    or lap - 1 in strategy.pit_laps:
+                continue
+            if any(row.get("lap_number") == lap and row.get("is_pit_out_lap")
+                   for row in race.laps_for(d)):
+                continue
+            n = completed_laps(race, d)
+            if not start.lap <= lap <= n:
+                continue
+            try:
+                stint = next((s for s in strategy.stints(n, start.lap)
+                              if s[1] <= lap <= s[2]), None)
+            except ValueError:
+                continue
+            if stint is None or stint[0] not in model.compounds:
+                continue
+            compound, first, _, age0 = stint
+            losses.append(real - model.lap_time(d, compound, age0 + lap - first, lap))
+        r.drivers_used = len(losses)
+        if len(losses) >= RESTART_MIN_DRIVERS:
+            r.seconds = _median(losses)
+        else:
+            r.reason = (f"{len(losses)} driver(s) with a usable lap, fewer than "
+                        f"{RESTART_MIN_DRIVERS}")
+    return out
+
+
 def _out_lap_at_restart(race: Race, driver_number: int, lap: int) -> bool:
     """True if the driver's ``lap`` is an out-lap: they pitted on the lap
     before (e.g. under the safety car as it came in)."""
@@ -729,20 +886,41 @@ class Simulator:
     A red flag later in the race is part of the race, like a neutralised lap
     1: a stop whose in-lap ran during it (``free_laps``) is a tyre change in
     the pit lane while the race is stopped and costs nothing, for any
-    strategy. The stoppage itself is not simulated.
+    strategy. The stoppage itself is not simulated. The first racing lap after
+    it gets the restart loss measured in the race (``restart_losses``, see
+    ``estimate_restart_losses``; pass ``restart_losses`` to use your own, or
+    ``[]`` for none).
     """
 
     def __init__(self, race: Race, model: TyreModel, pit_loss: PitLoss | None = None,
                  start_loss: StartLoss | None = None, exclude_drivers=(),
-                 start: RaceStart | None = None) -> None:
+                 start: RaceStart | None = None,
+                 restart_losses: Sequence[RestartLoss] | None = None) -> None:
         self.race = race
         self.model = model
         self.start = race_start(race) if start is None else start
         self.pit_loss = pit_loss or estimate_pit_loss(race, model, exclude_drivers, self.start)
         self.start_loss = start_loss or estimate_start_loss(race, model, exclude_drivers,
                                                             self.start)
+        self.restart_losses = list(
+            estimate_restart_losses(race, model, exclude_drivers, self.start)
+            if restart_losses is None else restart_losses)
         self._periods = _neutral_periods(race)[0]
         self._free: dict[int, frozenset[int]] = {}
+        self._restart: dict[int, dict[int, float]] = {}
+
+    def restart_extra(self, driver_number: int) -> dict[int, float]:
+        """Lap -> seconds of restart loss for this driver: the driver's own
+        first racing lap after each red flag later in the race, where measured."""
+        if driver_number not in self._restart:
+            out: dict[int, float] = {}
+            for r in self.restart_losses:
+                if r.seconds is not None:
+                    lap = r.lap_for(driver_number)
+                    if lap > self.start.lap:
+                        out[lap] = out.get(lap, 0.0) + r.seconds
+            self._restart[driver_number] = out
+        return self._restart[driver_number]
 
     def free_laps(self, driver_number: int) -> frozenset[int]:
         """In-laps on which a stop costs nothing for this driver: laps run
@@ -779,7 +957,9 @@ class Simulator:
                           are ignored, so one mapping (e.g. every safety-car
                           lap) can serve every strategy.
         A stop whose in-lap is in ``free_laps`` (a tyre change during a red
-        flag) costs nothing, whatever the override says.
+        flag) costs nothing, whatever the override says. The restart loss
+        (``restart_extra``) goes on the first racing lap after a red flag later
+        in the race, for every strategy, like the start loss.
         Raises ValueError for an unfitted driver or compound, or pit laps
         outside the race.
         """
@@ -814,6 +994,7 @@ class Simulator:
         pace = model.driver_pace[driver_number]
         fuel = model.fuel_per_lap
         start = self.start_loss.seconds
+        restart = self.restart_extra(driver_number)
         rows: list[SimLap] = []
         total_time = 0.0
         for compound, first, last, age0 in strategy.stints(n_laps, first_lap):
@@ -828,6 +1009,9 @@ class Simulator:
                 if n == first_lap:
                     t += start
                     kinds.append("start" if first_lap == 1 else "restart")
+                if n in restart:
+                    t += restart[n]
+                    kinds.append("restart")
                 if n in out_loss:
                     t += out_loss[n]
                     kinds.append("out")
@@ -968,6 +1152,31 @@ def _replay_extra(race: Race, driver_number: int, sim: Simulator) -> dict[int, f
     return {}
 
 
+def _neutral_tail(race: Race, driver_number: int, strategy: Strategy, laps: int,
+                  model: TyreModel, first_lap: int) -> tuple[Strategy, int, str | None]:
+    """Drop a last stint on a compound the model did not fit when every one of
+    its laps ran under a safety car, VSC or red flag (or was the restart lap
+    after one, ``tyres.neutral_laps``): the green-lap error never uses those
+    laps, so the comparison ends on the lap before its in-lap (Melbourne
+    2023: every finisher's SOFT, laps 55-58, all behind the safety car or red
+    flag). Returns (strategy, last lap compared, note or None); unchanged if
+    nothing is dropped."""
+    neutral = neutral_laps(race, driver_number)
+    s, end = strategy, laps
+    while s.pit_laps and s.compounds[-1] not in model.compounds \
+            and all(n in neutral for n in range(s.pit_laps[-1] + 1, end + 1)):
+        end = s.pit_laps[-1] - 1
+        s = Strategy(s.compounds[:-1], s.pit_laps[:-1], s.start_ages[:-1])
+    if end == laps or end < first_lap or any(p >= end for p in s.pit_laps):
+        return strategy, laps, None
+    dropped = sorted(set(strategy.compounds[len(s.compounds):]))
+    span = f"lap {laps}" if end + 2 == laps else f"laps {end + 2}-{laps}"
+    note = (f"{_who(race, driver_number)}: {' and '.join(dropped)} ({span}) "
+            f"was not fitted and ran only under a safety car, VSC or red flag, which the "
+            f"green-lap error leaves out; compared up to lap {end}, before the stop onto it.")
+    return s, end, note
+
+
 def replay(race: Race, model: TyreModel, sim: Simulator | None = None) -> Replay:
     """Simulate every classified driver's real strategy over the laps they
     completed and compare with their real time (sum of their lap durations).
@@ -975,6 +1184,10 @@ def replay(race: Race, model: TyreModel, sim: Simulator | None = None) -> Replay
     When lap 1 was neutralised, both run from the restart lap
     (``Simulator.start``); a driver whose restart lap was an out-lap is
     charged the out-lap pit loss on it.
+
+    A last stint on an unfitted compound that ran only under a safety car,
+    VSC or red flag is left out, and the comparison ends before it
+    (``_neutral_tail``).
 
     In-sample: ``model`` was fitted on this race, so this checks that the
     pieces add up. It is not a prediction test.
@@ -993,6 +1206,9 @@ def replay(race: Race, model: TyreModel, sim: Simulator | None = None) -> Replay
         try:
             laps = completed_laps(race, d)
             strategy = real_strategy(race, d, laps, notes, start)
+            strategy, laps, tail = _neutral_tail(race, d, strategy, laps, model, start.lap)
+            if tail:
+                notes.append(tail)
             extra = _replay_extra(race, d, sim)
             if extra:
                 notes.append(f"{who}: lap {start.lap} was an out-lap after a stop under the "
@@ -1130,6 +1346,7 @@ def holdout(race: Race, min_first_stint_laps: int = MIN_FIRST_STINT_LAPS,
     began = time.perf_counter()
     clean, _ = clean_laps(race)
     start = race_start(race)
+    base = fit_tyre_model(race, curvature=curvature)   # which compounds can be fitted
     rows, skipped = [], []
     for r in _by_position(race):
         d = r["driver_number"]
@@ -1141,6 +1358,7 @@ def holdout(race: Race, min_first_stint_laps: int = MIN_FIRST_STINT_LAPS,
         try:
             laps = completed_laps(race, d)
             strategy = real_strategy(race, d, laps, start=start)
+            strategy, laps, _ = _neutral_tail(race, d, strategy, laps, base, start.lap)
             if not strategy.pit_laps:
                 raise ValueError("no pit stop, so nothing after the first stint")
             red = red_flag_laps(race, d)
@@ -1235,9 +1453,18 @@ def _red_flag_lines(race: Race, sim: Simulator, rows: Sequence[ReplayRow]) -> li
     which = ", ".join(_period_text(p.kind, p.start_lap, p.end_lap) for p in reds)
     changed = sum(1 for r in rows for pit in r.strategy.pit_laps
                   if pit in sim.free_laps(r.driver_number))
-    return [f"Red flag later in the race ({which}): a tyre change during it costs nothing "
-            f"({changed} in the replay below). The stoppage itself is not simulated: it is in "
-            "each real total, so read the green-lap error."]
+    lines = [f"Red flag later in the race ({which}): a tyre change during it costs nothing "
+             f"({changed} in the replay below). The stoppage itself is not simulated: it is in "
+             "each real total, so read the green-lap error."]
+    for r in sim.restart_losses:
+        if r.seconds is not None:
+            lines.append(f"  Restart loss after the red flag on lap {r.red_lap} ({r.kind}): "
+                         f"lap {r.lap}, the first racing lap, costs {r.seconds:+.2f} s, median "
+                         f"of {r.drivers_used} drivers.")
+        else:
+            lines.append(f"  Restart loss after the red flag on lap {r.red_lap} ({r.kind}): "
+                         f"lap {r.lap} not modelled ({r.reason}).")
+    return lines
 
 
 def _race_report(race: Race, model: TyreModel) -> str:

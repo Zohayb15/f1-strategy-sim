@@ -17,9 +17,11 @@ from f1sim.data import Race
 from f1sim.history import race_periods
 from f1sim.optimize import breakdown, optimize, strategy_time
 from f1sim.risk import Period, RiskConfig, Scenario, scenario_hooks
-from f1sim.sim import (Simulator, Strategy, _parse_time, estimate_pit_loss, holdout,
-                       real_strategy, red_flag_laps, replay)
-from f1sim.tyres import UNLINKED, _neutral_periods, fit_tyre_model
+from f1sim.sim import (RESTART_MIN_DRIVERS, ROLLING_RESTART, STANDING_RESTART, Simulator,
+                       Strategy, _parse_time, estimate_pit_loss, estimate_restart_losses,
+                       holdout, real_strategy, red_flag_laps, replay)
+from f1sim.tyres import (NOT_DRY, UNLINKED, _neutral_periods, clean_laps, fit_tyre_model,
+                         relabels, stints_for)
 from f1sim.web import build_page_data, render_page
 from tests import test_curve
 from tests.test_tyres import PIT_LOSS, iso, make_race, standard_plans
@@ -171,7 +173,8 @@ class RedFlagLater(unittest.TestCase):
         for row in result.laps:
             age = row.tyre_age
             self.assertAlmostEqual(row.lap_time - (self.sim.start_loss.seconds
-                                                   if row.lap_number == 1 else 0.0),
+                                                   if row.lap_number == 1 else 0.0)
+                                   - self.sim.restart_extra(1).get(row.lap_number, 0.0),
                                    self.model.lap_time(1, row.compound, age, row.lap_number),
                                    delta=1e-9)
         green = self.sim.simulate(1, Strategy(["MEDIUM", "HARD"], [19]))
@@ -306,6 +309,213 @@ class MessyStints(unittest.TestCase):
         notes = []
         self.assertEqual(real_strategy(race, 4, notes=notes).pit_laps, truth.pit_laps)
         self.assertTrue(any("no pit records" in n for n in notes), notes)
+
+
+RESTART_LOSS = 6.0   # the first racing lap after the red flag (lap 23), every car
+
+
+def red_flag_with_restart_loss():
+    """``mid_race_red_flag`` with lap 23, the first racing lap after the
+    restart lap (22), RESTART_LOSS slower for every car."""
+    race = mid_race_red_flag()
+    for lap in race.laps:
+        if lap["lap_number"] == 23:
+            lap["lap_duration"] += RESTART_LOSS
+    return race
+
+
+class RestartLossLater(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.race = red_flag_with_restart_loss()
+        cls.model = fit_tyre_model(cls.race)
+        cls.sim = Simulator(cls.race, cls.model)
+
+    def test_measured_on_the_first_racing_lap(self):
+        (r,) = self.sim.restart_losses
+        self.assertEqual((r.red_lap, r.lap, r.kind), (20, 23, STANDING_RESTART))
+        self.assertAlmostEqual(r.seconds, RESTART_LOSS, delta=0.3)
+        self.assertEqual(r.drivers_used, 10)
+        self.assertEqual(r.lap_for(4), 23)
+
+    def test_simulator_charges_it_on_that_lap_only(self):
+        s = Strategy(["MEDIUM", "HARD"], [15])
+        rows = {row.lap_number: row for row in self.sim.simulate(1, s).laps}
+        self.assertEqual(rows[23].kind, "restart")
+        for n in (22, 24):
+            self.assertEqual(rows[n].kind, "normal")
+        plain = Simulator(self.race, self.model, restart_losses=[])
+        self.assertAlmostEqual(self.sim.simulate(1, s).total_time
+                               - plain.simulate(1, s).total_time,
+                               self.sim.restart_losses[0].seconds, delta=1e-9)
+
+    def test_optimizer_matches_the_simulator(self):
+        for s in (Strategy(["MEDIUM", "HARD"], [20]), Strategy(["MEDIUM", "HARD"], [23]),
+                  Strategy(["MEDIUM", "SOFT", "HARD"], [10, 30])):
+            self.assertAlmostEqual(strategy_time(self.sim, 1, s),
+                                   self.sim.simulate(1, s).total_time, delta=1e-6)
+
+    def test_replay_green_error_drops(self):
+        plain = Simulator(self.race, self.model, restart_losses=[])
+        before = replay(self.race, self.model, plain).stats(green=True)["mean_abs"]
+        after = replay(self.race, self.model, self.sim).stats(green=True)["mean_abs"]
+        self.assertGreater(before, RESTART_LOSS - 1.0)
+        self.assertLess(after, 1.0)
+
+    def test_holdout_measures_it_without_the_driver(self):
+        got = estimate_restart_losses(self.race, self.model, exclude_drivers={1, 2})
+        self.assertEqual(got[0].drivers_used, 8)
+        self.assertLess(holdout(self.race).stats(green=True)["mean_abs_per_lap"], 0.1)
+
+    def test_pit_loss_leaves_out_a_stop_on_that_lap(self):
+        race = red_flag_with_restart_loss()
+        for row in race.stints:
+            if row["driver_number"] == 5 and row["stint_number"] == 2:
+                row["lap_start"] = 24       # stop on lap 23 (in-lap)
+            if row["driver_number"] == 5 and row["stint_number"] == 1:
+                row["lap_end"] = 23
+        for p in race.pit:
+            if p["driver_number"] == 5:
+                p["lap_number"] = 23
+        pl = estimate_pit_loss(race, fit_tyre_model(race))
+        self.assertEqual(pl.excluded.get("first lap after a red flag restart"), 1)
+
+    def test_rolling_restart_is_named(self):
+        race = red_flag_with_restart_loss()
+        race.race_control.append({"category": "Other", "lap_number": 21,
+                                  "message": "ROLLING START",
+                                  "date": race.race_control[-1]["date"]})
+        (r,) = estimate_restart_losses(race, fit_tyre_model(race))
+        self.assertEqual(r.kind, ROLLING_RESTART)
+
+    def test_not_modelled_under_a_safety_car_or_with_too_few_drivers(self):
+        race = red_flag_with_restart_loss()
+        go = race.race_control[-1]["date"]
+        race.race_control += [
+            {"category": "SafetyCar", "lap_number": 23, "message": "SAFETY CAR DEPLOYED",
+             "date": iso(_parse_time(go) - _parse_time(iso(0)) + 500.0)},
+            {"category": "SafetyCar", "lap_number": 24, "message": "SAFETY CAR IN THIS LAP",
+             "date": iso(_parse_time(go) - _parse_time(iso(0)) + 600.0)}]
+        (r,) = Simulator(race, fit_tyre_model(race)).restart_losses
+        self.assertIsNone(r.seconds)
+        self.assertIn("safety car", r.reason)
+        drivers = set(range(1, 11 - RESTART_MIN_DRIVERS + 2))
+        (r,) = estimate_restart_losses(self.race, self.model, exclude_drivers=drivers)
+        self.assertIsNone(r.seconds)
+        self.assertIn(f"fewer than {RESTART_MIN_DRIVERS}", r.reason)
+
+    def test_page_data(self):
+        data = build_page_data(self.race, self.model, sim=self.sim)
+        d1 = next(d for d in data["drivers"] if d["n"] == 1)
+        self.assertEqual([lap for lap, _ in d1["restart"]], [23])
+
+
+@unittest.skipUnless(shutil.which("node"), "node is not installed")
+class RestartLossPageScript(unittest.TestCase):
+    def test_page_script_charges_the_restart_loss(self):
+        race = red_flag_with_restart_loss()
+        page = render_page(build_page_data(race, fit_tyre_model(race)))
+        got = test_curve.PageScript.run_page(self, page)
+        self.assertEqual(got["check"], "check ok", got["text"])
+        self.assertTrue(re.search(r"Self-check: (\d+) of \1 totals match", got["text"]))
+
+
+INTER_SLOWER = 14.0   # s: inters on a damp track against slicks on a dry one
+
+
+def mislabelled_race(slower=INTER_SLOWER, pit_at_switch=False):
+    """Spa 2025: every car on inters (lap 1 labelled INTERMEDIATE), then laps
+    2-12 labelled MEDIUM with no pit stop, though still on inters, then a
+    stop for real slicks on lap 12."""
+    plans = {}
+    for d, (pace, plan) in standard_plans().items():
+        dry = [(c, n, a) for c, n, a in plan]
+        plans[d] = (pace, [("INTERMEDIATE", 1, 0), ("MEDIUM", 11, 0)] + dry)
+
+    def edit(driver, n, t):
+        if n == 1 and not pit_at_switch:
+            t -= PIT_LOSS / 2
+        if n == 2 and not pit_at_switch:
+            t -= PIT_LOSS / 2
+        if 2 <= n <= 12:
+            t += slower
+        return t
+
+    race = make_race(plans, edit=edit)
+    if not pit_at_switch:
+        race.pit = [p for p in race.pit if p["lap_number"] != 1]
+        for lap in race.laps:
+            if lap["lap_number"] == 2:
+                lap["is_pit_out_lap"] = False
+    return race
+
+
+class MislabelledInters(unittest.TestCase):
+    def test_found_and_relabelled(self):
+        race = mislabelled_race()
+        found = relabels(race)
+        self.assertEqual(len(found), 10)
+        self.assertEqual({(r.lap_start, r.lap_end, r.label) for r in found}, {(2, 12, "MEDIUM")})
+        self.assertTrue(all(r.ratio > 1.1 for r in found))
+        self.assertEqual([s["compound"] for s in stints_for(race, 1)][:2],
+                         ["INTERMEDIATE", "INTERMEDIATE"])
+        self.assertEqual(race.stints_for(1)[1]["compound"], "MEDIUM")   # race unchanged
+
+    def test_dry_fit_uses_only_the_slick_laps(self):
+        race = mislabelled_race()
+        rows, excluded = clean_laps(race)
+        self.assertFalse(any(r["lap_number"] <= 12 for r in rows))
+        self.assertGreater(excluded[NOT_DRY], 0)
+        model = fit_tyre_model(race)
+        self.assertAlmostEqual(model.compounds["MEDIUM"].offset, 0.0, delta=0.2)
+        self.assertLess(model.rmse, 0.2)
+        self.assertEqual(real_strategy(race, 1).compounds[0], "INTERMEDIATE")
+
+    def test_not_fired_on_slick_pace_or_a_real_stop(self):
+        self.assertEqual(relabels(mislabelled_race(slower=0.0)), [])
+        self.assertEqual(relabels(mislabelled_race(pit_at_switch=True)), [])
+        self.assertEqual(relabels(make_race(standard_plans())), [])
+
+
+def neutral_finish_race():
+    """Melbourne 2023: a safety car from lap 36 to the flag, and every car
+    switches to SOFT under it (in-lap 36), so SOFT has no clean lap and is not
+    fitted."""
+    plans = {}
+    for i in range(10):
+        plans[i + 1] = (80.0 + 0.15 * i, [("MEDIUM", 12 + i, 0), ("HARD", 24 - i, 0),
+                                          ("SOFT", 4, 0)])
+    race = make_race(plans)
+    begin = min(_parse_time(lap["date_start"]) for lap in race.laps if lap["lap_number"] == 36)
+    race.race_control = [{"category": "SafetyCar", "lap_number": 36,
+                          "message": "SAFETY CAR DEPLOYED",
+                          "date": iso(begin - _parse_time(iso(0)) + 1.0)}]
+    return race
+
+
+class NeutralFinishOnAnUnfittedCompound(unittest.TestCase):
+    def test_replay_ends_before_the_neutral_tail(self):
+        race = neutral_finish_race()
+        model = fit_tyre_model(race)
+        self.assertNotIn("SOFT", model.compounds)
+        rep = replay(race, model)
+        self.assertEqual(len(rep.rows), 10)
+        for r in rep.rows:
+            self.assertEqual(r.laps, 35)
+            self.assertEqual(r.strategy.compounds, ("MEDIUM", "HARD"))
+            self.assertTrue(any("compared up to lap 35" in n for n in r.notes), r.notes)
+        self.assertLess(rep.stats(green=True)["mean_abs"], 2.0)
+        self.assertEqual(len(holdout(race).rows), 10)
+
+    def test_a_tail_with_green_laps_is_still_refused(self):
+        race = neutral_finish_race()
+        race.race_control[0]["lap_number"] = 39   # lap 37 on SOFT is green
+        race.race_control[0]["date"] = iso(
+            min(_parse_time(lap["date_start"]) for lap in race.laps if lap["lap_number"] == 39)
+            - _parse_time(iso(0)) + 1.0)
+        rep = replay(race, fit_tyre_model(race))
+        self.assertEqual(rep.rows, [])
+        self.assertTrue(all("SOFT was not fitted" in why for _, why in rep.skipped))
 
 
 if __name__ == "__main__":

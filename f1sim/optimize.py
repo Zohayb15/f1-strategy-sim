@@ -279,8 +279,9 @@ def _constant(sim: Simulator, driver_number: int, laps: int) -> float:
     first = sim.start_lap
     count = laps - first + 1
     lap_sum = (first + laps) * count / 2
+    restart = sum(s for n, s in sim.restart_extra(driver_number).items() if first <= n <= laps)
     return (m.driver_pace[driver_number] * count - m.fuel_per_lap * lap_sum
-            + sim.start_loss.seconds)
+            + sim.start_loss.seconds + restart)
 
 
 def _stop_cost(sim: Simulator) -> float:

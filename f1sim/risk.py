@@ -1641,7 +1641,8 @@ def main(argv: list[str] | None = None) -> int:
         for line in weather_notes:
             print(_ascii(line) + "\n")
         if model.adjusted:
-            sim = Simulator(race, model, pit_loss=sim.pit_loss, start_loss=sim.start_loss)
+            sim = Simulator(race, model, pit_loss=sim.pit_loss, start_loss=sim.start_loss,
+                            restart_losses=sim.restart_losses)
         strategies, names, notes = candidates(sim, driver, laps, limits, args.strategies)
         res = run_risk(sim, driver, strategies, config, args.runs, args.seed, laps, names,
                        caps=stint_caps(race, model, limits))

@@ -170,6 +170,8 @@ def build_page_data(race: Race, model: TyreModel, sim: Simulator | None = None,
             "notes": notes, "checks": checks,
             # in-laps on which a stop costs nothing (a tyre change during a red flag)
             "free": sorted(free),
+            # [lap, seconds]: the restart loss after a red flag later in the race
+            "restart": [[n, s] for n, s in sorted(sim.restart_extra(d).items())],
         })
     pl = sim.pit_loss
     return {
@@ -341,6 +343,8 @@ _JS = r"""
       outLoss[pits[k] + 1] = free ? 0 : D.pit.outLap;
     }
     var pace = drv.pace, fuel = D.fuel, start = D.start;
+    var restart = {};   // first racing lap after a red flag later in the race
+    (drv.restart || []).forEach(function (x) { restart[x[0]] = x[1]; });
     var rows = [], total = 0.0, stints = [];
     var firsts = [D.startLap].concat(pits.map(function (p) { return p + 1; }));
     var lasts = pits.concat([laps]);
@@ -354,6 +358,7 @@ _JS = r"""
         var t = base + deg * age + deg2 * age * age - fuel * n;
         var kinds = [];
         if (n === D.startLap) { t += start; kinds.push(D.startLap === 1 ? "start" : "restart"); }
+        if (has(restart, n)) { t += restart[n]; kinds.push("restart"); }
         if (has(outLoss, n)) { t += outLoss[n]; kinds.push("out"); }
         if (has(inLoss, n)) { t += inLoss[n]; kinds.push("in"); }
         total += t;

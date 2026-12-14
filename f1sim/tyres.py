@@ -349,6 +349,104 @@ def _stint_for_lap(stints: list[dict], lap: int) -> tuple[dict | None, bool]:
     return None, True
 
 
+# --------------------------------------------------------------------------
+# Intermediate stints that OpenF1 labels as slicks
+# --------------------------------------------------------------------------
+# Rule, set before it was run over the cached races. A stint labelled SOFT,
+# MEDIUM or HARD is taken to be on intermediates (OpenF1 carried the wrong
+# label; Spa 2025, laps 2-12) when all of these hold:
+#   1. the same driver's stint before it is INTERMEDIATE or WET;
+#   2. no pit record on the lap before it starts or on its first lap (no tyre
+#      change at the label switch);
+#   3. it ends at a pit stop (a pit record on its last lap) and the driver's
+#      next stint is labelled dry;
+#   4. its green laps (not lap 1, not under a safety car, VSC or red flag or
+#      the restart lap after one, not a pit in- or out-lap), at least
+#      WET_LABEL_MIN_LAPS of them, have a median more than WET_LABEL_SLOW x the
+#      median of the driver's green laps on the next stint. Inters on a damp
+#      track against slicks on a dry one; a slick stint after a slick stint
+#      differs by a few per cent at most.
+# Its laps are then INTERMEDIATE everywhere the dry tools read stints
+# (``stints_for``): left out of the tyre fit as wet, and a driver who ran
+# them cannot be simulated by the dry tools.
+WET_LABEL_SLOW = 1.07
+WET_LABEL_MIN_LAPS = 3
+
+
+@dataclass(frozen=True)
+class Relabel:
+    driver_number: int
+    stint_number: int | None
+    lap_start: int
+    lap_end: int
+    label: str          # the compound OpenF1 gives
+    ratio: float        # median green lap on the stint / on the next stint
+
+
+def _relabels_for(race: Race, d: int, neutral: set[int] | None = None) -> list[Relabel]:
+    """``relabels`` for one driver. ``neutral``: ``sc_laps(race, True)``, if known."""
+    stints = sorted((s for s in race.stints_for(d) if s.get("lap_start") is not None),
+                    key=lambda s: (s["lap_start"], s.get("stint_number") or 0))
+    triples = [(b, s, a) for b, s, a in zip(stints, stints[1:], stints[2:])
+               if str(s.get("compound") or "").upper() in DRY_COMPOUNDS
+               and s.get("lap_end") is not None
+               and str(b.get("compound") or "").upper() in ("INTERMEDIATE", "WET")
+               and str(a.get("compound") or "").upper() in DRY_COMPOUNDS]
+    if not triples:
+        return []
+    neutral = sc_laps(race, include_restart=True) if neutral is None else neutral
+    pits = {p.get("lap_number") for p in race.pits_for(d)}
+    times = {}
+    for lap in race.laps_for(d):
+        n, t = lap.get("lap_number"), lap.get("lap_duration")
+        if n is not None and t and n not in times and not lap.get("is_pit_out_lap"):
+            times[n] = float(t)
+
+    def green(first: int, last: int) -> list[float]:
+        return [times[n] for n in range(max(first, 2), last + 1)
+                if n in times and n not in neutral and n not in pits and n - 1 not in pits]
+
+    out: list[Relabel] = []
+    for _, s, after in triples:
+        start, end = s["lap_start"], s["lap_end"]
+        if start - 1 in pits or start in pits or end not in pits:
+            continue
+        mine = green(start, end)
+        theirs = green(after["lap_start"], after.get("lap_end") or race.total_laps)
+        if len(mine) < WET_LABEL_MIN_LAPS or len(theirs) < WET_LABEL_MIN_LAPS:
+            continue
+        ratio = _median(mine) / _median(theirs)
+        if ratio > WET_LABEL_SLOW:
+            out.append(Relabel(d, s.get("stint_number"), start, end,
+                               str(s.get("compound")).upper(), ratio))
+    return out
+
+
+def relabels(race: Race) -> list[Relabel]:
+    """Stints taken to be intermediates that OpenF1 labels as slicks (rule
+    above ``WET_LABEL_SLOW``), every driver."""
+    neutral: set[int] | None = None
+    out: list[Relabel] = []
+    for d in sorted({s["driver_number"] for s in race.stints
+                     if s.get("driver_number") is not None}):
+        found = _relabels_for(race, d, neutral)
+        if found and neutral is None:
+            neutral = sc_laps(race, include_restart=True)
+        out += found
+    return out
+
+
+def stints_for(race: Race, driver_number: int) -> list[dict]:
+    """``race.stints_for`` with ``relabels`` applied: a stint taken to be on
+    intermediates gets compound INTERMEDIATE (a copy; the race is unchanged)."""
+    fixed = {(r.stint_number, r.lap_start) for r in _relabels_for(race, driver_number)}
+    if not fixed:
+        return race.stints_for(driver_number)
+    return [dict(s, compound="INTERMEDIATE")
+            if (s.get("stint_number"), s.get("lap_start")) in fixed else s
+            for s in race.stints_for(driver_number)]
+
+
 def clean_laps(race: Race) -> tuple[list[dict], dict[str, int]]:
     """Laps fit for the tyre model, and how many were dropped for each reason.
 
@@ -379,7 +477,7 @@ def clean_laps(race: Race) -> tuple[list[dict], dict[str, int]]:
                       if lap.get("driver_number") is not None})
     for driver in drivers:
         laps = race.laps_for(driver)
-        stints = race.stints_for(driver)
+        stints = stints_for(race, driver)
         pit_in = {p["lap_number"] for p in race.pits_for(driver) if p.get("lap_number")}
         pit_out = {n + 1 for n in pit_in}
         # Stint boundaries also mark stops, in case the pit data is missing one.
@@ -886,12 +984,10 @@ def _fuel_ok(value: float, stderr: float) -> bool:
 
 
 # Races where OpenF1 labels tyres wrongly in a way the checks above cannot
-# see. The dry tyre model refuses them, since its answer would be wrong.
-KNOWN_BAD_LABELS = {
-    (2025, "Spa-Francorchamps"): "OpenF1 labels the intermediate laps 2-12 as MEDIUM, so a dry "
-                                 "tyre model fitted here is wrong (replay error about 230 s); "
-                                 "use python -m f1sim.wet for this race",
-}
+# see (race -> why). The dry tyre model refuses them, since its answer would
+# be wrong. Empty now: Spa 2025 (intermediate laps 2-12 labelled MEDIUM) was
+# here until ``relabels`` found those stints from the lap times.
+KNOWN_BAD_LABELS: dict[tuple[int, str], str] = {}
 
 
 CURVE_OFF = "curvature off"
