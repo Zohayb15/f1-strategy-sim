@@ -155,6 +155,11 @@ def _neutral_periods(race: Race) -> tuple[list[_Period], list[str]]:
             if lap is None:
                 warnings.append("Red flag without a lap number ignored.")
                 continue
+            # A red flag ends any safety car or VSC running when it is shown;
+            # race control sends no "in this lap" for it (Melbourne 2023).
+            for kind in ("SC", "VSC"):
+                if kind in open_:
+                    close(kind, lap, when)
             open_.setdefault("RED", (lap, when))
         elif "RED" in open_ and (
                 (category == "Flag" and flag == "GREEN" and m.get("scope") in (None, "Track"))

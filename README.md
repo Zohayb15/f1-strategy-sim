@@ -128,7 +128,7 @@ With tyres wearing twice as fast, a two-stop comes within 0.16 s of the one-stop
 python -m f1sim.web 2024 Monza --html monza.html
 ```
 
-**Run the tests** (222, offline):
+**Run the tests** (240, offline):
 
 ```bash
 python -m unittest
@@ -146,8 +146,11 @@ Simulated minus real race time, mean absolute error over each race's drivers:
 | Barcelona 2024 | 6.0 s (4.1 s) | 0.23 s |
 | Budapest 2024 | 6.1 s (4.2 s) | 0.47 s |
 | Zandvoort 2024 | 6.6 s (3.8 s) | 0.24 s |
+| Suzuka 2024, from the restart on lap 3 | 6.9 s (3.3 s) | 0.38 s |
+| Mexico City 2024, from the restart on lap 7 | 5.4 s (4.8 s) | 0.29 s |
+| Spielberg 2023, from the restart on lap 4 | 36.9 s (36.8 s); 7.6 s on green laps | 0.44 s; 0.22 s on green laps |
 
-Sakhir's mean is pulled up by one driver (SAR, 96 s off). Two races could not be checked this way: Suzuka 2024 (red flag on lap 1, so no standing start to measure) and Silverstone 2024 (rain; the drivers who ran intermediates cannot be simulated).
+Sakhir's mean is pulled up by one driver (SAR, 96 s off). Lap 1 was neutralised at Suzuka 2024 (red flag), Mexico City 2024 and Spielberg 2023 (safety car), so they are compared from the restart. Silverstone 2024 could not be checked this way (rain; the drivers who ran intermediates cannot be simulated).
 
 | Other check | Result |
 |---|---|
@@ -166,7 +169,7 @@ Limits:
 - Safety car chances, lengths and the reaction rule are assumptions. The lap and stop costs are measured from three races (thin evidence); the VSC stop cost rests on six stops at one race.
 - SOFT was not fitted at Monza or Spielberg 2024 (too few clean laps).
 - Monza 2024 fits MEDIUM slower than HARD when new, which the tool flags.
-- A race with lap 1 under a red flag, safety car or VSC can be fitted but not simulated. Drivers who ran intermediates or wets cannot be simulated.
+- When lap 1 ran under a red flag, safety car or VSC, the race is simulated and compared from the restart; the laps before it are left out, and tyre changes before it are not stops (free under a red flag). A later red flag is not modelled: its stoppage is in the real total (read the green-lap error), and a tyre change during it is charged a full stop. Drivers who ran intermediates or wets cannot be simulated.
 - Track temperature is not measured from the data; the `--track-temp` setting rests on your own `--wear-per-10c` guess. The `sim` command does not take it.
 
 ## Weather
@@ -197,7 +200,7 @@ Track temperature: `python -m f1sim.weather` refits the tyre model with two more
 | Weather | Leaves out rain laps; reports temperatures; an assumed temperature what-if. |
 | Web page | One local page to try strategies in the browser. |
 
-The model: lap time = driver pace + compound offset + degradation x tyre age - race progress x lap number, plus a start loss on lap 1 and a measured pit loss per stop.
+The model: lap time = driver pace + compound offset + degradation x tyre age - race progress x lap number, plus a start loss on lap 1 (or on the restart lap, when lap 1 was neutralised) and a measured pit loss per stop.
 
 ## Use it from Python
 

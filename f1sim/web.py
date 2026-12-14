@@ -36,7 +36,7 @@ from pathlib import Path
 from f1sim.compare import _CSS, _esc
 from f1sim.data import OpenF1Error, Race, load_race
 from f1sim.optimize import Limits, optimize, stint_caps
-from f1sim.sim import (Simulator, Strategy, _ascii, _by_position, _lap_times, _not_classified,
+from f1sim.sim import (Simulator, Strategy, _ascii, _by_position, span_lap_times, _not_classified,
                        _who, completed_laps, real_strategy)
 from f1sim.tyres import DRY_COMPOUNDS, MIN_DRIVER_LAPS, TyreModel, fit_tyre_model, neutral_laps
 from f1sim.weather import TEMP_DELTA_LIMIT, WEAR_PCT_LIMIT, summarize
@@ -56,20 +56,22 @@ def _plain(strategy: Strategy) -> list:
 
 
 def sample_strategies(rng: random.Random, laps: int, compounds: list[str],
-                      per_stops: int = SAMPLES_PER_STOPS) -> list[Strategy]:
+                      per_stops: int = SAMPLES_PER_STOPS,
+                      first_lap: int = 1) -> list[Strategy]:
     """Random strategies with 0 to 3 stops over ``laps`` laps, for the self-check.
 
     Compounds are drawn from ``compounds``; pit laps are any distinct in-laps
-    (1 to laps - 1); start ages are mostly new, sometimes used, so every term
-    of the simulator is exercised. Every compound appears at least once.
+    (``first_lap``, the race start lap, to laps - 1); start ages are mostly
+    new, sometimes used, so every term of the simulator is exercised. Every
+    compound appears at least once.
     """
     out: list[Strategy] = []
     for stops in range(0, EDIT_STOPS + 1):
-        if stops > laps - 1:
+        if stops > laps - first_lap:
             break
         for _ in range(per_stops):
             seq = [rng.choice(compounds) for _ in range(stops + 1)]
-            pits = sorted(rng.sample(range(1, laps), stops))
+            pits = sorted(rng.sample(range(first_lap, laps), stops))
             ages = [rng.choice((0, 0, 1, 3))] + [rng.choice((0, 0, 0, 2)) for _ in range(stops)]
             out.append(Strategy(seq, pits, ages))
     used = {c for s in out for c in s.compounds}
@@ -93,6 +95,7 @@ def build_page_data(race: Race, model: TyreModel, sim: Simulator | None = None,
     """
     model = model.unadjusted()   # the page applies its own weather setting
     sim = sim or Simulator(race, model)
+    start = sim.start
     caps = stint_caps(race, model, limits)
     compounds = [c for c in DRY_COMPOUNDS if c in model.compounds] + \
                 [c for c in model.compounds if c not in DRY_COMPOUNDS]
@@ -111,12 +114,14 @@ def build_page_data(race: Race, model: TyreModel, sim: Simulator | None = None,
                                  f"{MIN_DRIVER_LAPS} clean laps from a driver)"])
             continue
         laps = completed_laps(race, d)
-        if laps < 2:
-            skipped.append([who, f"completed {laps} lap(s); a pit stop needs at least 2"])
+        if laps - start.lap + 1 < 2:
+            skipped.append([who, f"completed {laps} lap(s); a pit stop needs at least 2"
+                                 + ("" if start.lap == 1 else
+                                    f" from the restart on lap {start.lap}")])
             continue
         notes: list[str] = []
         try:
-            real = real_strategy(race, d, laps, notes)
+            real = real_strategy(race, d, laps, notes, start)
         except ValueError as error:
             skipped.append([who, f"the real strategy cannot be read from the data ({error})"])
             continue
@@ -142,13 +147,13 @@ def build_page_data(race: Race, model: TyreModel, sim: Simulator | None = None,
                              "or VSC, where a stop costs less; the simulation charges a full "
                              "green-flag stop.")
 
-        times = _lap_times(race, d)
-        real_total = (sum(times[n] for n in range(1, laps + 1))
-                      if all(n in times for n in range(1, laps + 1)) else None)
+        times = span_lap_times(race, d, start)
+        span = range(start.lap, laps + 1)
+        real_total = sum(times[n] for n in span) if all(n in times for n in span) else None
         best = optimize(sim, d, limits, laps, keep=1, caps=caps, _cache=cache).best
 
         cases = [real] + ([best.strategy] if best is not None else [])
-        cases += sample_strategies(rng, laps, compounds, per_stops)
+        cases += sample_strategies(rng, laps, compounds, per_stops, start.lap)
         checks = [_plain(s) + [sim.simulate(d, s, laps=laps, keep_laps=False).total_time]
                   for s in cases]
         info = race.driver(d) or {}
@@ -165,6 +170,7 @@ def build_page_data(race: Race, model: TyreModel, sim: Simulator | None = None,
         "model": {c: [model.compounds[c].offset, model.compounds[c].deg_per_lap]
                   for c in compounds},
         "fuel": model.fuel_per_lap, "start": sim.start_loss.seconds,
+        "startLap": start.lap, "startCause": start.cause, "startKind": start.kind,
         "pit": {"inLap": pl.in_lap, "outLap": pl.out_lap, "total": pl.total,
                 "stops": pl.stops_used, "spread": pl.spread},
         "caps": {c: caps[c].laps for c in compounds if c in caps},
@@ -301,9 +307,11 @@ _JS = r"""
       var p = pits[k], name = "Stop " + (k + 1);
       if (!isLap(p)) {
         out.push(name + ": enter a whole lap number.");
-      } else if (p < 1 || p > laps - 1) {
-        out.push(name + ": lap " + p + " is outside the race. A pit lap is the in-lap, so it " +
-          "must be 1 to " + (laps - 1) + " (" + drv.code + " completed " + laps + " laps).");
+      } else if (p < D.startLap || p > laps - 1) {
+        out.push(name + ": lap " + p + " is outside the race" + (D.startLap > 1 ? " (it is " +
+          "simulated from the restart on lap " + D.startLap + ")" : "") + ". A pit lap is the " +
+          "in-lap, so it must be " + D.startLap + " to " + (laps - 1) + " (" + drv.code +
+          " completed " + laps + " laps).");
       } else if (k > 0 && isLap(pits[k - 1]) && p <= pits[k - 1]) {
         out.push(name + " (lap " + p + ") must come after stop " + k + " (lap " + pits[k - 1] +
           "). Pit laps must go up.");
@@ -322,7 +330,7 @@ _JS = r"""
     }
     var pace = drv.pace, fuel = D.fuel, start = D.start;
     var rows = [], total = 0.0, stints = [];
-    var firsts = [1].concat(pits.map(function (p) { return p + 1; }));
+    var firsts = [D.startLap].concat(pits.map(function (p) { return p + 1; }));
     var lasts = pits.concat([laps]);
     for (var s = 0; s < comps.length; s++) {
       var fit = D.model[comps[s]];
@@ -332,7 +340,7 @@ _JS = r"""
         var age = ages[s] + n - firsts[s];
         var t = base + deg * age - fuel * n;
         var kinds = [];
-        if (n === 1) { t += start; kinds.push("start"); }
+        if (n === D.startLap) { t += start; kinds.push(D.startLap === 1 ? "start" : "restart"); }
         if (has(outLoss, n)) { t += outLoss[n]; kinds.push("out"); }
         if (has(inLoss, n)) { t += inLoss[n]; kinds.push("in"); }
         total += t;
@@ -532,9 +540,9 @@ _JS = r"""
     while (state.pits.length > n) { state.pits.pop(); state.comps.pop(); }
     while (state.pits.length < n) {
       var k = state.pits.length;
-      var first = k ? state.pits[k - 1] + 1 : 1;
-      if (!isLap(first)) first = 1;
-      state.pits.push(Math.min(Math.max(1, Math.floor((first + laps) / 2)), laps - 1));
+      var first = k ? state.pits[k - 1] + 1 : D.startLap;
+      if (!isLap(first)) first = D.startLap;
+      state.pits.push(Math.min(Math.max(D.startLap, Math.floor((first + laps) / 2)), laps - 1));
       state.comps.push(otherCompound(state.comps[k]));
     }
     buildEditor();
@@ -542,9 +550,9 @@ _JS = r"""
   }
   function stintLaps(k) {
     var laps = state.drv.laps;
-    var inRace = function (p) { return isLap(p) && p >= 1 && p <= laps - 1; };
+    var inRace = function (p) { return isLap(p) && p >= D.startLap && p <= laps - 1; };
     if ((k > 0 && !inRace(state.pits[k - 1])) || (k < state.pits.length && !inRace(state.pits[k]))) return "laps ?";
-    var first = k === 0 ? 1 : state.pits[k - 1] + 1;
+    var first = k === 0 ? D.startLap : state.pits[k - 1] + 1;
     var last = k === state.pits.length ? laps : state.pits[k];
     if (last < first) return "laps ?";
     return "laps " + first + "-" + last + " (" + plural(last - first + 1, "lap") + ")";
@@ -592,18 +600,18 @@ _JS = r"""
         var nl = el("label", null, "Stop " + (k + 1) + ": in-lap");
         nl.htmlFor = numId;
         var num = el("input");
-        num.type = "number"; num.id = numId; num.min = "1"; num.max = String(drv.laps - 1);
+        num.type = "number"; num.id = numId; num.min = String(D.startLap); num.max = String(drv.laps - 1);
         num.step = "1"; num.inputMode = "numeric";
         num.value = isLap(state.pits[k]) ? String(state.pits[k]) : "";
         var range = el("input");
-        range.type = "range"; range.min = "1"; range.max = String(drv.laps - 1); range.step = "1";
+        range.type = "range"; range.min = String(D.startLap); range.max = String(drv.laps - 1); range.step = "1";
         range.setAttribute("aria-label", "Stop " + (k + 1) + " in-lap, slider");
         if (isLap(state.pits[k])) range.value = String(state.pits[k]);
         num.addEventListener("input", function () {
           var text = num.value.trim();
           var v = text === "" ? NaN : Number(text);
           state.pits[k] = v;
-          if (isLap(v) && v >= 1 && v <= drv.laps - 1) range.value = String(v);
+          if (isLap(v) && v >= D.startLap && v <= drv.laps - 1) range.value = String(v);
           update();
         });
         range.addEventListener("input", function () {
@@ -895,10 +903,18 @@ def render_page(data: dict) -> str:
              f"<title>Try a strategy: {_esc(race)}</title>\n<style>{css}</style>\n</head>\n"
              "<body>\n<main>\n")
     p.append(f"<h1>Try a strategy: {_esc(race)}</h1>\n")
+    first = data.get("startLap", 1)
+    if first == 1:
+        start_text = f"Lap 1 costs {data['start']:+.2f} s for the standing start."
+    else:
+        start_text = (f"Lap 1 was neutralised ({_esc(data['startCause'])}), so every strategy "
+                      f"and total runs from the restart on lap {first} ({_esc(data['startKind'])}"
+                      f"), which costs {data['start']:+.2f} s; the first tyre is the one fitted "
+                      "for the restart.")
     p.append(f"<p class=\"muted\">{data['raceLaps']} laps. Each stop costs {pit['total']:.2f} s "
              f"(the median of {pit['stops']} green-flag stops at this race; one stop varies by "
-             f"about {pit['spread']:.1f} s). Lap 1 costs {data['start']:+.2f} s for the "
-             f"standing start. Tyres fitted: {_esc(', '.join(data['compounds']))}.</p>\n")
+             f"about {pit['spread']:.1f} s). {start_text} "
+             f"Tyres fitted: {_esc(', '.join(data['compounds']))}.</p>\n")
     p.append("<div class=\"about\"><p><b>What this is.</b> A clean-air model fitted on this "
              "same race: each car runs alone, with no traffic, safety cars or rivals, and every "
              "stop costs the race's median pit loss. The numbers come from the race itself, in "
@@ -946,7 +962,8 @@ def render_page(data: dict) -> str:
              "by lap. Above zero: yours is behind. Hover or tap a point for its value."
              "</figcaption></figure>\n"
              "<h2>Stints</h2>\n<div id=\"stint-tables\"></div>\n"
-             "<p class=\"note\">Times include the start loss on lap 1 and the pit loss on in- "
+             f"<p class=\"note\">Times include the {'start' if first == 1 else 'restart'} "
+             f"loss on lap {first} and the pit loss on in- "
              "and out-laps. Tyre age is in laps; 0 is a new set.</p>\n"
              "</div>\n</section>\n</div>\n")
     if data["warnings"] or pit["stops"] < 10:

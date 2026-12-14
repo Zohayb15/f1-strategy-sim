@@ -39,9 +39,9 @@ from pathlib import Path
 from typing import Iterable
 
 from f1sim.data import OpenF1Error, Race, load_race
-from f1sim.sim import (PitLoss, SimResult, Simulator, Strategy, _ascii, _lap_times,
+from f1sim.sim import (STANDING_RESTART, PitLoss, SimResult, Simulator, Strategy, _ascii,
                        _not_classified, _who, completed_laps, find_driver, real_strategy,
-                       replay)
+                       replay, span_lap_times, span_offset)
 from f1sim.tyres import DRY_COMPOUNDS, MIN_DRIVER_LAPS, TyreModel, fit_tyre_model, neutral_laps
 from f1sim.weather import add_temperature_args, apply_temperature_args
 
@@ -61,14 +61,16 @@ _EXAMPLE = "e.g. 'M 20 H' or 'MEDIUM 15 HARD 35 MEDIUM'"
 
 
 def parse_strategy(text: str, laps: int | None = None, fitted: Iterable[str] | None = None,
-                   start_ages=None) -> Strategy:
+                   start_ages=None, first_lap: int = 1) -> Strategy:
     """Read a strategy such as "M 20 H", "medium-15-hard-35-medium" or "S>12>H".
 
     Compounds are full names or S/M/H (any case); each pit lap (the IN-lap)
     goes between the compound before and after it. Spaces, commas, dashes and
     ">" all separate. ``laps``: the driver's race length, to check pit laps
-    (1 to laps - 1). ``fitted``: compounds the tyre model fitted; any other is
-    an error. Raises ValueError with a plain message.
+    (``first_lap`` to laps - 1). ``first_lap``: the lap the race is simulated
+    from (the restart lap when lap 1 was neutralised; the first compound is
+    the tyre at the restart). ``fitted``: compounds the tyre model fitted; any
+    other is an error. Raises ValueError with a plain message.
     """
     tokens = [t for t in _SEPARATORS.split(str(text).strip()) if t]
     if not tokens:
@@ -108,9 +110,13 @@ def parse_strategy(text: str, laps: int | None = None, fitted: Iterable[str] | N
     for lap in pit_laps:
         if lap < 1:
             raise ValueError(f"pit lap {lap} is before lap 1")
+        if lap < first_lap:
+            raise ValueError(f"pit lap {lap} is before the restart on lap {first_lap}: lap 1 "
+                             f"was neutralised, so the race is simulated from lap {first_lap} "
+                             "and the first compound is the tyre at the restart")
         if laps is not None and lap >= laps:
             raise ValueError(f"pit lap {lap} is out of range: the driver completed {laps} laps, "
-                             f"so pit laps (in-laps) must be 1 to {laps - 1}")
+                             f"so pit laps (in-laps) must be {first_lap} to {laps - 1}")
     if fitted is not None:
         known = [c for c in DRY_COMPOUNDS if c in set(fitted)] + \
                 [c for c in fitted if c not in DRY_COMPOUNDS]
@@ -275,6 +281,8 @@ class Report:
     notes: list[str] = field(default_factory=list)
     model_warnings: list[str] = field(default_factory=list)
     weather_adjusted: bool = False   # assumed track temperature change in use
+    first_lap: int = 1               # totals run from this lap (the restart lap if lap 1
+                                     # was neutralised)
 
     @property
     def delta(self) -> float | None:
@@ -292,8 +300,16 @@ class Report:
 
 
 def _position(race: Race, driver_number: int, laps: int, real_total: float,
-              new_total: float) -> Position | None:
-    """Rank by laps completed, then by lap-time sum, among classified drivers."""
+              new_total: float, start=None) -> Position | None:
+    """Rank by laps completed, then by lap-time sum, among classified drivers.
+
+    Sums run from the race start lap (``sim.race_start``). After a rolling
+    restart each total also gets the driver's place in the queue at the
+    restart (``sim.span_offset``), so everyone is timed from the same moment.
+    """
+    first = 1 if start is None else start.lap
+    own = span_offset(race, driver_number, start)
+    real_total, new_total = real_total + own, new_total + own
     more, group = 0, []
     for r in race.session_result:
         d = r.get("driver_number")
@@ -303,9 +319,10 @@ def _position(race: Race, driver_number: int, laps: int, real_total: float,
         if n > laps:
             more += 1
         elif n == laps:
-            times = _lap_times(race, d)
-            if all(k in times for k in range(1, laps + 1)):
-                group.append((sum(times[k] for k in range(1, laps + 1)), _who(race, d)))
+            times = span_lap_times(race, d, start)
+            if all(k in times for k in range(first, laps + 1)):
+                group.append((sum(times[k] for k in range(first, laps + 1))
+                              + span_offset(race, d, start), _who(race, d)))
     if not group and not more:
         return None
     group.sort()
@@ -336,11 +353,14 @@ def build_report(race: Race, model: TyreModel, driver: str | int, strategy_text:
                          f"needs at least {MIN_DRIVER_LAPS} clean laps from a driver), so their "
                          "race cannot be simulated.")
     notes: list[str] = []
-    yours = parse_strategy(strategy_text, laps=laps, fitted=model.compounds)
+    sim = sim or Simulator(race, model)
+    start = sim.start
+    yours = parse_strategy(strategy_text, laps=laps, fitted=model.compounds,
+                           first_lap=start.lap)
 
     fallback = None
     try:
-        real = real_strategy(race, d, laps, notes)
+        real = real_strategy(race, d, laps, notes, start)
     except ValueError as error:
         real, fallback = None, f"the real strategy cannot be read from the data ({error})"
     if real is not None:
@@ -350,13 +370,21 @@ def build_report(race: Race, model: TyreModel, driver: str | int, strategy_text:
             fallback = (f"the real strategy ({real.label()}) uses {missing[0]}, which the tyre "
                         f"model did not fit for {model.race_name} (fitted: {fitted})")
 
+    if start.restarted:
+        why = (" Tyre changes during the red flag were free." if start.kind == STANDING_RESTART
+               else "")
+        notes.append(f"Lap 1 was neutralised ({start.cause}), so both strategies and every "
+                     f"total run from the restart on lap {start.lap} ({start.kind}). Your first "
+                     f"compound is the tyre at the restart.{why}")
     # Your first set has the real first set's age if it is the same compound
-    # (the car starts on the tyres it qualified on); later sets are new.
+    # (the car starts on the tyres it qualified on, or had at the restart);
+    # later sets are new.
     if real is not None and real.compounds[0] == yours.compounds[0] and real.start_ages[0]:
         ages = (real.start_ages[0],) + (0,) * (len(yours.compounds) - 1)
         yours = Strategy(yours.compounds, yours.pit_laps, ages)
+        at = "" if not start.restarted else f" on lap {start.lap}"
         notes.append(f"Your first {yours.compounds[0]} set is {ages[0]} "
-                     f"lap{'s' if ages[0] != 1 else ''} old, like the "
+                     f"lap{'s' if ages[0] != 1 else ''} old{at}, like the "
                      "real one; your later sets are new.")
     if real is not None and any(real.start_ages[1:]):
         used = ", ".join(f"{c} {a} lap{'s' if a != 1 else ''} old"
@@ -380,14 +408,13 @@ def build_report(race: Race, model: TyreModel, driver: str | int, strategy_text:
     if laps < race.total_laps:
         notes.append(f"{who} completed {laps} of {race.total_laps} laps; every total here "
                      f"covers those {laps} laps.")
-    sim = sim or Simulator(race, model)
     if sim.pit_loss.stops_used < 10:
         notes.append(f"The pit loss rests on only {sim.pit_loss.stops_used} green-flag "
                      "stops, so it is rough.")
 
-    times = _lap_times(race, d)
-    missing_laps = [n for n in range(1, laps + 1) if n not in times]
-    real_total = None if missing_laps else sum(times[n] for n in range(1, laps + 1))
+    times = span_lap_times(race, d, start)
+    missing_laps = [n for n in range(start.lap, laps + 1) if n not in times]
+    real_total = None if missing_laps else sum(times[n] for n in range(start.lap, laps + 1))
     if missing_laps:
         notes.append(f"No real lap time for lap(s) {missing_laps[:5]}; the real total is "
                      "unknown.")
@@ -410,7 +437,7 @@ def build_report(race: Race, model: TyreModel, driver: str | int, strategy_text:
 
     real_tyres: dict[int, tuple[str, int]] = {}
     if real is not None:
-        for compound, first, last, age0 in real.stints(laps):
+        for compound, first, last, age0 in real.stints(laps, start.lap):
             for n in range(first, last + 1):
                 real_tyres[n] = (compound, age0 + n - first)
     rows: list[LapRow] = []
@@ -431,13 +458,13 @@ def build_report(race: Race, model: TyreModel, driver: str | int, strategy_text:
 
     position = None
     if comparison is not None and real_total is not None:
-        position = _position(race, d, laps, real_total, real_total + comparison.delta)
+        position = _position(race, d, laps, real_total, real_total + comparison.delta, start)
 
     info = race.driver(d) or {}
     return Report(model.race_name, d, who, str(info.get("full_name") or ""), laps,
                   race.total_laps, real_total, real, yours, your_result, comparison, fallback,
                   replay_median, sim.pit_loss, rows, position, notes, list(model.warnings),
-                  model.adjusted)
+                  model.adjusted, start.lap)
 
 
 # --------------------------------------------------------------------------
@@ -574,7 +601,8 @@ def format_report(rep: Report, summary: bool = False) -> str:
     mine = len(rep.yours.pit_laps)
     lines.append(f"{'Yours, simulated':<18}{rep.yours.label():<{width}}  {mine:>5}  "
                  f"{mine * pl.total:>10.2f}  {rep.your_result.total_time:9.2f}")
-    lines.append("Real race = the sum of the driver's real lap times.")
+    lines.append("Real race = the sum of the driver's real lap times"
+                 + ("." if rep.first_lap == 1 else f", from the restart on lap {rep.first_lap}."))
     if model_vs_reality(rep):
         lines += _wrap(model_vs_reality(rep))
     lines.append(f"Pit loss {pl.total:.2f} s per stop (median of {pl.stops_used} green-flag "
@@ -609,7 +637,7 @@ def format_report(rep: Report, summary: bool = False) -> str:
         if strategy is None:
             continue
         lines += ["", f"{title}: {strategy.label()}", "  Tyre          Laps    Count     Time s"]
-        for compound, first, last, _ in strategy.stints(rep.laps):
+        for compound, first, last, _ in strategy.stints(rep.laps, rep.first_lap):
             part = [r for r in rep.rows if first <= r.lap <= last]
             if strategy is rep.yours:
                 values = [r.your_time for r in part]
@@ -621,7 +649,9 @@ def format_report(rep: Report, summary: bool = False) -> str:
                      else "        -")
             lines.append(f"  {compound:<12}  {f'{first}-{last}':<7} {last - first + 1:>5}  "
                          f"{total}")
-    lines.append("  Times include the start loss on lap 1 and the pit loss on in- and out-laps.")
+    start_text = ("the start loss on lap 1" if rep.first_lap == 1 else
+                  f"the restart loss on lap {rep.first_lap}")
+    lines.append(f"  Times include {start_text} and the pit loss on in- and out-laps.")
 
     if not summary:
         base_head = "Real strategy, sim" if c else "Real strategy (tyres)"

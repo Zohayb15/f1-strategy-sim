@@ -285,6 +285,19 @@ class SafetyCars(unittest.TestCase):
         _, excluded = clean_laps(race)
         self.assertEqual(excluded[RED_FLAG], 2 * 3)
 
+    def test_red_flag_ends_a_running_safety_car(self):
+        # Melbourne 2023: a safety car turned into a red flag with no "in this
+        # lap" message; it must not stay open to the flag.
+        rc = [
+            {"category": "SafetyCar", "lap_number": 7, "message": "SAFETY CAR DEPLOYED"},
+            {"category": "Flag", "flag": "RED", "scope": "Track", "lap_number": 8,
+             "message": "RED FLAG"},
+            {"category": "SessionStatus", "flag": None, "scope": None, "lap_number": 9,
+             "message": "SESSION STARTED"},
+        ]
+        race = make_race(self.plans(), race_control=rc)
+        self.assertEqual(sc_laps(race), {7, 8, 9})
+
     def test_session_started_without_a_red_flag_changes_nothing(self):
         rc = [{"category": "SessionStatus", "lap_number": 1, "message": "SESSION STARTED"}]
         race = make_race(self.plans(), race_control=rc)
