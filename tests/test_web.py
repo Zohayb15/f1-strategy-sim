@@ -86,7 +86,8 @@ class PageData(unittest.TestCase):
                                                      "wearStderr", "wearRaces", "wearYears"})
         for d in self.data["drivers"]:
             self.assertEqual(set(d), {"n", "code", "name", "pos", "laps", "pace", "real",
-                                      "realTotal", "best", "notes", "checks", "free"})
+                                      "realTotal", "best", "notes", "checks", "free",
+                                      "restart"})
         self.assertNotIn("lap_duration", embed_json(self.data))
         self.assertEqual(self.data["compounds"], ["SOFT", "MEDIUM", "HARD"])
         self.assertEqual(self.data["tolerance"], CHECK_TOLERANCE)

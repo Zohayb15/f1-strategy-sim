@@ -199,7 +199,8 @@ def compare_strategies(sim: Simulator, driver_number: int, base: Strategy, other
     delta = o.total_time - b.total_time
 
     def delta_with(m: TyreModel, pl: PitLoss) -> float:
-        s = Simulator(sim.race, m, pit_loss=pl, start_loss=sim.start_loss)
+        s = Simulator(sim.race, m, pit_loss=pl, start_loss=sim.start_loss,
+                      restart_losses=sim.restart_losses)
         return (s.simulate(driver_number, other, laps=n, keep_laps=False).total_time
                 - s.simulate(driver_number, base, laps=n, keep_laps=False).total_time)
 

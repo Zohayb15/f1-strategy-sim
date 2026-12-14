@@ -6,10 +6,11 @@ import io
 import unittest
 from contextlib import redirect_stdout
 from dataclasses import replace
+from unittest import mock
 
 from f1sim.data import OpenF1Error
 from f1sim.tyres import (
-    CurveCheckRow, collect_curve_check, curve_check_summary, format_curve_check, main,
+    KNOWN_BAD_LABELS, CurveCheckRow, collect_curve_check, curve_check_summary, format_curve_check, main,
 )
 from tests.test_curve import curved_race
 from tests.test_tyres import make_race, standard_plans
@@ -47,9 +48,10 @@ class CollectAndCheck(unittest.TestCase):
         client = FakeClient([
             (curved_race(), 2024, "Testland"),
             (make_race(wet_plans()), 2024, "Rainville"),
-            (make_race(standard_plans()), 2025, "Spa-Francorchamps"),   # refused
+            (make_race(standard_plans()), 2025, "Badlabel"),   # refused
         ])
-        cls.rows, cls.notes = collect_curve_check([2023, 2024, 2025], client=client)
+        with mock.patch.dict(KNOWN_BAD_LABELS, {(2025, "Badlabel"): "labels are wrong"}):
+            cls.rows, cls.notes = collect_curve_check([2023, 2024, 2025], client=client)
 
     def test_dry_race_is_checked_and_the_rule_helps_on_a_curved_race(self):
         self.assertEqual([r.name for r in self.rows], ["Testland 2024"])
@@ -64,7 +66,7 @@ class CollectAndCheck(unittest.TestCase):
         text = "\n".join(self.notes)
         self.assertIn("2023: season not in the cache", text)
         self.assertIn("Rainville 2024: wet (", text)
-        self.assertIn("Spa-Francorchamps 2025: tyre model refused or failed", text)
+        self.assertIn("Badlabel 2025: tyre model refused or failed", text)
         self.assertEqual(len(self.notes), 3)
 
     def test_report(self):
