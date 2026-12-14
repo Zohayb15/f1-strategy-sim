@@ -1,0 +1,718 @@
+"""Fit a simple tyre model for one race from its real lap times.
+
+The model, fitted by least squares on clean laps (pure Python):
+
+    lap_time = driver_pace[driver]
+             + offset[compound]                 # 0 for the reference compound
+             + deg_per_lap[compound] * tyre_age
+             - fuel_per_lap * lap_number
+
+``fuel_per_lap`` is a "race progress" term: the car gets lighter as fuel burns
+and the track rubbers in. Lap times cannot tell those two apart, so the term
+holds both. Inside one stint tyre age and lap number rise together, so the
+term is only pinned down by the jump in pace after a pit stop. When the data
+does not pin it down (see ``FUEL_RULE``), the model uses an assumed fuel
+effect instead and says so in ``fuel_source``.
+
+Usage:
+    from f1sim.data import load_race
+    from f1sim.tyres import fit_tyre_model
+
+    model = fit_tyre_model(load_race(2024, "Monza"))
+    model.compounds["HARD"].deg_per_lap
+    model.lap_time(16, "HARD", tyre_age=10, lap_number=30)
+
+Command line:
+    python -m f1sim.tyres 2024 Monza
+"""
+
+from __future__ import annotations
+
+import math
+import re
+import sys
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+
+from f1sim.data import OpenF1Error, Race, load_race
+
+DRY_COMPOUNDS = ("SOFT", "MEDIUM", "HARD")
+
+# Assumed fuel effect, used when the data cannot identify the progress term.
+FUEL_SECONDS_PER_KG = 0.03
+FUEL_KG_PER_RACE = 110.0
+
+# A fitted progress term is kept only if all of these hold; otherwise the
+# assumed fuel effect is used. Chosen before looking at any race.
+FUEL_MIN_T = 3.0         # estimate at least 3 standard errors above zero
+FUEL_MAX_STDERR = 0.02   # s/lap
+FUEL_MAX = 0.20          # s/lap; more than ~10 s over a race is not believable
+FUEL_RULE = (
+    f"fitted term kept only if it is > {FUEL_MIN_T:g} standard errors above 0, "
+    f"its standard error is <= {FUEL_MAX_STDERR} s/lap and it is <= {FUEL_MAX} s/lap"
+)
+
+SLOW_LAP_FACTOR = 1.05   # coarse filter: laps > 5% slower than the driver's median
+OUTLIER_MADS = 3.5       # residual filter: |residual - median| > 3.5 robust SDs
+MIN_COMPOUND_LAPS = 10   # fewer clean laps than this: compound is not fitted
+MIN_DRIVER_LAPS = 5      # fewer clean laps than this: driver is not fitted
+
+# Exclusion reasons, in the order they are checked. A lap is counted once,
+# under the first reason that applies.
+AFTER_FINISH = "after the finish"
+LAP_ONE = "lap 1"
+NO_TIME = "no lap time"
+RED_FLAG = "red flag (and restart lap)"
+SAFETY_CAR = "safety car / VSC (and restart lap)"
+PIT_IN = "pit in lap"
+PIT_OUT = "pit out lap"
+DUPLICATE = "duplicate lap row"
+STINT_PROBLEM = "no stint, or stints overlap"
+NOT_DRY = "wet, intermediate or unknown compound"
+SLOW = f"slow lap (> {SLOW_LAP_FACTOR - 1:.0%} over driver's median)"
+FEW_COMPOUND = f"compound with < {MIN_COMPOUND_LAPS} clean laps"
+FEW_DRIVER = f"driver with < {MIN_DRIVER_LAPS} clean laps"
+OUTLIER = f"residual outlier (> {OUTLIER_MADS:g} MADs)"
+REASONS = (AFTER_FINISH, LAP_ONE, NO_TIME, RED_FLAG, SAFETY_CAR, PIT_IN, PIT_OUT,
+           DUPLICATE, STINT_PROBLEM, NOT_DRY, SLOW, FEW_COMPOUND, FEW_DRIVER, OUTLIER)
+
+
+# --------------------------------------------------------------------------
+# Safety cars, VSCs and red flags
+# --------------------------------------------------------------------------
+
+def _parse_time(value) -> float | None:
+    """ISO 8601 string from OpenF1 -> POSIX seconds, or None."""
+    if not isinstance(value, str) or not value:
+        return None
+    text = value.strip().replace("Z", "+00:00")
+    # Python 3.10's fromisoformat wants 3 or 6 fraction digits.
+    text = re.sub(r"\.(\d+)", lambda m: "." + (m.group(1) + "000000")[:6], text, count=1)
+    try:
+        moment = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=timezone.utc)
+    return moment.timestamp()
+
+
+@dataclass
+class _Period:
+    kind: str             # "SC", "VSC" or "RED"
+    start_lap: int
+    end_lap: int          # last neutralised lap (leader's lap count)
+    start_time: float | None
+    end_time: float | None  # None: unknown or never ended
+
+
+def _neutral_periods(race: Race) -> tuple[list[_Period], list[str]]:
+    """Safety car, VSC and red flag periods from race control messages."""
+    last_lap = race.total_laps or max((m.get("lap_number") or 0 for m in race.race_control),
+                                      default=0)
+    messages = sorted(
+        race.race_control,
+        key=lambda m: (m.get("lap_number") or 0, _parse_time(m.get("date")) or 0.0),
+    )
+    periods: list[_Period] = []
+    warnings: list[str] = []
+    open_: dict[str, tuple[int, float | None]] = {}
+
+    def close(kind: str, lap: int, when: float | None) -> None:
+        start_lap, start_time = open_.pop(kind)
+        periods.append(_Period(kind, start_lap, max(lap, start_lap), start_time, when))
+
+    for m in messages:
+        lap = m.get("lap_number")
+        text = str(m.get("message") or "").upper()
+        when = _parse_time(m.get("date"))
+        category = m.get("category")
+        flag = str(m.get("flag") or "").upper()
+
+        if category == "SafetyCar":
+            kind = "VSC" if ("VIRTUAL" in text or "VSC" in text) else "SC"
+            if "DEPLOYED" in text:
+                is_start = True
+            elif "ENDING" in text or "IN THIS LAP" in text or "ENDED" in text:
+                is_start = False
+            else:
+                continue  # e.g. "SAFETY CAR THROUGH THE PIT LANE"
+            if lap is None:
+                warnings.append(f"Race control message without a lap number ignored: {text}")
+                continue
+            if is_start:
+                if kind == "SC" and "VSC" in open_:   # VSC turned into a full SC
+                    close("VSC", lap, when)
+                open_.setdefault(kind, (lap, when))
+            elif kind in open_:
+                close(kind, lap, when)
+            else:
+                warnings.append(f"'{text}' on lap {lap} has no matching start; ignored.")
+        elif category == "Flag" and flag == "RED":
+            if lap is None:
+                warnings.append("Red flag without a lap number ignored.")
+                continue
+            open_.setdefault("RED", (lap, when))
+        elif category == "Flag" and flag == "GREEN" and "RED" in open_ \
+                and m.get("scope") in (None, "Track"):
+            close("RED", lap if lap is not None else open_["RED"][0], when)
+
+    for kind in list(open_):  # never ended: neutralised to the flag
+        start_lap, start_time = open_.pop(kind)
+        periods.append(_Period(kind, start_lap, max(last_lap, start_lap), start_time, None))
+    return periods, warnings
+
+
+def sc_laps(race: Race, include_restart: bool = False) -> set[int]:
+    """Lap numbers run under a safety car, VSC or red flag.
+
+    Laps are counted from deploy to end message (the leader's lap count, as
+    race control gives it). With ``include_restart=True`` the lap after each
+    period, which starts from low tyre and brake temperatures, is included too.
+    """
+    laps: set[int] = set()
+    for p in _neutral_periods(race)[0]:
+        laps.update(range(p.start_lap, p.end_lap + 1 + (1 if include_restart else 0)))
+    return laps
+
+
+# --------------------------------------------------------------------------
+# Cleaning
+# --------------------------------------------------------------------------
+
+def _median(values: list[float]) -> float:
+    ordered = sorted(values)
+    n = len(ordered)
+    if n == 0:
+        raise ValueError("median of nothing")
+    mid = n // 2
+    return ordered[mid] if n % 2 else 0.5 * (ordered[mid - 1] + ordered[mid])
+
+
+def _stint_for_lap(stints: list[dict], lap: int) -> tuple[dict | None, bool]:
+    """(stint, conflict) for one lap. Open-ended stints run to the next one."""
+    matches = []
+    starts = sorted(s["lap_start"] for s in stints if s.get("lap_start") is not None)
+    for s in stints:
+        start = s.get("lap_start")
+        if start is None:
+            continue
+        end = s.get("lap_end")
+        if end is None:
+            later = [x for x in starts if x > start]
+            end = later[0] - 1 if later else 10**6
+        if start <= lap <= end:
+            matches.append(s)
+    if len(matches) == 1:
+        return matches[0], False
+    if not matches:
+        return None, False
+    return None, True
+
+
+def clean_laps(race: Race) -> tuple[list[dict], dict[str, int]]:
+    """Laps fit for the tyre model, and how many were dropped for each reason.
+
+    Each row: driver_number, lap_number, compound, tyre_age, lap_duration,
+    stint_number. ``tyre_age = tyre_age_at_start + (lap_number - lap_start)``.
+
+    Rule-based exclusions only (see ``REASONS``); the residual outlier, compound
+    and driver minimum filters happen in ``fit_tyre_model``.
+    """
+    excluded = {reason: 0 for reason in REASONS}
+    periods, _ = _neutral_periods(race)
+    total = race.total_laps
+
+    def lap_set(kind_filter) -> set[int]:
+        out: set[int] = set()
+        for p in periods:
+            if kind_filter(p.kind):
+                out.update(range(p.start_lap, p.end_lap + 2))  # + restart lap
+        return out
+
+    red_laps = lap_set(lambda k: k == "RED")
+    sc_set = lap_set(lambda k: k != "RED")
+
+    candidates: list[dict] = []
+    drivers = sorted({lap["driver_number"] for lap in race.laps
+                      if lap.get("driver_number") is not None})
+    for driver in drivers:
+        laps = race.laps_for(driver)
+        stints = race.stints_for(driver)
+        pit_in = {p["lap_number"] for p in race.pits_for(driver) if p.get("lap_number")}
+        pit_out = {n + 1 for n in pit_in}
+        # Stint boundaries also mark stops, in case the pit data is missing one.
+        starts = sorted(s["lap_start"] for s in stints if s.get("lap_start") is not None)
+        for s in stints:
+            start, end = s.get("lap_start"), s.get("lap_end")
+            if start is not None and start > 1:
+                pit_out.add(start)
+            if end is not None and any(x > end for x in starts):
+                pit_in.add(end)
+
+        # Time-based neutralisation, which also catches lapped cars whose own
+        # lap count differs from the leader's.
+        neutral_time: dict[int, str] = {}
+        timed = [(_parse_time(lap.get("date_start")), lap) for lap in laps]
+        for p in periods:
+            if p.start_time is None:
+                continue
+            p_end = p.end_time if p.end_time is not None else math.inf
+            restart_found = False
+            for t0, lap in timed:
+                if t0 is None:
+                    continue
+                dur = lap.get("lap_duration") or 0.0
+                if t0 <= p_end and t0 + dur >= p.start_time:
+                    neutral_time.setdefault(lap["lap_number"], p.kind)
+                elif t0 > p_end and not restart_found:
+                    neutral_time.setdefault(lap["lap_number"], p.kind)
+                    restart_found = True
+
+        seen: set[int] = set()
+        for lap in laps:
+            n = lap.get("lap_number")
+            duration = lap.get("lap_duration")
+            if n is None:
+                excluded[NO_TIME] += 1
+                continue
+            if total and n > total:
+                reason = AFTER_FINISH
+            elif n == 1:
+                reason = LAP_ONE
+            elif duration is None or duration <= 0:
+                reason = NO_TIME
+            elif n in red_laps or neutral_time.get(n) == "RED":
+                reason = RED_FLAG
+            elif n in sc_set or n in neutral_time:
+                reason = SAFETY_CAR
+            elif n in pit_in:
+                reason = PIT_IN
+            elif lap.get("is_pit_out_lap") or n in pit_out:
+                reason = PIT_OUT
+            elif n in seen:
+                reason = DUPLICATE
+            else:
+                reason = None
+            seen.add(n)
+            if reason:
+                excluded[reason] += 1
+                continue
+
+            stint, conflict = _stint_for_lap(stints, n)
+            if stint is None or stint.get("tyre_age_at_start") is None:
+                excluded[STINT_PROBLEM] += 1
+                continue
+            compound = str(stint.get("compound") or "").upper()
+            if compound not in DRY_COMPOUNDS:
+                excluded[NOT_DRY] += 1
+                continue
+            candidates.append({
+                "driver_number": driver,
+                "lap_number": n,
+                "compound": compound,
+                "tyre_age": stint["tyre_age_at_start"] + (n - stint["lap_start"]),
+                "lap_duration": float(duration),
+                "stint_number": stint.get("stint_number"),
+            })
+
+    # Coarse filter for laps far off the driver's typical pace (damage,
+    # yellow flags, a spin, being lapped), before any model is fitted.
+    rows: list[dict] = []
+    by_driver: dict[int, list[dict]] = {}
+    for row in candidates:
+        by_driver.setdefault(row["driver_number"], []).append(row)
+    for driver_rows in by_driver.values():
+        limit = SLOW_LAP_FACTOR * _median([r["lap_duration"] for r in driver_rows])
+        for row in driver_rows:
+            if row["lap_duration"] > limit:
+                excluded[SLOW] += 1
+            else:
+                rows.append(row)
+    return rows, excluded
+
+
+# --------------------------------------------------------------------------
+# Least squares
+# --------------------------------------------------------------------------
+
+def _invert(matrix: list[list[float]]) -> list[list[float]]:
+    """Gauss-Jordan inverse with partial pivoting. Raises ValueError if singular."""
+    n = len(matrix)
+    a = [row[:] + [1.0 if i == j else 0.0 for j in range(n)] for i, row in enumerate(matrix)]
+    scale = max((abs(matrix[i][i]) for i in range(n)), default=1.0) or 1.0
+    for col in range(n):
+        pivot = max(range(col, n), key=lambda r: abs(a[r][col]))
+        if abs(a[pivot][col]) < 1e-10 * scale:
+            raise ValueError("the model is not identifiable from these laps")
+        a[col], a[pivot] = a[pivot], a[col]
+        p = a[col][col]
+        a[col] = [v / p for v in a[col]]
+        for r in range(n):
+            if r != col and a[r][col] != 0.0:
+                f = a[r][col]
+                row_c = a[col]
+                a[r] = [v - f * w for v, w in zip(a[r], row_c)]
+    return [row[n:] for row in a]
+
+
+@dataclass
+class _Fit:
+    params: dict            # name -> value
+    stderr: dict            # name -> max(OLS, cluster-robust) standard error
+    residuals: list[float]
+    ssr: float
+
+
+def _ols(rows: list[dict], ref: str, fuel_fixed: float | None) -> _Fit:
+    drivers = sorted({r["driver_number"] for r in rows})
+    compounds = [c for c in DRY_COMPOUNDS if any(r["compound"] == c for r in rows)]
+    names: list = [("driver", d) for d in drivers]
+    names += [("offset", c) for c in compounds if c != ref]
+    names += [("deg", c) for c in compounds]
+    if fuel_fixed is None:
+        names.append("fuel")
+    index = {name: i for i, name in enumerate(names)}
+    k = len(names)
+
+    def features(r: dict) -> list[tuple[int, float]]:
+        x = [(index[("driver", r["driver_number"])], 1.0)]
+        if r["compound"] != ref:
+            x.append((index[("offset", r["compound"])], 1.0))
+        x.append((index[("deg", r["compound"])], float(r["tyre_age"])))
+        if fuel_fixed is None:
+            x.append((index["fuel"], -float(r["lap_number"])))
+        return x
+
+    def target(r: dict) -> float:
+        y = r["lap_duration"]
+        return y if fuel_fixed is None else y + fuel_fixed * r["lap_number"]
+
+    xtx = [[0.0] * k for _ in range(k)]
+    xty = [0.0] * k
+    feats = [features(r) for r in rows]
+    for x, r in zip(feats, rows):
+        y = target(r)
+        for i, xi in x:
+            xty[i] += xi * y
+            for j, xj in x:
+                xtx[i][j] += xi * xj
+    inv = _invert(xtx)
+    beta = [sum(inv[i][j] * xty[j] for j in range(k)) for i in range(k)]
+
+    residuals = [target(r) - sum(beta[i] * xi for i, xi in x) for x, r in zip(feats, rows)]
+    ssr = sum(e * e for e in residuals)
+    n = len(rows)
+    dof = max(n - k, 1)
+    sigma2 = ssr / dof
+
+    # Cluster-robust (by driver) covariance: one driver's laps share traffic,
+    # car problems and set-up, so their errors are not independent.
+    scores: dict[int, list[float]] = {}
+    for x, r, e in zip(feats, rows, residuals):
+        s = scores.setdefault(r["driver_number"], [0.0] * k)
+        for i, xi in x:
+            s[i] += xi * e
+    groups = len(scores)
+    meat = [[0.0] * k for _ in range(k)]
+    for s in scores.values():
+        nz = [(i, v) for i, v in enumerate(s) if v != 0.0]
+        for i, vi in nz:
+            for j, vj in nz:
+                meat[i][j] += vi * vj
+    c = (groups / max(groups - 1, 1)) * ((n - 1) / dof)
+
+    params, stderr = {}, {}
+    for name, i in index.items():
+        params[name] = beta[i]
+        classic = sigma2 * inv[i][i]
+        if isinstance(name, tuple) and name[0] == "driver":
+            stderr[name] = math.sqrt(max(classic, 0.0))
+            continue
+        # Reported standard error: the larger of the classic and the
+        # cluster-robust one (the i-th diagonal of c * inv @ meat @ inv).
+        row = inv[i]
+        robust = c * sum(row[a] * sum(meat[a][b] * row[b] for b in range(k)) for a in range(k))
+        stderr[name] = math.sqrt(max(classic, robust, 0.0))
+    return _Fit(params, stderr, residuals, ssr)
+
+
+# --------------------------------------------------------------------------
+# The model
+# --------------------------------------------------------------------------
+
+@dataclass
+class CompoundFit:
+    """Fitted numbers for one dry compound."""
+
+    compound: str
+    offset: float          # s vs the reference compound, both new (age 0)
+    offset_stderr: float
+    deg_per_lap: float     # s lost per lap of tyre age
+    deg_stderr: float
+    laps_used: int
+    stints_used: int
+
+
+@dataclass
+class TyreModel:
+    """Tyre model for one race. See the module docstring for the formula."""
+
+    race_name: str
+    total_laps: int
+    reference: str                         # compound whose offset is 0
+    compounds: dict[str, CompoundFit]      # only compounds that were fitted
+    driver_pace: dict[int, float]          # base lap time at lap 0, new reference tyre
+    fuel_per_lap: float                    # s gained per lap (fuel burn + track)
+    fuel_source: str                       # "fitted" or "assumed"
+    fuel_fitted: float | None              # what the data said, even if not used
+    fuel_fitted_stderr: float | None
+    rmse: float                            # s, sqrt(mean squared residual)
+    r_squared: float                       # vs the overall mean lap time
+    r_squared_within: float                # vs each driver's own mean lap time
+    laps_used: int
+    laps_total: int
+    excluded: dict[str, int]
+    warnings: list[str] = field(default_factory=list)
+
+    @property
+    def offset(self) -> dict[str, float]:
+        return {c: f.offset for c, f in self.compounds.items()}
+
+    @property
+    def deg_per_lap(self) -> dict[str, float]:
+        return {c: f.deg_per_lap for c, f in self.compounds.items()}
+
+    def lap_time(self, driver_number: int, compound: str, tyre_age: float,
+                 lap_number: int) -> float:
+        """Predicted clean-air lap time in seconds.
+
+        Raises KeyError for a driver or compound the model was not fitted on.
+        """
+        compound = compound.upper()
+        if driver_number not in self.driver_pace:
+            raise KeyError(f"driver {driver_number} has no fitted pace in {self.race_name}")
+        if compound not in self.compounds:
+            fitted = ", ".join(self.compounds) or "none"
+            raise KeyError(f"{compound} was not fitted for {self.race_name} (fitted: {fitted})")
+        fit = self.compounds[compound]
+        return (self.driver_pace[driver_number] + fit.offset
+                + fit.deg_per_lap * tyre_age - self.fuel_per_lap * lap_number)
+
+
+def _usable(rows: list[dict], excluded: dict[str, int]) -> list[dict]:
+    """Drop compounds and drivers with too little data, until stable."""
+    while True:
+        laps_by_compound: dict[str, list[dict]] = {}
+        for r in rows:
+            laps_by_compound.setdefault(r["compound"], []).append(r)
+        thin = {c for c, rs in laps_by_compound.items()
+                if len(rs) < MIN_COMPOUND_LAPS or len({r["tyre_age"] for r in rs}) < 2}
+        laps_by_driver: dict[int, int] = {}
+        for r in rows:
+            if r["compound"] not in thin:
+                laps_by_driver[r["driver_number"]] = laps_by_driver.get(r["driver_number"], 0) + 1
+        few = {d for d, n in laps_by_driver.items() if n < MIN_DRIVER_LAPS}
+        if not thin and not few:
+            return rows
+        kept = []
+        for r in rows:
+            if r["compound"] in thin:
+                excluded[FEW_COMPOUND] += 1
+            elif r["driver_number"] in few:
+                excluded[FEW_DRIVER] += 1
+            else:
+                kept.append(r)
+        rows = kept
+
+
+def _stints(rows: list[dict]) -> int:
+    return len({(r["driver_number"], r["stint_number"]) for r in rows})
+
+
+def assumed_fuel_per_lap(total_laps: int) -> float:
+    """About 0.03 s/kg times about 110 kg, spread over the race distance."""
+    return FUEL_SECONDS_PER_KG * FUEL_KG_PER_RACE / max(total_laps, 1)
+
+
+def fit_tyre_model(race: Race) -> TyreModel:
+    """Fit the tyre model for one race. Raises ValueError if nothing can be fitted."""
+    rows, excluded = clean_laps(race)
+    warnings = list(_neutral_periods(race)[1])
+    before: dict[str, list[dict]] = {}
+    for r in rows:
+        before.setdefault(r["compound"], []).append(r)
+    rows = _usable(rows, excluded)
+    for c, rs in before.items():
+        if not any(r["compound"] == c for r in rows):
+            warnings.append(f"{c}: only {len(rs)} clean lap(s) in {_stints(rs)} stint(s); "
+                            "not fitted.")
+    if not rows:
+        raise ValueError(f"{race.name}: no clean dry laps to fit")
+
+    compounds_present = [c for c in DRY_COMPOUNDS if any(r["compound"] == c for r in rows)]
+    ref = "MEDIUM" if "MEDIUM" in compounds_present else max(
+        compounds_present, key=lambda c: sum(r["compound"] == c for r in rows))
+    total_laps = race.total_laps or max(r["lap_number"] for r in rows)
+    assumed = assumed_fuel_per_lap(total_laps)
+
+    # First fit (progress term free if the data allows), then drop residual outliers once.
+    try:
+        first = _ols(rows, ref, None)
+    except ValueError:
+        first = _ols(rows, ref, assumed)
+    med = _median(first.residuals)
+    mad = _median([abs(e - med) for e in first.residuals])
+    limit = OUTLIER_MADS * 1.4826 * mad
+    kept = [r for r, e in zip(rows, first.residuals) if abs(e - med) <= limit]
+    excluded[OUTLIER] += len(rows) - len(kept)
+    rows = _usable(kept, excluded)
+    if not any(r["compound"] == ref for r in rows):
+        raise ValueError(f"{race.name}: reference compound {ref} lost all its laps")
+
+    # Final fit; keep the progress term only if the data really identifies it.
+    fuel_fitted = fuel_se = None
+    try:
+        free = _ols(rows, ref, None)
+        fuel_fitted, fuel_se = free.params["fuel"], free.stderr["fuel"]
+    except ValueError:
+        free = None
+    if free is not None and fuel_se > 0 and fuel_fitted / fuel_se > FUEL_MIN_T \
+            and fuel_se <= FUEL_MAX_STDERR and fuel_fitted <= FUEL_MAX:
+        fit, fuel, source = free, fuel_fitted, "fitted"
+    else:
+        fit, fuel, source = _ols(rows, ref, assumed), assumed, "assumed"
+        seen = ("cannot be separated from tyre age at all" if free is None else
+                f"not identified by the data (fitted {fuel_fitted:+.3f} +- {fuel_se:.3f} s/lap)")
+        warnings.append(
+            f"Race progress term {seen}; using an ASSUMED fuel effect of {assumed:.3f} s/lap "
+            f"({FUEL_SECONDS_PER_KG} s/kg x {FUEL_KG_PER_RACE:g} kg / {total_laps} laps). "
+            "Degradation rates depend on this assumption.")
+
+    compounds: dict[str, CompoundFit] = {}
+    for c in DRY_COMPOUNDS:
+        rs = [r for r in rows if r["compound"] == c]
+        if not rs:
+            continue
+        compounds[c] = CompoundFit(
+            compound=c,
+            offset=fit.params.get(("offset", c), 0.0),
+            offset_stderr=fit.stderr.get(("offset", c), 0.0),
+            deg_per_lap=fit.params[("deg", c)],
+            deg_stderr=fit.stderr[("deg", c)],
+            laps_used=len(rs),
+            stints_used=_stints(rs),
+        )
+    driver_pace = {k[1]: v for k, v in fit.params.items()
+                   if isinstance(k, tuple) and k[0] == "driver"}
+
+    ys = [r["lap_duration"] for r in rows]
+    mean_y = sum(ys) / len(ys)
+    sst = sum((y - mean_y) ** 2 for y in ys)
+    driver_means: dict[int, list[float]] = {}
+    for r in rows:
+        driver_means.setdefault(r["driver_number"], []).append(r["lap_duration"])
+    sst_within = sum((r["lap_duration"] - sum(driver_means[r["driver_number"]])
+                      / len(driver_means[r["driver_number"]])) ** 2 for r in rows)
+    rmse = math.sqrt(fit.ssr / len(rows))
+
+    # Plain-English flags for anything implausible.
+    for c, f in compounds.items():
+        if f.deg_per_lap < 0:
+            warnings.append(f"{c} degradation is negative ({f.deg_per_lap:+.3f} s/lap): "
+                            "implausible; wear is hidden by fuel/track gains, traffic or tyre "
+                            "management.")
+        elif f.deg_per_lap > 0.3:
+            warnings.append(f"{c} degradation ({f.deg_per_lap:.3f} s/lap) is unusually high.")
+        if f.stints_used < 2:
+            warnings.append(f"{c} comes from a single stint; its numbers rest on one driver.")
+        elif f.laps_used < 50:
+            warnings.append(f"{c} has only {f.laps_used} clean laps; treat it as rough.")
+    order = [c for c in DRY_COMPOUNDS if c in compounds]
+    for softer, harder in zip(order, order[1:]):
+        gap = compounds[harder].offset - compounds[softer].offset
+        if gap < 0:
+            warnings.append(f"{softer} is slower than {harder} when new by {-gap:.2f} s: "
+                            "unexpected.")
+        elif gap > 2.0:
+            warnings.append(f"{softer} is {gap:.2f} s faster than {harder} when new: "
+                            "larger than usual.")
+    if rmse > 1.0:
+        warnings.append(f"RMSE {rmse:.2f} s is high for clean laps.")
+
+    return TyreModel(
+        race_name=race.name,
+        total_laps=total_laps,
+        reference=ref,
+        compounds=compounds,
+        driver_pace=driver_pace,
+        fuel_per_lap=fuel,
+        fuel_source=source,
+        fuel_fitted=fuel_fitted,
+        fuel_fitted_stderr=fuel_se,
+        rmse=rmse,
+        r_squared=1 - fit.ssr / sst if sst > 0 else 0.0,
+        r_squared_within=1 - fit.ssr / sst_within if sst_within > 0 else 0.0,
+        laps_used=len(rows),
+        laps_total=len(race.laps),
+        excluded={k: v for k, v in excluded.items() if v},
+        warnings=warnings,
+    )
+
+
+# --------------------------------------------------------------------------
+# Command line
+# --------------------------------------------------------------------------
+
+def _report(model: TyreModel) -> str:
+    lines = [f"Tyre model: {model.race_name}, {model.total_laps} laps",
+             f"Laps used: {model.laps_used} of {model.laps_total}   "
+             f"RMSE {model.rmse:.3f} s   R^2 {model.r_squared:.3f} "
+             f"(within driver {model.r_squared_within:.3f})",
+             "",
+             f"Compound  Laps  Stints  Pace vs {model.reference} new  Degradation s/lap",
+             ]
+    for f in model.compounds.values():
+        pace = "reference" if f.compound == model.reference else \
+            f"{f.offset:+.3f} +- {f.offset_stderr:.3f}"
+        lines.append(f"{f.compound:<8}  {f.laps_used:>4}  {f.stints_used:>6}  "
+                     f"{pace:<18}  {f.deg_per_lap:+.3f} +- {f.deg_stderr:.3f}")
+    lines.append("")
+    fuel_only = assumed_fuel_per_lap(model.total_laps)
+    if model.fuel_source == "fitted":
+        lines.append(f"Race progress (fuel + track): {model.fuel_per_lap:.3f} s/lap faster "
+                     f"each lap, fitted (+- {model.fuel_fitted_stderr:.3f}); "
+                     f"fuel alone would be about {fuel_only:.3f}")
+    else:
+        seen = ("" if model.fuel_fitted is None else
+                f"; data said {model.fuel_fitted:+.3f} +- {model.fuel_fitted_stderr:.3f}")
+        lines.append(f"Race progress (fuel + track): {model.fuel_per_lap:.3f} s/lap faster "
+                     f"each lap, ASSUMED{seen}")
+    lines.append("")
+    lines.append("Excluded laps:")
+    for reason, count in model.excluded.items():
+        lines.append(f"  {count:>4}  {reason}")
+    if model.warnings:
+        lines.append("")
+        lines.append("Warnings:")
+        lines.extend(f"  - {w}" for w in model.warnings)
+    return "\n".join(lines)
+
+
+def main(argv: list[str] | None = None) -> int:
+    argv = sys.argv[1:] if argv is None else argv
+    if len(argv) < 2 or not argv[0].isdigit():
+        print("Usage: python -m f1sim.tyres <year> <place>   e.g. 2024 Monza")
+        return 2
+    try:
+        race = load_race(int(argv[0]), " ".join(argv[1:]))
+        model = fit_tyre_model(race)
+    except (LookupError, OpenF1Error, ValueError) as error:
+        print(error)
+        return 1
+    print(_report(model))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
