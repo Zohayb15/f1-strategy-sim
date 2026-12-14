@@ -17,3 +17,6 @@ venv/
 .idea/
 .DS_Store
 Thumbs.db
+
+# Pages the tools write (made from OpenF1 data): never committed
+*.html

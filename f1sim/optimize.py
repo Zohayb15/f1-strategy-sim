@@ -629,7 +629,7 @@ def build_driver_report(race: Race, model: TyreModel, driver: str | int,
 
 IGNORES = [
     "traffic and track position: every car runs alone in clean air;",
-    "safety cars and VSCs, which make a stop cheaper (not modelled yet);",
+    "safety cars and VSCs, which make a stop cheaper (python -m f1sim.risk adds them);",
     "undercut and overcut against rivals, and team orders;",
     "how many sets of each compound the driver really had left (every stint here is a "
     "new set, the first one included);",
