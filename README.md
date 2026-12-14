@@ -32,12 +32,13 @@ The first run of a race downloads about 8 small files from [OpenF1](https://open
 |---|---|---|
 | What if this driver had pitted on another lap, or used other tyres? | `compare` | On the dry races checked, it predicts a driver left out of the fit to within 0.23 to 0.47 s a lap on average. A few seconds' difference over a race is inside its error, and it says so. |
 | What was the best strategy? | `optimize` | Same model; it is hindsight, fitted on the race itself. |
+| What did practice say, before the race? | `forecast` | Weak: on 2024 it matched the winner's stop count in 3 of 19 dry races; reusing last year's race did better. See [Forecast from practice](#forecast-from-practice). |
 | How likely is a safety car to wreck a strategy? | `risk` | Safety car and VSC odds are measured from 93 races; too few per circuit to tell tracks apart. |
 | What if the track were hotter? | `compare --track-temp +10` | Wear +18.9 % per 10 C, measured across 82 races, but the range includes 0. |
 | When should a driver have switched to intermediates, or back to slicks? | `wet` | Rougher: 0.39 to 0.91 s a lap (1.94 at Melbourne 2025), and it refuses laps it has no data for. |
 | Where would the driver rejoin after a stop, and could they pass? | `traffic` | Dirty air and passing are measured from 82 races, but checked on four races it places drivers worse than the plain model (41 against 53 of 77 exactly right). |
 
-Every tool is one car against the clock except `traffic`. The numbers come from the same race, so they are hindsight. Each section below says how the accuracy was checked.
+Every tool is one car against the clock except `traffic`. The numbers come from the same race, so they are hindsight, except in `forecast`, which fits the tyres on practice (see [Forecast from practice](#forecast-from-practice)). Each section below says how the accuracy was checked.
 
 ## Walkthrough: Leclerc at Monza 2024
 
@@ -178,7 +179,7 @@ Weather what-if, your setting: track +10 C vs the real race (which ran 43.5-51.7
 python -m f1sim.web 2024 Monza --html monza.html
 ```
 
-**Run the tests** (398, offline; one runs the page's JavaScript and is skipped without `node`):
+**Run the tests** (419, offline; one runs the page's JavaScript and is skipped without `node`):
 
 ```bash
 python -m unittest
@@ -214,7 +215,7 @@ Limits:
 
 - Traffic, overtaking and track position are only in `f1sim.traffic`, where the other cars replay their real race and do not react to yours (see [Traffic](#traffic)); every other tool is one car against the clock, so it usually comes out fast. Checked on four races, the traffic model does not place drivers better than the clean-air model.
 - Tyre wear is a straight line in tyre age (a curve is off by default; see [Tyre wear shape](#tyre-wear-shape)); stints are capped at the oldest tyre age seen, so no curve or line runs past the data. A sudden "cliff" is not modelled.
-- The numbers come from the same race: hindsight.
+- The numbers come from the same race: hindsight. `f1sim.forecast` fits the tyres on practice instead, and on 2024 it predicts the race poorly (see [Forecast from practice](#forecast-from-practice)).
 - At Montreal, Melbourne and Monaco, OpenF1's stint data often starts the new tyre one lap before the pit stop. When the pit record and the pit-out lap agree, the stop is put on the pit record's lap (249 stops in 10 of the 93 races). This lowered the green-lap replay error at Melbourne 2024 from 13.0 to 9.5 s and at Monaco 2025 from 15.0 to 10.3 s; Melbourne 2026 went from 11.1 to 12.0 s.
 - Small differences are inside the model's error. The tools say "too close to call" when the +- includes zero.
 - Safety car and VSC chances, counts, lengths and start laps are measured from 93 races (2023-2026). Per circuit that is only 3 or 4 races, too few to tell tracks apart, so `--odds track` gives every circuit the all-races rate for now. Safety cars and VSCs are drawn independently (22 of the 93 races had both; independent draws give about 20). Periods with a red flag inside, or with a missing message, are counted, but their length is not used. 2026 race control logs mark a red flag only as "SESSION ABORTED" or "RED FLAG - RACE SUSPENDED", with no flag; these count as red flags (12 of the 93 races had one; 8 were found before). A safety car with a red flag inside and no end message ends with the red flag (Monza 2026). The reaction rule is an assumption. The lap and stop costs are measured from three races (thin evidence); the VSC stop cost rests on six stops at one race.
@@ -332,6 +333,37 @@ On green laps the change is +0.00004 s/lap (standard error 0.00077): none. On al
 
 History: the first check (before red flag tyre changes became free, Spa 2025 was refused and stops were moved to the pit record's lap at Montreal, Melbourne and Monaco) gave 0.3661 against 0.3657 s/lap, a gain of 0.0004 inside the noise, and the curve was on. The re-run gives no gain, so by the same condition it is now off.
 
+## Forecast from practice
+
+Every other tool fits the tyres on the race itself. Teams pick a strategy from practice, so `forecast` uses only what was known before the race:
+
+```bash
+python -m f1sim.forecast 2024 Monza LEC     # forecast, then what happened
+python -m f1sim.forecast --check 2024       # every race of a year
+```
+
+It finds long runs in FP1 to FP3: a stint with at least 5 laps within 3 % of its median lap, with no out-lap, in-lap or rain lap. Each lap is corrected for the fuel burnt since the run began (the assumed 0.03 s/kg x 110 kg over the race distance). Fuel loads are not published, so each run gets its own level. A compound's wear is its slope inside the runs, and its new-tyre pace comes from the run levels as driver + session + compound. The same optimizer then ranks strategies. Pit loss, start loss and the longest stint per compound are borrowed from the same circuit's race the year before, and labelled as such. A compound with no practice long run takes last year's race-fitted numbers (a fill-in). The race distance is the published one.
+
+Checked on 2024: 22 races (Shanghai and Imola had no 2023 race to borrow from), 19 of them dry, 5 sprint weekends with one practice session. 2024 practice cost 181 downloads (1 session list, then laps, stints and weather for 60 sessions).
+
+| Strategy source | Same stops as the winner | Same compounds in order | Regret |
+|---|---|---|---|
+| Forecast from practice | 3 of 19 | 3 of 19 | 11.2 s |
+| Same, practice wear x k (k learned from earlier 2024 races) | 8 of 16 | 3 of 16 | 5.6 s |
+| Last year's race-fitted model | 12 of 19 | 6 of 19 | 2.5 s |
+| Last year's winner's strategy | 13 of 19 | 7 of 19 | 11.5 s |
+| Hindsight: this race's fitted model | 13 of 19 | 8 of 19 | 0 |
+
+Regret: the strategy costed in this race's fitted model, minus that model's best; median over the 10 races where every source can be costed. The calibrated row starts once 5 compound pairs are known, so it covers 16 races.
+
+Wear: practice minus the race fit is +0.072 s/lap on average over 38 compound-races (race wear averages 0.073). The mean absolute difference is 0.095 s/lap, with a correlation of 0.31. Last year's race at the same circuit is closer (0.043 s/lap). Scaling practice wear by k (race over practice wear, least squares over the races already run; it ended at 0.36) brings it to 0.045. New-tyre pace against MEDIUM is off by 0.84 s on average (correlation 0.28).
+
+Result: practice alone predicts the race poorly. Its wear rates are about 2 to 3 times the race's, and its compound gaps are mixed with fuel loads. So the raw forecast leans to extra stops on soft tyres. Even calibrated, it does worse than reusing last year's race. In 12 of the 22 races a compound had no long run, mostly HARD, and practice alone could not forecast 6 of the 19 dry races.
+
+Not handled: fuel loads; track evolution inside a session (only between sessions); traffic on long runs; the sprint race on sprint weekends; a compound name that means a different tyre from last year; circuits with no race the year before. Wet races are not compared.
+
+Track temperature (report only, `--check 2024 --temp`): inside a weekend, long runs in hotter sessions show +0.001 +- 0.015 s/lap more wear per 10 C (386 runs, 33 weekend-compound groups, median spread 5.6 C). That is less precise than the across-race estimate (+0.010 s/lap per 10 C, +0.003 to +0.016), so practice does not pin it down better. The defaults are unchanged.
+
 ## Traffic
 
 `python -m f1sim.traffic` puts one car back in the field, so a strategy can be judged by where the driver would come out, not just by total time.
@@ -404,6 +436,7 @@ Limits:
 | Race simulator | Rebuilds a race from a strategy; replay and holdout checks. |
 | Compare | Your strategy against the real one, with a +- range. |
 | Optimizer | Ranks every strategy within limits and explains the best. |
+| Forecast | Fits the tyres on practice long runs and ranks strategies before the race. |
 | Safety car risk | Runs a race many times with random safety cars and VSCs. |
 | Safety car odds | Measures how often, how many, how long and where, from 93 races. |
 | Weather | Leaves out rain laps; reports temperatures; a track temperature what-if (your setting) with wear measured across races. |
@@ -445,7 +478,7 @@ All race data comes from [OpenF1](https://openf1.org), a free, open API. Histori
 
 | OpenF1 endpoint | Used for |
 |---|---|
-| `sessions` | Finding a race |
+| `sessions` | Finding a race and its practice sessions |
 | `drivers` | Driver names and teams |
 | `session_result` | Official finishing order |
 | `laps` | Lap times, pit-out laps |
@@ -468,6 +501,7 @@ f1-strategy-sim/
 │   ├── sim.py       # race simulator, replay, holdout
 │   ├── compare.py   # your strategy vs the real one
 │   ├── optimize.py  # best strategy, field check
+│   ├── forecast.py  # strategy forecast from practice
 │   ├── risk.py      # safety car risk
 │   ├── history.py   # safety car odds measured from 2023-2026
 │   ├── weather.py   # rain, temperatures, temperature what-if
