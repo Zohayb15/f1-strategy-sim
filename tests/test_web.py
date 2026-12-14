@@ -80,7 +80,8 @@ class PageData(unittest.TestCase):
         self.assertEqual(set(self.data), {
             "race", "raceLaps", "compounds", "model", "fuel", "start", "startLap",
             "startCause", "startKind", "pit", "caps", "minStint", "maxStops", "bestMaxStops",
-            "tolerance", "drivers", "skipped", "warnings", "weather"})
+            "tolerance", "drivers", "skipped", "warnings", "weather", "traffic",
+            "trafficNote"})
         self.assertEqual(set(self.data["weather"]), {"trackMin", "trackMax", "rainLaps",
                                                      "tempLimit", "wearLimit", "wearDefault",
                                                      "wearStderr", "wearRaces", "wearYears"})

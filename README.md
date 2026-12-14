@@ -172,13 +172,13 @@ Weather what-if, your setting: track +10 C vs the real race (which ran 43.5-51.7
 
 10 C hotter costs the best one-stop 6.1 s; the two-stop stays 10.1 s behind. With `--wear-per-10c 100` (wear twice as fast) the two-stop comes within 0.16 s.
 
-**Make the browser page**: one HTML file to try strategies, no internet needed. It has the same weather what-if as the commands: a track temperature change (your setting, 0 by default, so nothing changes) and the wear per 10 C (the measured +18.9 % by default, which you can change).
+**Make the browser page**: one HTML file to try strategies, no internet needed. It has the same weather what-if as the commands: a track temperature change (your setting, 0 by default, so nothing changes) and the wear per 10 C (the measured +18.9 % by default, which you can change). Under the result, an "In traffic" part races the strategy through the real field, as `traffic` does (see [Traffic](#in-the-browser)): most likely place and the spread of places, time at the flag against the real race, time lost to traffic, and where each stop rejoins.
 
 ```bash
 python -m f1sim.web 2024 Monza --html monza.html
 ```
 
-**Run the tests** (423, offline; the ones that run the pages' JavaScript are skipped without `node`):
+**Run the tests** (444, offline; the ones that run the pages' JavaScript are skipped without `node`):
 
 ```bash
 python -m unittest
@@ -421,6 +421,14 @@ Limits:
 - The traffic numbers for the race you simulate include that race (`--check` leaves it out). Monte Carlo and Madring fall back to the pooled passing curve.
 - `traffic` does not take the track temperature what-if.
 
+### In the browser
+
+The page from `python -m f1sim.web` has an "In traffic" part under its result. For the driver and strategy on screen it shows the most likely finishing place and the spread of places, the median time at the flag against the real race, the time lost to traffic, and where each stop rejoins (place, car ahead and behind, gaps), as the command prints them, with the same note that it does not place drivers better than the clean-air model. It is a port of the model above to JavaScript (`f1sim/web_traffic.py`): the other cars' real crossings, tyres and stops are embedded in the page, and the page runs the same 200 races per strategy as the command line, seed 1. It runs by itself a quarter of a second after the last edit, and takes about 0.03 to 0.06 s a strategy (the real one and yours, 200 races each; measured in Node 24, which has Chrome's JavaScript engine). The page gives your first set the real first set's age when it is the same compound, as the page's result does, while the command line fits new tyres on every set; at a restart race such as Suzuka 2024 (the first set is already 2 laps old on lap 3) the same text can read differently in the two. Left out of the page: blue flags (off by default here too) and the track temperature what-if (the command ignores it as well); when the what-if is set, the page says the traffic view does not use it.
+
+The random numbers are Python's own: the page has the Mersenne Twister, seeded like `random.Random(int)`, so the same seed gives the same races in both. Python's results and the numbers in this README are unchanged.
+
+Self-check, shown at the bottom of the page: for a few drivers and strategies (the model's best, the real stops moved by 3 laps, a seeded sample) the page races them and compares with what `f1sim.traffic` gives for the same seed and 200 runs. Place counts, places and rejoin cars must match exactly, times (median finish, time lost, gaps) within 0.001 s. Built and checked in Node for Monza, Barcelona, Budapest, Zandvoort and Suzuka 2024: 12 of 12 each. A larger run, every driver with 5 strategies, matched too: Monza 72 of 72, Mexico City 55 of 55 (restart on lap 7), Suzuka 68 of 68 (restart on lap 3), Zandvoort 80 of 80. Chrome (headless) also passes it on Monza, Barcelona and Suzuka, under the page's Content-Security-Policy.
+
 ## How it works
 
 | Piece | What it does |
@@ -435,7 +443,7 @@ Limits:
 | Weather | Leaves out rain laps; reports temperatures; a track temperature what-if (your setting) with wear measured across races. |
 | Wet races | Track condition lap by lap per tyre type; when to switch to inters and back. |
 | Traffic | Dirty air and passing measured from 82 races; races one car through the real field. |
-| Web page | One local page to try strategies in the browser; one for wet races too. |
+| Web page | One local page to try strategies in the browser, with the traffic view; one for wet races too. |
 
 The model: lap time = driver pace + compound offset + degradation x tyre age (+ curvature x tyre age^2, only with `--curve`) - race progress x lap number, plus a start loss on lap 1 (or on the restart lap, when lap 1 was neutralised) and a measured pit loss per stop.
 
@@ -499,7 +507,8 @@ f1-strategy-sim/
 │   ├── weather.py   # rain, temperatures, temperature what-if
 │   ├── traffic.py   # dirty air, passing, your car in the real field
 │   ├── wet.py       # wet races: conditions, switch laps
-│   └── web.py       # browser page
+│   ├── web.py       # browser page
+│   └── web_traffic.py  # the browser page's traffic view
 ├── tests/           # offline tests
 ├── data/            # local race cache (not committed)
 ├── README.md
