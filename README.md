@@ -4,14 +4,14 @@ What if a team had pitted five laps later? Picked hard tyres instead of mediums?
 
 This project replays real Formula 1 races lap by lap and lets you test a different strategy against what actually happened.
 
-> **Status:** early work in progress. The data loader, the tyre model and the race simulator work; the optimizer is next.
+> **Status:** early work in progress. The data loader, the tyre model, the race simulator and the compare command work; the optimizer is next.
 
 ## What it will do
 
 1. **Pick a race.** Any race from 2023 onward, for example Monza 2024.
 2. **Set a strategy.** Choose the tyres and the laps you pit on.
 3. **Simulate.** Each lap gets slower as the tyres wear, and each pit stop costs time. The simulator adds it all up.
-4. **Compare.** See where your strategy finishes against the real one, with a lap-by-lap chart.
+4. **Compare.** See how much time your strategy gains or loses against the real one, with a lap-by-lap chart.
 5. **Find the best strategy.** Search every sensible strategy and explain why the winner wins.
 
 Later:
@@ -26,6 +26,7 @@ Later:
 | Data loader | Downloads laps, tyre stints, pit stops, safety car messages and weather for one race, and caches them on disk. |
 | Tyre model | Fits how much slower each compound gets per lap, from the real lap times. |
 | Race simulator | Rebuilds a race from a strategy: lap times, pit losses, total time. |
+| Compare | Simulates your strategy and the real one for a driver, and gives the difference with a +- range. |
 | Optimizer | Tries the possible strategies and ranks them. |
 
 ## Data
@@ -189,6 +190,54 @@ result.total_time                          # seconds; result.laps has every lap
 
 A pit lap is the in-lap, the lap that ends in the pit lane. `simulate` also takes `laps` (lapped drivers run fewer), `lap_factor` and `lap_extra` (slow chosen laps) and `pit_loss_override` (cheaper stops), for a safety-car model to use later.
 
+### Compare a strategy
+
+Give a driver (name acronym or car number) and a strategy: the compounds in order, with the pit lap (the in-lap) between each pair. `M 20 H`, `medium-20-hard` and `MEDIUM 20 HARD` mean the same; `M 15 H 35 M` is a two-stop.
+
+```bash
+python -m f1sim.compare 2024 Monza LEC "M 20 H" --summary
+```
+
+```
+Compare strategies: LEC Charles LECLERC (#16), Monza 2024, 53 laps
+Clean-air pace only: no traffic, overtaking, blue flags or safety cars. Both strategies run
+on the same model, so its shared errors cancel in the difference.
+
+                  Strategy        Stops  Pit loss s    Total s
+Real race         MEDIUM 15 HARD      1           -    4481.14
+Real, simulated   MEDIUM 15 HARD      1       26.00    4483.86
+Yours, simulated  MEDIUM 20 HARD      1       26.00    4480.11
+Real race = the sum of the driver's real lap times.
+Model vs reality for LEC: simulated real strategy minus real race = +2.72 s.
+Pit loss 26.00 s per stop (median of 29 green-flag stops; one stop varies by about 1.5 s).
+
+Your strategy: 3.7 s faster than the real one (+- 1.5 s).
+On time alone: P1 -> P1 (6.5 s ahead of PIA). A rough guide from the lap-time sums of the
+13 classified drivers on 53 laps: cars do not pass each other for free.
+
+The +- moves each uncertain input by one standard error, one at a time, and adds the
+changes in quadrature:
+  MEDIUM degradation     +- 0.013 s/lap         1.11 s
+  HARD degradation       +- 0.005 s/lap         0.93 s
+  HARD pace vs MEDIUM    +- 0.109 s             0.54 s
+  Pit loss               +- 0.35 s per stop     0.00 s  (same number of stops)
+...
+```
+
+Without `--summary` it also prints a stint table and every lap: the real lap time, both strategies' tyres and simulated times, and the running gap. Add `--html compare.html` to also write one page with a chart of the running gap and a chart of the lap times. The page has no scripts and loads nothing from the internet; the command will not overwrite an existing file unless you add `--force`.
+
+How to read it: the headline is your strategy minus the real strategy, both simulated by the same model, so errors they share (here the model is 2.7 s off Leclerc's real time) cancel. The +- moves each fitted input by one standard error and adds up the changes: degradation and pace for the compounds used, and the pit loss per stop (its standard error, from the spread of the field's stops, is 0.35 s at Monza 2024 and 0.25 s at Spielberg 2024). When the range includes zero the output says "too close to call". The +- does not cover traffic, safety cars, a slow stop or the model having the wrong shape (for example tyres that drop off sharply late in a stint), so a gap of a few seconds is close even when the range leaves out zero.
+
+If the driver's real strategy used a compound the tyre model could not fit (Stroll at Monza 2024 finished on softs), your strategy is compared with the real race instead: the output says why and gives no +-, because the model's own error no longer cancels. Drivers who did not finish are refused; lapped drivers are compared over the laps they completed.
+
+```python
+from f1sim.compare import compare_strategies, parse_strategy
+
+mine = parse_strategy("M 20 H", laps=53, fitted=model.compounds)
+c = compare_strategies(sim, 16, real_strategy(race, 16), mine)
+c.delta, c.delta_stderr, c.too_close_to_call   # seconds, seconds, bool
+```
+
 Run the tests (offline, no internet needed):
 
 ```bash
@@ -202,7 +251,8 @@ f1-strategy-sim/
 ├── f1sim/
 │   ├── data.py   # OpenF1 loader: cache, rate limit, retries
 │   ├── tyres.py  # tyre model: clean laps, fit pace and wear per compound
-│   └── sim.py    # race simulator: strategies, pit and start loss, replay and holdout checks
+│   ├── sim.py    # race simulator: strategies, pit and start loss, replay and holdout checks
+│   └── compare.py  # your strategy vs the real one: text, +- range, HTML charts
 ├── tests/        # offline tests
 ├── data/         # local cache of downloaded race data (not committed)
 ├── README.md

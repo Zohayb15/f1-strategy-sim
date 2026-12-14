@@ -29,6 +29,7 @@ Command line:
 
 from __future__ import annotations
 
+import math
 import sys
 import time
 from dataclasses import dataclass, field, replace
@@ -237,6 +238,14 @@ class PitLoss:
 
     ``in_lap`` and ``out_lap`` are medians over the field's green-flag stops,
     and ``total`` is their sum (what one stop costs in the simulator).
+
+    ``spread`` is how much one stop varies: 1.4826 x the median absolute
+    deviation of the per-stop totals (in-lap + out-lap loss), a robust standard
+    deviation. ``total_stderr`` is how well the field's typical stop is known:
+    1.2533 x spread / sqrt(stops_used), the large-sample standard error of a
+    median for normally spread data. ``total`` is the sum of two medians rather
+    than the median of the totals, so this is an approximation. Both are 0
+    when not measured (e.g. a ``PitLoss`` built by hand).
     """
 
     in_lap: float
@@ -244,6 +253,8 @@ class PitLoss:
     total: float
     stops_used: int
     excluded: dict[str, int] = field(default_factory=dict)
+    spread: float = 0.0
+    total_stderr: float = 0.0
 
 
 @dataclass
@@ -307,7 +318,11 @@ def estimate_pit_loss(race: Race, model: TyreModel, exclude_drivers=()) -> PitLo
     if not ins:
         raise ValueError(f"{race.name}: no green-flag pit stops to measure the pit loss from")
     in_lap, out_lap = _median(ins), _median(outs)
-    return PitLoss(in_lap, out_lap, in_lap + out_lap, len(ins), excluded)
+    totals = [a + b for a, b in zip(ins, outs)]
+    mid = _median(totals)
+    spread = 1.4826 * _median([abs(t - mid) for t in totals])
+    stderr = 1.2533 * spread / math.sqrt(len(totals))
+    return PitLoss(in_lap, out_lap, in_lap + out_lap, len(ins), excluded, spread, stderr)
 
 
 def estimate_start_loss(race: Race, model: TyreModel, exclude_drivers=()) -> StartLoss:
@@ -754,7 +769,9 @@ def holdout(race: Race, min_first_stint_laps: int = MIN_FIRST_STINT_LAPS) -> Hol
 # Command line
 # --------------------------------------------------------------------------
 
-def _find_driver(race: Race, text: str) -> int:
+def find_driver(race: Race, text: str) -> int:
+    """Driver number for a name acronym (any case, e.g. "lec") or a car number
+    that has laps in this race. Raises LookupError listing the acronyms."""
     wanted = text.strip().upper()
     for d in race.drivers:
         if str(d.get("name_acronym") or "").upper() == wanted:
@@ -765,6 +782,9 @@ def _find_driver(race: Race, text: str) -> int:
             return number
     known = ", ".join(sorted(str(d.get("name_acronym")) for d in race.drivers)) or "none"
     raise LookupError(f"No driver {text!r} in {race.name}. Drivers: {known}")
+
+
+_find_driver = find_driver   # old private name, kept for existing callers
 
 
 def _skipped_lines(skipped: list[tuple[str, str]]) -> list[str]:
@@ -912,7 +932,7 @@ def main(argv: list[str] | None = None) -> int:
         if driver is None:
             print(_race_report(race, model))
         else:
-            print(_driver_report(race, model, _find_driver(race, driver)))
+            print(_driver_report(race, model, find_driver(race, driver)))
     except (LookupError, OpenF1Error, ValueError) as error:
         print(_ascii(str(error)))
         return 1

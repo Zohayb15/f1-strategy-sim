@@ -175,6 +175,15 @@ class Losses(unittest.TestCase):
         self.assertEqual(pl.stops_used, 15)   # every stop in standard_plans(40)
         self.assertEqual(pl.excluded, {})
 
+    def test_pit_loss_spread_and_standard_error(self):
+        # Each stop adds noise from two laps (0.1 s each) plus fit error, so
+        # the per-stop spread is a few tenths of a second.
+        pl = estimate_pit_loss(self.race, self.model)
+        self.assertGreater(pl.spread, 0.05)
+        self.assertLess(pl.spread, 0.5)
+        self.assertAlmostEqual(pl.total_stderr, 1.2533 * pl.spread / 15 ** 0.5)
+        self.assertEqual(PitLoss(4.0, 16.0, 20.0, 0).total_stderr, 0.0)   # old form still works
+
     def test_start_loss_matches_truth(self):
         sl = estimate_start_loss(self.race, self.model)
         self.assertAlmostEqual(sl.seconds, START_LOSS, delta=0.3)
