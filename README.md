@@ -208,12 +208,15 @@ The tools above leave out every lap on inters or wets. `f1sim.wet` handles races
 ```bash
 python -m f1sim.wet --find                                   # 11 races in 2023-2026
 python -m f1sim.wet 2024 Silverstone                         # conditions, accuracy, switch check
-python -m f1sim.wet 2024 Silverstone HAM                     # each switch moved -5 to +5 laps
-python -m f1sim.wet 2024 Silverstone HAM --inters -2         # to inters 2 laps earlier
-python -m f1sim.wet 2024 Silverstone HAM --slicks +1         # back to slicks 1 lap later
-python -m f1sim.wet 2024 Silverstone HAM --strategy "M 25 I 38 S"
-python -m f1sim.wet 2024 Silverstone HAM --slicks -2 --allow-filled   # see strict mode below
+python -m f1sim.wet 2024 Silverstone LEC                     # each switch moved -5 to +5 laps
+python -m f1sim.wet 2024 Silverstone LEC --inters +3         # to inters 3 laps later
+python -m f1sim.wet 2024 Silverstone LEC --strategy "M 22 I 37 S"
+python -m f1sim.wet 2023 Zandvoort VER --slicks -3           # back to slicks 3 laps earlier
+python -m f1sim.wet 2024 Silverstone HAM --slicks -2         # refused in strict mode (see below)
+python -m f1sim.wet 2024 Silverstone HAM --slicks -2 --allow-filled
 ```
+
+Leclerc went to inters on lap 19 at Silverstone 2024; the model has him about 28 s faster going 3 laps later, and still gaining at lap 24, the last lap its switch table tries (5 laps later, 59 s). In strict mode most switch laps cannot be moved, because the laps around a switch are when the fewest cars run clean laps on the new tyre: none of Hamilton's switches at that race can be moved at all.
 
 The races: Monaco 2023, Zandvoort 2023, Montreal 2024, Silverstone 2024, Sao Paulo 2024, Melbourne 2025, Silverstone 2025, Spa 2025, Montreal 2026, Kuala Lumpur 2026 and Sao Paulo 2026. At Spa 2025, Montreal 2026 and Kuala Lumpur 2026 inters were used only on the first laps (1 to 9 laps).
 
