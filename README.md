@@ -128,7 +128,7 @@ With tyres wearing twice as fast, a two-stop comes within 0.16 s of the one-stop
 python -m f1sim.web 2024 Monza --html monza.html
 ```
 
-**Run the tests** (220, offline):
+**Run the tests** (222, offline):
 
 ```bash
 python -m unittest
@@ -136,12 +136,21 @@ python -m unittest
 
 ## How far to trust it
 
-| Check | Result |
+Simulated minus real race time, mean absolute error over each race's drivers:
+
+| Race | Replay, in-sample (median) | Holdout, per lap |
+|---|---|---|
+| Monza 2024 | 5.7 s (3.0 s) | 0.25 s |
+| Spielberg 2024 | 23.8 s (20.6 s); 9.5 s on green laps | 0.44 s; 0.23 s on green laps |
+| Sakhir 2024 | 11.9 s (3.4 s) | 0.38 s |
+| Barcelona 2024 | 6.0 s (4.1 s) | 0.23 s |
+| Budapest 2024 | 6.1 s (4.2 s) | 0.47 s |
+| Zandvoort 2024 | 6.6 s (3.8 s) | 0.24 s |
+
+Sakhir's mean is pulled up by one driver (SAR, 96 s off). Two races could not be checked this way: Suzuka 2024 (red flag on lap 1, so no standing start to measure) and Silverstone 2024 (rain; the drivers who ran intermediates cannot be simulated).
+
+| Other check | Result |
 |---|---|
-| Replay, Monza 2024 (in-sample) | 5.7 s |
-| Replay, Spielberg 2024 (in-sample) | 23.8 s; 9.5 s on green laps |
-| Holdout, Monza 2024 | 0.25 s per lap |
-| Holdout, Spielberg 2024 | 0.44 s per lap; 0.23 s on green laps |
 | Safety car check, Jeddah 2024 | 162.8 s without the real safety car, 20.5 s with it |
 | Field check, Monza 2024 | model: 1 stop for all 19 drivers; really 9 one-stop, 9 two-stop, 1 three-stop |
 | Field check, Spielberg 2024 | model: 2 stops for all 20; really 16 two-stop, 3 three-stop, 1 four-stop |
@@ -157,6 +166,7 @@ Limits:
 - Safety car chances, lengths and the reaction rule are assumptions. The lap and stop costs are measured from three races (thin evidence); the VSC stop cost rests on six stops at one race.
 - SOFT was not fitted at Monza or Spielberg 2024 (too few clean laps).
 - Monza 2024 fits MEDIUM slower than HARD when new, which the tool flags.
+- A race with lap 1 under a red flag, safety car or VSC can be fitted but not simulated. Drivers who ran intermediates or wets cannot be simulated.
 - Track temperature is not measured from the data; the `--track-temp` setting rests on your own `--wear-per-10c` guess. The `sim` command does not take it.
 
 ## Weather
