@@ -1,5 +1,7 @@
 # F1 Strategy Simulator
 
+[![tests](https://github.com/Zohayb15/f1-strategy-sim/actions/workflows/tests.yml/badge.svg)](https://github.com/Zohayb15/f1-strategy-sim/actions/workflows/tests.yml)
+
 What if a team had pitted five laps later? Picked hard tyres instead of mediums? Stopped twice instead of once?
 
 This project replays real Formula 1 races lap by lap and lets you test a different tyre and pit strategy against what really happened.
@@ -10,7 +12,7 @@ Built: data loader, tyre model, race simulator, compare, optimizer, safety car r
 
 ## Quick start
 
-Written for Python 3.10 or newer; standard library only, nothing to install. So far it has only been run on Python 3.13.
+Python 3.10 or newer; standard library only, nothing to install. The offline tests run on Python 3.10 to 3.13 (Linux) and 3.13 (Windows) at every push.
 
 ```bash
 git clone https://github.com/Zohayb15/f1-strategy-sim.git
