@@ -99,8 +99,8 @@ python -m f1sim.risk 2024 Monza LEC
   VSC chance per race        46%              --vsc-chance      measured (93 races, 2023-2026)
 ...
 Strategy                       Role        Clean s  Mean s Gap P10    P50    P90   Wins   +-
-MEDIUM 15 HARD                 real         4483.9  4641.7    +2.2   +4.2   +5.7   3.4%  0.6
-MEDIUM 21 HARD                 best         4479.6  4637.3    +0.0   +0.0   +0.0  95.2%  0.7
+MEDIUM 15 HARD                 real         4483.9  4646.6    +2.2   +4.2   +5.7   3.6%  0.6
+MEDIUM 21 HARD                 best         4479.6  4642.2    +0.0   +0.0   +0.0  94.5%  0.7
 ...
 ```
 
@@ -114,11 +114,11 @@ python -m f1sim.history
 
 ```
 Safety cars and VSCs measured from race control: 93 races, 2023-2026
-Safety car: in 44 of 93 races (47%); 59 in all, 0.63 per race
-  Per race (count: races): 0: 49, 1: 32, 2: 9, 3: 3
-  Length in laps (laps: periods): 2: 1, 3: 12, 4: 17, 5: 9, 6: 7, 7: 3, 8: 2; median 4; 51 periods
-  8 more with no length (a red flag inside, no end message, or deployed again)
-  Start on lap 1: 12 of 59 (20%). ...
+Safety car: in 44 of 93 races (47%); 61 in all, 0.66 per race
+  Per race (count: races): 0: 49, 1: 31, 2: 9, 3: 4
+  Length in laps (laps: periods): 2: 1, 3: 12, 4: 18, 5: 9, 6: 7, 7: 3, 8: 2; median 4; 52 periods
+  9 more with no length (a red flag inside, no end message, or deployed again)
+  Start on lap 1: 12 of 61 (20%). ...
 VSC: in 43 of 93 races (46%); 60 in all, 0.65 per race
 ...
 ```
