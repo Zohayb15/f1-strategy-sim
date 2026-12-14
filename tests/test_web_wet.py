@@ -26,6 +26,7 @@ from unittest import mock
 from f1sim.sim import Strategy, real_strategy
 from f1sim.web_wet import CHECK_TEXTS, build_wet_page_data, render_wet_page, what_if
 from f1sim.wet import (WetSimulator, fit_wet_model, main, shift_switches)
+from tests.test_redflag import mislabelled_race
 from tests.test_tyres import make_race
 from tests.test_wet import wet_race
 
@@ -273,6 +274,16 @@ class WetPageScript(unittest.TestCase):
         self.assertEqual(got["check"], "check ok", got["selfcheck"])
         self.assertTrue(re.search(r"Self-check: (\d+) of \1 what-ifs match", got["selfcheck"]))
         self.assertIn("(the real strategy)", got["yours"])
+
+    def test_page_of_a_mislabelled_race_checks_out(self):
+        # Spa 2025: laps OpenF1 labels MEDIUM that are really inters.
+        race = mislabelled_race()
+        data = build_wet_page_data(race)
+        self.assertEqual(data["wetLaps"], 120)    # not the 10 OpenF1 labels
+        self.assertEqual(len(data["drivers"]), 10)
+        got = self.run_page(render_wet_page(data))
+        self.assertEqual(got["check"], "check ok", got["selfcheck"])
+        self.assertTrue(re.search(r"Self-check: (\d+) of \1 what-ifs match", got["selfcheck"]))
 
     def test_self_check_catches_a_wrong_total_and_a_wrong_refusal(self):
         data = json.loads(data_block(self.page))

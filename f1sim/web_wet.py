@@ -41,7 +41,7 @@ from f1sim.wet import (GROUPS, INTER, MAX_GAP, MIN_CARS, SHIFT_RANGE, SLICK, TO_
                        WET, WET_COMPOUNDS, WetSimulator, _prepare, _require_wet, filled_on,
                        fit_wet_model, group_of, holdout_stats, lazy_borrow, neutral_stop_text,
                        shift_switches, switches, tyre_changes, wet_holdout, wet_replay,
-                       wet_tyre_laps)
+                       race_stints, wet_tyre_laps)
 
 CHECK_TOLERANCE = 0.001   # seconds; the page's self-check allows this much difference
 SAMPLES = 6               # random self-check strategies per driver, of each of two kinds
@@ -216,7 +216,7 @@ def build_wet_page_data(race: Race, borrow=None, seed: int = 1,
         # refusal texts; a check's outcome is [total, filled laps] or an index here
         "messages": messages,
         "race": model.race_name, "raceLaps": race.total_laps, "startLap": first,
-        "startText": start.describe(), "wetLaps": wet_tyre_laps(race.stints),
+        "startText": start.describe(), "wetLaps": wet_tyre_laps(race_stints(race)),
         "groups": model.groups, "compounds": compounds,
         "maxGap": MAX_GAP, "minCars": MIN_CARS, "shiftRange": SHIFT_RANGE,
         # condition[lap][tyre type]: measured only; cars[lap][tyre type]: clean laps
@@ -252,7 +252,7 @@ def _condition_rows(model, race: Race) -> list:
     """The command line's condition table (``condition_lines``) as rows:
     [lap, [[value, cars, how] per tyre type], inter minus slick, note];
     how is "m" measured, "f" filled, "x" cannot be simulated."""
-    wet = [s for s in race.stints if s.get("compound") and
+    wet = [s for s in race_stints(race) if s.get("compound") and
            str(s["compound"]).upper() in WET_COMPOUNDS and s.get("lap_start") is not None]
     first = max(min(s["lap_start"] for s in wet) - 3, model.start.lap)
     last = min(max((s.get("lap_end") or s["lap_start"]) for s in wet) + 3, model.total_laps)

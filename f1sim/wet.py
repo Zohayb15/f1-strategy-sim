@@ -7,7 +7,10 @@ the whole field:
 
     lap_time[driver, lap] = pace[driver] + condition[lap, tyre type]
 
-Tyre type is SLICK (soft, medium and hard together), INTERMEDIATE or WET.
+Tyre type is SLICK (soft, medium and hard together), INTERMEDIATE or WET. It is
+read from the stints as the dry tools read them (``tyres.stints_for``): a stint
+OpenF1 labels as slicks that ``tyres.relabels`` takes to be inters counts as
+INTERMEDIATE.
 ``condition`` is the lap time of a typical driver (the median driver's pace)
 on that lap on that tyre type; ``pace`` is each driver's own offset from it.
 Both are found together by alternating medians, on clean laps only (no start
@@ -78,7 +81,7 @@ from f1sim.sim import (MIN_FIRST_STINT_LAPS, RaceStart, Strategy, _ascii, _by_po
                        _not_classified, _who, completed_laps, find_driver, race_start,
                        real_strategy, span_lap_times)
 from f1sim.tyres import (DRY_COMPOUNDS, MIN_DRIVER_LAPS, _median, _neutral_periods,
-                         _stint_for_lap, neutral_laps)
+                         _stint_for_lap, neutral_laps, stints_for)
 
 SLICK = "SLICK"
 INTER = "INTERMEDIATE"
@@ -118,6 +121,16 @@ def group_of(compound: str | None) -> str | None:
     return None
 
 
+def race_stints(race: Race) -> list[dict]:
+    """Every driver's stints with the dry tools' relabel applied
+    (``tyres.stints_for``): a stint OpenF1 labels as slicks that is taken to be
+    on intermediates (Spa 2025, Kuala Lumpur 2026) is INTERMEDIATE here too.
+    Use this, not ``race.stints``, wherever a tyre type is read."""
+    drivers = sorted({s["driver_number"] for s in race.stints
+                      if s.get("driver_number") is not None})
+    return [s for d in drivers for s in stints_for(race, d)]
+
+
 def wet_tyre_laps(stints: list[dict]) -> int:
     """Laps run on intermediate or wet tyres, from stint rows."""
     total = 0
@@ -149,7 +162,11 @@ def find_wet_races(years, client: OpenF1Client | None = None, now=time.time,
                    progress=None) -> list[WetRaceInfo]:
     """Every race of ``years`` with a stint on intermediate or wet tyres.
 
-    Downloads only the session list and each race's stints (cached).
+    Downloads only the session list and each race's stints (cached). It reads
+    OpenF1's labels as they are: a race is found by a stint labelled INTERMEDIATE
+    or WET, and the laps counted are those labels only. ``tyres.relabels`` needs
+    the laps and pit records too, so the counts of Spa 2025 and Kuala Lumpur 2026
+    here are short; ``race_report`` and the page count the relabelled laps.
     """
     from f1sim.weather import _parse_time
     client = client or OpenF1Client()
@@ -211,7 +228,7 @@ def _prepare(race: Race) -> list[_Lap]:
     drivers = sorted({lap["driver_number"] for lap in race.laps
                       if lap.get("driver_number") is not None})
     for d in drivers:
-        stints = race.stints_for(d)
+        stints = stints_for(race, d)
         pit_in = {p["lap_number"] for p in race.pits_for(d) if p.get("lap_number")}
         pit_out = {n + 1 for n in pit_in}
         starts = sorted(s["lap_start"] for s in stints if s.get("lap_start") is not None)
@@ -531,7 +548,7 @@ def borrow_green_pit_loss(race: Race, years=None, loader=None) -> BorrowedPitLos
             mine, theirs = race.session.get("circuit_key"), other.session.get("circuit_key")
             if mine is not None and theirs is not None and mine != theirs:
                 raise ValueError(f"{other.name} is at a different circuit")
-            wet = wet_tyre_laps(other.stints)
+            wet = wet_tyre_laps(race_stints(other))
             if wet:
                 raise ValueError(f"{wet} laps on inters or wets there; only a dry race is used")
             pl = estimate_pit_loss(other, fit_tyre_model(other))
@@ -1144,7 +1161,7 @@ def switch_check(race: Race, sim: WetSimulator, top: int = TOP_DRIVERS,
 # --------------------------------------------------------------------------
 
 def _require_wet(race: Race) -> None:
-    if not wet_tyre_laps(race.stints):
+    if not wet_tyre_laps(race_stints(race)):
         raise ValueError(f"{race.name} has no laps on intermediate or wet tyres, so there is "
                          "nothing wet to simulate; use python -m f1sim.compare for a dry race")
 
@@ -1156,7 +1173,7 @@ def _fmt(value: float | None, spec: str = "7.2f") -> str:
 def condition_lines(model: WetModel, race: Race) -> list[str]:
     """The lap-by-lap table, from 3 laps before the first wet-tyre lap to 3
     after the last."""
-    wet = [s for s in race.stints if group_of(s.get("compound")) in WET_COMPOUNDS
+    wet = [s for s in race_stints(race) if group_of(s.get("compound")) in WET_COMPOUNDS
            and s.get("lap_start") is not None]
     first = max(min(s["lap_start"] for s in wet) - 3, model.start.lap)
     last = min(max((s.get("lap_end") or s["lap_start"]) for s in wet) + 3, model.total_laps)
@@ -1204,7 +1221,7 @@ def race_report(race: Race, allow_filled: bool = False, borrow=None) -> str:
     pl = sim.pit_loss
     lines = [f"Wet race model: {race.name}, {model.total_laps} laps, simulated "
              f"{model.start.describe()}",
-             f"{wet_tyre_laps(race.stints)} laps on inters or wets; {model.laps_used} clean laps "
+             f"{wet_tyre_laps(race_stints(race))} laps on inters or wets; {model.laps_used} clean laps "
              f"in measured lap-and-tyre cells; {len(model.driver_pace)} drivers with a pace; "
              f"{model.iterations} rounds of alternating medians",
              ""]

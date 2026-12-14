@@ -12,7 +12,7 @@ from unittest import mock
 
 from f1sim.sim import (
     PitLoss, Simulator, StartLoss, Strategy, estimate_pit_loss, estimate_start_loss, holdout,
-    main, official_check, real_strategy, replay, simulate,
+    main, match_stops, official_check, real_strategy, replay, simulate,
 )
 from f1sim.tyres import fit_tyre_model
 from tests.test_tyres import PIT_LOSS, TRUTH, make_race, standard_plans
@@ -170,6 +170,104 @@ class RealStrategy(unittest.TestCase):
                 with self.assertRaises(ValueError) as caught:
                     real_strategy(broken(edit), 1)
                 self.assertIn(text, str(caught.exception))
+
+
+def start_a_lap_early(race, driver=1):
+    """Make the stint data start every new tyre on the in-lap, as OpenF1 does
+    at Montreal, Melbourne and Monaco; the pit rows and out-laps stay."""
+    stints = sorted((s for s in race.stints if s["driver_number"] == driver),
+                    key=lambda s: s["lap_start"])
+    for before, after in zip(stints, stints[1:]):
+        before["lap_end"] -= 1
+        after["lap_start"] -= 1
+
+
+SAFETY_CAR = [{"category": "SafetyCar", "lap_number": 25, "message": "SAFETY CAR DEPLOYED"},
+              {"category": "SafetyCar", "lap_number": 29, "message": "SAFETY CAR IN THIS LAP"}]
+# MEDIUM to HARD on lap 15, then three laps through the pit lane (in-laps 25,
+# 26 and 27) on the same HARD set: the stint data splits each time, and the
+# tyre age carries on.
+PASS_PLAN = [("MEDIUM", 15, 0), ("HARD", 10, 0), ("HARD", 1, 10), ("HARD", 1, 11),
+             ("HARD", 13, 12)]
+
+
+class PitLanePasses(unittest.TestCase):
+    """The pit lane records that real_strategy has to pair with stint changes
+    (Montreal 2025, Monte Carlo 2026 and Kuala Lumpur 2026 used to fail with
+    "pit laps must be strictly increasing")."""
+
+    def test_passes_under_a_safety_car_are_not_stops(self):
+        for early in (False, True):
+            with self.subTest(early=early):
+                race = make_race({1: (80.0, PASS_PLAN)}, race_control=SAFETY_CAR)
+                if early:
+                    start_a_lap_early(race)
+                notes = []
+                s = real_strategy(race, 1, notes=notes)
+                self.assertEqual(s, Strategy(["MEDIUM", "HARD"], [15], [0, 0]))
+                self.assertEqual(sum("a pass through the pit lane" in n for n in notes), 3)
+                self.assertFalse(any("no tyre change" in n for n in notes))
+
+    def test_same_tyres_on_green_laps_stay_stops(self):
+        # No neutralised lap: a stop with no tyre change (a stop-go penalty)
+        # costs real time, so it is still simulated as a stop.
+        race = make_race({1: (80.0, PASS_PLAN)})
+        s = real_strategy(race, 1)
+        self.assertEqual(s.pit_laps, (15, 25, 26, 27))
+        self.assertEqual(s.start_ages, (0, 0, 10, 11, 12))
+
+    def test_changes_on_consecutive_laps_each_keep_their_pit_record(self):
+        # Like Monte Carlo 2026 under the red flag: tyres changed on the in-laps
+        # 20, 25 and 26. With the stint data starting a lap early, the stint
+        # starting on lap 26 also fits lap 25's record; it must not take it.
+        plan = [("MEDIUM", 20, 0), ("SOFT", 5, 0), ("SOFT", 1, 7), ("SOFT", 14, 0)]
+        for early in (False, True):
+            with self.subTest(early=early):
+                race = make_race({1: (80.0, plan)})
+                if early:
+                    start_a_lap_early(race)
+                s = real_strategy(race, 1)
+                self.assertEqual(s, Strategy(["MEDIUM", "SOFT", "SOFT", "SOFT"],
+                                             [20, 25, 26], [0, 0, 7, 0]))
+
+    def test_a_one_lap_stint_does_not_take_the_next_stops_record(self):
+        # Like Kuala Lumpur 2026: SOFT lap 1, INTERMEDIATE lap 2 (no pit record
+        # on lap 1), SOFT from lap 3 after the pit record on lap 2.
+        race = make_race({1: (80.0, [("SOFT", 1, 0), ("INTERMEDIATE", 1, 0), ("SOFT", 38, 2)])})
+        race.pit[:] = [p for p in race.pit if p["lap_number"] != 1]
+        for lap in race.laps:
+            if lap["lap_number"] == 2:
+                lap["is_pit_out_lap"] = False
+        notes = []
+        s = real_strategy(race, 1, notes=notes)
+        self.assertEqual(s, Strategy(["SOFT", "INTERMEDIATE", "SOFT"], [1, 2], [0, 0, 2]))
+        self.assertTrue(any("no pit stop is recorded; treated as a stop on lap 1" in n
+                            for n in notes))
+
+    def test_two_changes_that_cannot_be_told_apart_are_refused(self):
+        # No pit records at all (as Melbourne 2023): one pit-out lap, on lap
+        # 11, for two tyre changes on laps 10 and 11.
+        race = make_race({1: (80.0, [("MEDIUM", 9, 0), ("HARD", 1, 0), ("SOFT", 30, 0)])})
+        race.pit[:] = []
+        for lap in race.laps:
+            if lap["lap_number"] == 10:
+                lap["is_pit_out_lap"] = False
+        with self.assertRaises(ValueError) as caught:
+            real_strategy(race, 1)
+        self.assertIn("cannot be told apart", str(caught.exception))
+        self.assertIn("lap 10", str(caught.exception))
+
+    def test_match_stops(self):
+        # Exact readings, then early ones; each record used once.
+        self.assertEqual(match_stops([16, 26], {15, 25}, {16, 26}), [15, 25])
+        self.assertEqual(match_stops([15, 25], {15, 25}, {16, 26}), [15, 25])
+        # Kuala Lumpur: one record, two stints; the exact reading wins.
+        self.assertEqual(match_stops([2, 3], {2}, {3}), [None, 2])
+        # Consecutive early starts each keep their own record.
+        self.assertEqual(match_stops([67, 68], {67, 68}, {68, 69}), [67, 68])
+        # A pass takes whichever record fits and shares it.
+        self.assertEqual(match_stops([67, 68], {67}, {68}, [False, True]), [67, 67])
+        self.assertEqual(match_stops([30], set(), set()), [None])
 
 
 class Losses(unittest.TestCase):
