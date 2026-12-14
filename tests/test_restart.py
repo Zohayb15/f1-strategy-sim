@@ -16,6 +16,8 @@ import unittest
 
 from f1sim.compare import build_report, parse_strategy
 from f1sim.optimize import optimize, strategy_time
+from f1sim.risk import (Period, RiskConfig, Scenario, _cars, _clean_lap, apply_reaction,
+                        check_replay, draw_scenarios, run_risk)
 from f1sim.sim import (ROLLING_RESTART, STANDING_RESTART, RaceStart, Simulator, Strategy,
                        _parse_time, race_start, real_strategy, replay, span_lap_times,
                        span_offset)
@@ -124,7 +126,7 @@ class RaceStartFinding(unittest.TestCase):
         ])
         start = race_start(race)
         self.assertEqual((start.lap, start.kind), (4, STANDING_RESTART))
-        self.assertEqual(start.cause, "safety car on laps 1-2 then red flag on laps 2-3")
+        self.assertEqual(start.cause, "safety car on laps 1-3 then red flag on laps 2-3")
 
 
 class RedFlagRestart(unittest.TestCase):
@@ -250,6 +252,74 @@ class SafetyCarRestart(unittest.TestCase):
             self.assertAlmostEqual(span_offset(self.race, d), 0.5 * (d - 1), delta=0.01)
         red, _ = red_flag_race()
         self.assertEqual(span_offset(red, 10), 0.0)   # standing: one moment for all
+
+
+
+OPEN_CAPS = {"SOFT": 40, "MEDIUM": 40, "HARD": 40}
+
+
+class RiskFromTheRestart(unittest.TestCase):
+    """The safety car and VSC risk runs on a race simulated from lap 5."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.race = safety_car_race()
+        cls.model = fit_tyre_model(cls.race)
+        cls.sim = Simulator(cls.race, cls.model)
+
+    def test_drawn_periods_start_after_the_restart(self):
+        self.assertEqual(self.sim.start_lap, 5)
+        c = RiskConfig(sc_chance=1, vsc_chance=1)
+        starts = [p.start for s in draw_scenarios(c, 40, 500, seed=4, start_lap=5)
+                  for p in s.periods]
+        self.assertTrue(starts)
+        self.assertGreaterEqual(min(starts), 6)
+        # A race from lap 1 draws exactly as before.
+        self.assertEqual(draw_scenarios(c, 40, 200, seed=4, start_lap=1),
+                         draw_scenarios(c, 40, 200, seed=4))
+
+    def test_lap_one_weight_is_not_moved_after_the_restart(self):
+        c = RiskConfig(sc_chance=1, vsc_chance=0, sc_starts=(1.0,) + (0.0,) * 10)
+        self.assertEqual({s.periods[0].start for s in draw_scenarios(c, 40, 200)}, {2})
+        after = {s.periods[0].start for s in draw_scenarios(c, 40, 200, start_lap=5)}
+        self.assertGreater(len(after), 1)       # no weight left: all laps equal
+        self.assertGreaterEqual(min(after), 6)
+
+    def test_period_before_the_restart_moves_no_stop(self):
+        # Before the fix the stop moved to lap 3, before the restart, and the
+        # run raised ValueError.
+        plan = Strategy(["MEDIUM", "HARD"], [12])
+        config = RiskConfig(react_min_stint=1)
+        scenario = Scenario((Period("SC", 3, 4),))
+        self.assertIs(apply_reaction(self.sim, 1, plan, scenario, config, 40, OPEN_CAPS), plan)
+        res = run_risk(self.sim, 1, [plan], config, laps=40, scenarios=[scenario],
+                       caps=OPEN_CAPS)
+        self.assertEqual(res.reacted, [0])
+        self.assertEqual(res.start_lap, 5)
+
+    def test_minimum_stint_counts_from_the_restart(self):
+        plan = Strategy(["MEDIUM", "HARD"], [12])
+        config = RiskConfig(react_min_stint=5)
+        react = lambda p: apply_reaction(self.sim, 1, plan, Scenario((p,)), config, 40,
+                                         OPEN_CAPS)
+        self.assertIs(react(Period("SC", 8, 9)), plan)          # 4 laps since the restart
+        self.assertEqual(react(Period("SC", 9, 10)).pit_laps, (9,))
+
+    def test_measured_tyre_ages_run_from_the_restart(self):
+        cars = _cars(self.race, self.model, self.sim.start)
+        self.assertEqual(cars[1].stints[0], ("MEDIUM", 5, 10, 4))    # 4 laps old on lap 5
+        self.assertEqual(cars[4].stints[0], ("HARD", 5, 24, 0))      # changed under the SC
+        self.assertIsNone(_clean_lap(self.model, 1, cars[1], 3))
+        self.assertAlmostEqual(_clean_lap(self.model, 1, cars[1], 6),
+                               self.model.lap_time(1, "MEDIUM", 5, 6))
+
+    def test_check_leaves_out_the_opening_safety_car(self):
+        # Its restart is in the restart loss already, so nothing changes.
+        chk = check_replay(self.race, self.model, self.sim)
+        self.assertTrue(chk.rows)
+        for row in chk.rows:
+            self.assertAlmostEqual(row.after, row.before, places=6)
+            self.assertEqual(row.cheap_stops, 0)
 
 
 if __name__ == "__main__":

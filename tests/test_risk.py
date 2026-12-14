@@ -12,11 +12,16 @@ import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from unittest import mock
 
+from f1sim import history
 from f1sim.risk import (
     DEFAULT_SEED, RiskConfig, Period, Scenario, apply_reaction, candidates, check_replay,
     draw_scenarios, format_risk, main, measure_neutral, percentile, real_periods, ref_lap,
-    run_risk, scenario_hooks, share_stderr,
+    input_lines, run_risk, scenario_hooks, share_stderr, start_weights,
 )
+
+
+def format_inputs(config):
+    return input_lines(config, 20.0, 10, 50)
 from f1sim.sim import Simulator, Strategy
 from f1sim.tyres import _parse_time, fit_tyre_model
 from tests.test_compare import named
@@ -79,18 +84,72 @@ class Config(unittest.TestCase):
                     {"sc_laps": (4, 3)}, {"vsc_laps": (1,)}, {"first_lap": 1},
                     {"green_finish": 0}, {"react_window": -1}, {"react_min_stint": 0},
                     {"sc_factor": 0.1}, {"restart_factor": 9.0}, {"sc_stop_fraction": 3.0},
-                    {"vsc_stop_fraction": -0.5}):
+                    {"vsc_stop_fraction": -0.5}, {"sc_lengths": ()}, {"sc_lengths": ((0, 1),)},
+                    {"vsc_lengths": ((2, 0),)}, {"sc_counts": ()}, {"vsc_counts": (0, 0)},
+                    {"sc_starts": (1, 2, 3)}, {"vsc_starts": (0,) * 11},
+                    {"track": "Nowhere"}):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 RiskConfig(**bad)
 
     def test_sources(self):
         c = RiskConfig()
-        self.assertEqual(c.source("sc_chance"), "assumed")
+        label = f"measured ({history.measured_label()})"
+        m = history.MEASURED
+        self.assertEqual(label, f"measured ({m['races']} races, {m['years'][0]}-{m['years'][-1]})")
+        for name in ("sc_chance", "vsc_chance", "sc_counts", "sc_lengths", "vsc_starts"):
+            self.assertEqual(c.source(name), label)
+        self.assertEqual(c.source("first_lap"), "assumed")
         self.assertEqual(c.source("react_window"), "assumed")
         self.assertTrue(c.source("sc_factor").startswith("measured:"))
         self.assertTrue(c.source("vsc_stop_fraction").startswith("measured:"))
         self.assertEqual(RiskConfig(sc_factor=1.4).source("sc_factor"), "set by you")
         self.assertEqual(RiskConfig(sc_chance=0.2).source("sc_chance"), "set by you")
+        self.assertEqual(RiskConfig(sc_laps=(3, 5)).source("sc_lengths"), "set by you")
+        self.assertEqual(RiskConfig(sc_starts=None).source("sc_starts"), "set by you")
+
+    def test_measured_defaults(self):
+        c, m = RiskConfig(), history.MEASURED
+        self.assertAlmostEqual(c.sc_chance, m["sc"]["races_with"] / m["races"])
+        self.assertAlmostEqual(c.vsc_chance, m["vsc"]["races_with"] / m["races"])
+        self.assertEqual(sum(c.sc_counts), m["sc"]["races_with"])
+        self.assertEqual(dict(c.vsc_lengths), m["vsc"]["lengths"])
+        self.assertEqual(c.sc_starts, (m["sc"]["lap1"],) + tuple(m["sc"]["starts"]))
+        self.assertIsNone(c.sc_laps)
+        # a uniform range replaces the measured lengths
+        self.assertEqual(RiskConfig(sc_laps=(3, 5)).sc_lengths, ((3, 1.0), (4, 1.0), (5, 1.0)))
+
+    def test_with_track(self):
+        monza = RiskConfig().with_track("monza")
+        self.assertEqual(monza.track, "Monza")
+        sc = history.measured_chance("SC", "Monza")
+        vsc = history.measured_chance("VSC", "Monza")
+        self.assertEqual((monza.sc_chance, monza.vsc_chance), (sc, vsc))
+        self.assertEqual(monza.source("sc_chance"), "measured, blended with all races")
+        self.assertEqual(monza.sc_lengths, RiskConfig().sc_lengths)   # lengths stay all-race
+        mine = RiskConfig(sc_chance=0.7).with_track("Monza")
+        self.assertEqual(mine.sc_chance, 0.7)
+        self.assertEqual(mine.source("sc_chance"), "set by you")
+        self.assertEqual(mine.vsc_chance, vsc)
+        for thin in ("Testland", "Imola"):     # Imola has 2 races (2023 cancelled, none in 2026)
+            with self.subTest(thin=thin), self.assertRaises(ValueError):
+                RiskConfig().with_track(thin)
+
+
+    def test_with_track_blends(self):
+        # With a finite prior (a = b = 1.5): Jeddah's 3 of 3 safety cars and 0 of 3 VSCs
+        # become (3 + 1.5) / (3 + 3) = 0.75 and 1.5 / 6 = 0.25, never 100% or 0%.
+        ab = {"ab": (1.5, 1.5), "observed": 0.125, "noise": 0.0625}
+        with mock.patch.dict(history.MEASURED["prior"], {"sc": ab, "vsc": ab}), \
+                mock.patch.dict(history.MEASURED["tracks"], {"Jeddah": (3, 3, 0, (2023,))}):
+            jeddah = RiskConfig().with_track("Jeddah")
+            self.assertAlmostEqual(jeddah.sc_chance, 0.75)
+            self.assertAlmostEqual(jeddah.vsc_chance, 0.25)
+            lines = "\n".join(format_inputs(jeddah))
+        self.assertIn("a safety car in 3 of its 3 races, blended 75% (prior weight 3.0 races)",
+                      " ".join(lines.split()))
+        # the stored prior: with no spread beyond chance, every circuit gets the all-races rate
+        if history.MEASURED["prior"]["sc"]["ab"] is None:
+            self.assertEqual(RiskConfig().with_track("Jeddah").sc_chance, RiskConfig().sc_chance)
 
 
 class Draws(unittest.TestCase):
@@ -101,8 +160,10 @@ class Draws(unittest.TestCase):
                             draw_scenarios(c, 50, 200, seed=6))
 
     def test_bounds_lengths_and_no_overlap(self):
+        # the old shape: at most one of each, starts uniform
         c = RiskConfig(sc_chance=0.8, vsc_chance=0.8, sc_laps=(2, 6), vsc_laps=(1, 3),
-                       first_lap=3, green_finish=4)
+                       first_lap=3, green_finish=4, sc_counts=(1,), vsc_counts=(1,),
+                       sc_starts=None, vsc_starts=None)
         draws = draw_scenarios(c, 30, 3000, seed=1)
         seen_sc, seen_vsc = set(), set()
         for sc in draws:
@@ -131,8 +192,56 @@ class Draws(unittest.TestCase):
         self.assertTrue(all(not s.periods for s in none))
         always = draw_scenarios(RiskConfig(sc_chance=1, vsc_chance=0), 40, 100)
         self.assertTrue(all(s.kind == "sc" for s in always))
-        share = sum(s.has_sc for s in draw_scenarios(RiskConfig(), 50, 4000)) / 4000
-        self.assertAlmostEqual(share, 0.5, delta=0.03)
+        draws = draw_scenarios(RiskConfig(), 50, 4000)
+        share = sum(s.has_sc for s in draws) / 4000
+        self.assertAlmostEqual(share, RiskConfig().sc_chance, delta=0.03)
+        share = sum(s.has_vsc for s in draws) / 4000
+        self.assertAlmostEqual(share, RiskConfig().vsc_chance, delta=0.03)
+
+    def test_several_per_race(self):
+        c = RiskConfig(sc_chance=1, vsc_chance=1, sc_counts=(0, 0, 1), vsc_counts=(0, 1),
+                       sc_laps=(3, 3), vsc_laps=(1, 1))
+        for sc in draw_scenarios(c, 60, 300, seed=2):
+            kinds = [p.kind for p in sc.periods]
+            self.assertEqual((kinds.count("SC"), kinds.count("VSC")), (3, 2))
+            for a, b in zip(sc.periods, sc.periods[1:]):
+                self.assertGreaterEqual(b.start - a.end, 3 if a.kind == "SC" else 2)
+        # measured counts: 1 to 3 safety cars, and more than one in some runs
+        draws = [s for s in draw_scenarios(RiskConfig(sc_chance=1), 60, 2000, seed=3)]
+        counts = {sum(p.kind == "SC" for p in s.periods) for s in draws}
+        self.assertEqual(counts, {1, 2, 3})
+        # too little room: the period that does not fit is dropped
+        tight = RiskConfig(sc_chance=1, vsc_chance=0, sc_counts=(0, 0, 1), sc_laps=(5, 5))
+        for sc in draw_scenarios(tight, 14, 50):
+            self.assertLessEqual(len(sc.periods), 2)
+
+    def test_lengths_follow_the_weights(self):
+        c = RiskConfig(sc_chance=1, vsc_chance=0, sc_counts=(1,),
+                       sc_lengths=((3, 1.0), (6, 3.0), (9, 0.0)))
+        lengths = [s.periods[0].end - s.periods[0].start + 1 for s in draw_scenarios(c, 60, 4000)]
+        self.assertEqual(set(lengths), {3, 6})
+        self.assertAlmostEqual(lengths.count(6) / 4000, 0.75, delta=0.03)
+
+    def test_start_weights(self):
+        laps = 41                         # laps 2-5 are the first tenth, 38-41 the last
+        cands = list(range(2, 38))
+        self.assertEqual(start_weights(None, laps, 2, cands), [1.0] * len(cands))
+        lap1 = start_weights((5,) + (0,) * 10, laps, 2, cands)
+        self.assertEqual(lap1[0], 5)
+        self.assertEqual(sum(lap1), 5)
+        first_tenth = start_weights((0, 8) + (0,) * 9, laps, 2, cands)
+        self.assertEqual(first_tenth[:5], [2.0, 2.0, 2.0, 2.0, 0.0])
+        # all weight on laps that are not candidates: fall back to uniform
+        last = start_weights((0,) * 10 + (1,), laps, 2, cands)
+        self.assertEqual(last, [1.0] * len(cands))
+        # in the draw: lap 1 starts run from first_lap
+        c = RiskConfig(sc_chance=1, vsc_chance=0, sc_counts=(1,), sc_laps=(3, 3), first_lap=4,
+                       sc_starts=(1,) + (0,) * 10)
+        self.assertEqual({s.periods[0].start for s in draw_scenarios(c, 50, 200)}, {4})
+        late = RiskConfig(sc_chance=1, vsc_chance=0, sc_counts=(1,), sc_laps=(3, 3),
+                          sc_starts=(0,) * 8 + (1, 0, 0))     # 70-80% of 50 laps: laps 36-40
+        self.assertEqual({s.periods[0].start for s in draw_scenarios(late, 50, 500)},
+                         set(range(36, 41)))
 
     def test_bad_input(self):
         with self.assertRaises(ValueError):
@@ -507,6 +616,31 @@ class CommandLine(unittest.TestCase):
         self.assertIn("MEDIUM 25 HARD", text)
         self.assertIn("80%", text)
         self.assertIn("set by you", text)
+
+    def test_odds_track(self):
+        self.race.session["circuit_short_name"] = "Monza"
+        try:
+            code, text = self.run_main(["2024", "Testland", "D01", "--runs", "50", "--odds",
+                                        "track", "--vsc-chance", "0.5"])
+        finally:
+            del self.race.session["circuit_short_name"]
+        self.assertEqual(code, 0, text)
+        self.assertIn("measured, blended with all races", text)
+        self.assertIn("Chances at Monza: a safety car in", text)
+        self.assertIn("prior weight", text)
+        self.assertTrue(all(len(line) <= 100 for line in text.splitlines()), text)
+        code, text = self.run_main(["2024", "Testland", "D01", "--runs", "10", "--odds", "track"])
+        self.assertEqual(code, 1, text)
+        self.assertIn("fewer than 3 races", text)
+
+    def test_one_each_and_uniform_starts(self):
+        code, text = self.run_main(["2024", "Testland", "D01", "--runs", "50", "--one-each",
+                                    "--starts", "uniform"])
+        self.assertEqual(code, 0, text)
+        rows = {line[2:29].strip(): line for line in text.splitlines() if line.startswith("  ")}
+        self.assertIn("set by you", rows["Safety cars, if any"])
+        self.assertIn("uniform", rows["Where a period starts"])
+        self.assertIn(f"measured ({history.measured_label()})", rows["Safety car length"])
 
     def test_measure_and_check(self):
         code, text = self.run_main(["2024", "Testland", "--measure"])

@@ -125,6 +125,20 @@ def _neutral_periods(race: Race) -> tuple[list[_Period], list[str]]:
         start_lap, start_time = open_.pop(kind)
         periods.append(_Period(kind, start_lap, max(lap, start_lap), start_time, when))
 
+    def red_since(kind: str) -> "_Period | None":
+        """The first red flag, already over, shown since ``kind`` was deployed."""
+        start_lap = open_[kind][0]
+        return next((p for p in periods if p.kind == "RED" and p.start_lap >= start_lap),
+                    None)
+
+    def close_at_red(kind: str, red: _Period) -> None:
+        # A safety car or VSC with a red flag during it and no end message
+        # ended with the red flag: the race restarted from the grid
+        # (Melbourne 2023, Mexico City 2023).
+        start_lap, start_time = open_.pop(kind)
+        periods.append(_Period(kind, start_lap, max(red.end_lap, start_lap), start_time,
+                               red.end_time))
+
     for m in messages:
         lap = m.get("lap_number")
         text = str(m.get("message") or "").upper()
@@ -146,6 +160,8 @@ def _neutral_periods(race: Race) -> tuple[list[_Period], list[str]]:
             if is_start:
                 if kind == "SC" and "VSC" in open_:   # VSC turned into a full SC
                     close("VSC", lap, when)
+                if kind in open_ and red_since(kind) is not None:
+                    close_at_red(kind, red_since(kind))
                 open_.setdefault(kind, (lap, when))
             elif kind in open_:
                 close(kind, lap, when)
@@ -155,11 +171,6 @@ def _neutral_periods(race: Race) -> tuple[list[_Period], list[str]]:
             if lap is None:
                 warnings.append("Red flag without a lap number ignored.")
                 continue
-            # A red flag ends any safety car or VSC running when it is shown;
-            # race control sends no "in this lap" for it (Melbourne 2023).
-            for kind in ("SC", "VSC"):
-                if kind in open_:
-                    close(kind, lap, when)
             open_.setdefault("RED", (lap, when))
         elif "RED" in open_ and (
                 (category == "Flag" and flag == "GREEN" and m.get("scope") in (None, "Track"))
@@ -168,8 +179,14 @@ def _neutral_periods(race: Race) -> tuple[list[_Period], list[str]]:
                 or (category == "SessionStatus" and ("STARTED" in text or "RESUMED" in text))):
             close("RED", lap if lap is not None else open_["RED"][0], when)
 
-    for kind in list(open_):  # never ended: neutralised to the flag
-        start_lap, start_time = open_.pop(kind)
+    for kind in ("RED", "SC", "VSC"):   # never ended
+        if kind not in open_:
+            continue
+        red = red_since(kind) if kind != "RED" else None
+        if red is not None:
+            close_at_red(kind, red)
+            continue
+        start_lap, start_time = open_.pop(kind)   # neutralised to the flag
         periods.append(_Period(kind, start_lap, max(last_lap, start_lap), start_time, None))
     return periods, warnings
 

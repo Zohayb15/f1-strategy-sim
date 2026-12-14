@@ -256,11 +256,13 @@ def race_start(race: Race) -> RaceStart:
     grew = True
     while grew:
         grew = False
-        for p in periods:
-            if p.start_lap <= lap < p.end_lap + 1:
-                lap = p.end_lap + 1
-                chain.append(p)
+        for i, p in enumerate(periods):
+            # Starts on or before the current restart lap and runs up to it.
+            if i not in chain and p.start_lap <= lap <= p.end_lap + 1:
+                lap = max(lap, p.end_lap + 1)
+                chain.append(i)
                 grew = True
+    chain = [periods[i] for i in chain]
     if not chain:
         return RaceStart()
     last = max(chain, key=lambda p: (p.end_lap, p.kind == "RED"))

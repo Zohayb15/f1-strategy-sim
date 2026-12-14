@@ -8,7 +8,7 @@ This project replays real Formula 1 races lap by lap and lets you test a differe
 
 ## Status
 
-Built: data loader, tyre model, race simulator, compare, optimizer, safety car risk, weather and a browser page. Wet races are not modelled: laps on wet tyres, and laps on dry tyres while rain falls, are left out. Track temperature is a what-if setting you choose, because the race data cannot measure it (see [Weather](#weather)). It is a clean-air, one-car model.
+Built: data loader, tyre model, race simulator, compare, optimizer, safety car risk (with odds measured from every race of 2023-2026), weather and a browser page. Wet races are not modelled: laps on wet tyres, and laps on dry tyres while rain falls, are left out. Track temperature is a what-if setting you choose, because the race data cannot measure it (see [Weather](#weather)). It is a clean-air, one-car model.
 
 ## Quick start
 
@@ -88,18 +88,42 @@ Rank  Strategy                        Stops    Total s   Gap s  +- s  Pits withi
 
 The best one-stop runs its medium to the 21-lap cap, which the output notes.
 
-**Safety car risk**: run the race 1,000 times with random safety cars and VSCs. `--no-react` turns off the rule that moves a stop under a safety car; `--measure` and `--check` use real safety cars.
+**Safety car risk**: run the race 1,000 times with random safety cars and VSCs. How often they come, how many per race, how long they last and where they start are measured from race control in all 93 races of 2023-2026, and every input is labelled "measured (93 races, 2023-2026)" or "assumed". `--no-react` turns off the rule that moves a stop under a safety car; `--measure` and `--check` use the race's real safety cars.
 
 ```bash
 python -m f1sim.risk 2024 Monza LEC
 ```
 
 ```
+  Safety car chance per race 47%              --sc-chance       measured (93 races, 2023-2026)
+  VSC chance per race        46%              --vsc-chance      measured (93 races, 2023-2026)
+...
 Strategy                       Role        Clean s  Mean s Gap P10    P50    P90   Wins   +-
-MEDIUM 15 HARD                 real         4483.9  4586.2    +2.8   +4.2   +5.1   4.5%  0.7
-MEDIUM 21 HARD                 best         4479.6  4581.9    +0.0   +0.0   +0.0  95.5%  0.7
+MEDIUM 15 HARD                 real         4483.9  4641.7    +2.2   +4.2   +5.7   3.4%  0.6
+MEDIUM 21 HARD                 best         4479.6  4637.3    +0.0   +0.0   +0.0  95.2%  0.7
 ...
 ```
+
+Each measured input has a flag to set your own (`--sc-chance`, `--sc-laps`, `--one-each`, `--starts uniform` and more; `-h` lists them). `--odds track` uses this circuit's own chances, labelled "measured, blended with all races". A circuit has only 3 or 4 races (Imola and the 2026 newcomers have fewer and get none), and 0 of 4 cannot mean never, so each circuit's count k of n is blended with all races: chance = (k + a) / (n + a + b), with a beta prior fitted across the 26 circuits (empirical Bayes, method of moments). On 2023-2026 the circuits differ no more than chance would make them (the shares vary by 0.079 for safety cars and 0.060 for VSCs; binomial noise alone gives 0.081), so the prior weight a + b is infinite and every circuit gets the all-races rate: Jeddah's 3 of 3 safety cars and Monza's 1 of 4 both become 47%. Four races per circuit are too few to show a difference between tracks, if there is one.
+
+**Safety car odds**: the numbers risk uses, and how to remake them. This is the only command that downloads for them: one race control file per race, 2023 to the current season (about 95 files, three and a half minutes the first time). Races not run yet, and races with no race control data, are left out.
+
+```bash
+python -m f1sim.history
+```
+
+```
+Safety cars and VSCs measured from race control: 93 races, 2023-2026
+Safety car: in 44 of 93 races (47%); 59 in all, 0.63 per race
+  Per race (count: races): 0: 49, 1: 32, 2: 9, 3: 3
+  Length in laps (laps: periods): 2: 1, 3: 12, 4: 17, 5: 9, 6: 7, 7: 3, 8: 2; median 4; 51 periods
+  8 more with no length (a red flag inside, no end message, or deployed again)
+  Start on lap 1: 12 of 59 (20%). ...
+VSC: in 43 of 93 races (46%); 60 in all, 0.65 per race
+...
+```
+
+One safety car in five starts on lap 1, so starts follow the measured spread rather than being even. The simulator cannot neutralise the standing start, so those run from lap 2. `--code` prints the block stored in `f1sim/history.py`; paste it over the old one to update.
 
 **Weather**: track and air temperature, rain, and a check of whether temperature can be fitted (it cannot; see [Weather](#weather)).
 
@@ -128,7 +152,7 @@ With tyres wearing twice as fast, a two-stop comes within 0.16 s of the one-stop
 python -m f1sim.web 2024 Monza --html monza.html
 ```
 
-**Run the tests** (240, offline):
+**Run the tests** (270, offline):
 
 ```bash
 python -m unittest
@@ -166,10 +190,10 @@ Limits:
 - Tyre wear is a straight line; stints are capped at the oldest tyre age seen.
 - The numbers come from the same race: hindsight.
 - Small differences are inside the model's error. The tools say "too close to call" when the +- includes zero.
-- Safety car chances, lengths and the reaction rule are assumptions. The lap and stop costs are measured from three races (thin evidence); the VSC stop cost rests on six stops at one race.
+- Safety car and VSC chances, counts, lengths and start laps are measured from 93 races (2023-2026). Per circuit that is only 3 or 4 races, too few to tell tracks apart, so `--odds track` gives every circuit the all-races rate for now. Safety cars and VSCs are drawn independently (22 of the 93 races had both; independent draws give about 20). Periods with a red flag inside, or with a missing message, are counted, but their length is not used. Some 2026 race control logs miss messages (Monza 2026 has a safety car with no end message). The reaction rule is an assumption. The lap and stop costs are measured from three races (thin evidence); the VSC stop cost rests on six stops at one race.
 - SOFT was not fitted at Monza or Spielberg 2024 (too few clean laps).
 - Monza 2024 fits MEDIUM slower than HARD when new, which the tool flags.
-- When lap 1 ran under a red flag, safety car or VSC, the race is simulated and compared from the restart; the laps before it are left out, and tyre changes before it are not stops (free under a red flag). A later red flag is not modelled: its stoppage is in the real total (read the green-lap error), and a tyre change during it is charged a full stop. Drivers who ran intermediates or wets cannot be simulated.
+- When lap 1 ran under a red flag, safety car or VSC, the race is simulated and compared from the restart; the laps before it are left out, and tyre changes before it are not stops (free under a red flag). The safety car risk runs draw periods from the lap after the restart, with no lap 1 starts. A later red flag is not modelled: its stoppage is in the real total (read the green-lap error), and a tyre change during it is charged a full stop. Drivers who ran intermediates or wets cannot be simulated.
 - Track temperature is not measured from the data; the `--track-temp` setting rests on your own `--wear-per-10c` guess. The `sim` command does not take it.
 
 ## Weather
@@ -197,6 +221,7 @@ Track temperature: `python -m f1sim.weather` refits the tyre model with two more
 | Compare | Your strategy against the real one, with a +- range. |
 | Optimizer | Ranks every strategy within limits and explains the best. |
 | Safety car risk | Runs a race many times with random safety cars and VSCs. |
+| Safety car odds | Measures how often, how many, how long and where, from 93 races. |
 | Weather | Leaves out rain laps; reports temperatures; an assumed temperature what-if. |
 | Web page | One local page to try strategies in the browser. |
 
@@ -240,7 +265,7 @@ All race data comes from [OpenF1](https://openf1.org), a free, open API. Histori
 | `laps` | Lap times, pit-out laps |
 | `stints` | Tyre compound, first and last lap, tyre age |
 | `pit` | Time lost in the pit lane |
-| `race_control` | Safety car and virtual safety car periods |
+| `race_control` | Safety car and virtual safety car periods; the odds (`f1sim.history`) |
 | `weather` | Track temperature, rain |
 
 OpenF1 allows 3 requests per second and 30 per minute on the free tier, so the loader caches every response and waits between calls.
@@ -258,6 +283,7 @@ f1-strategy-sim/
 │   ├── compare.py   # your strategy vs the real one
 │   ├── optimize.py  # best strategy, field check
 │   ├── risk.py      # safety car risk
+│   ├── history.py   # safety car odds measured from 2023-2026
 │   ├── weather.py   # rain, temperatures, temperature what-if
 │   └── web.py       # browser page
 ├── tests/           # offline tests
