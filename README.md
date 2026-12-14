@@ -179,7 +179,7 @@ Weather what-if, your setting: track +10 C vs the real race (which ran 43.5-51.7
 python -m f1sim.web 2024 Monza --html monza.html
 ```
 
-**Run the tests** (493, offline; the ones that run the pages' JavaScript are skipped without `node`):
+**Run the tests** (498, offline; the ones that run the pages' JavaScript are skipped without `node`):
 
 ```bash
 python -m unittest
@@ -454,6 +454,8 @@ Limits:
 - Lapped cars do not block. Blue flags are off by default: lapping and being lapped cost nothing unless `--blue-flags`.
 - Nobody races on a lap where either car is on an in- or out-lap. Your car can come out of the pits just behind a slower car and be held from the next lap.
 - Under a safety car, VSC or red flag (and the restart lap) your car runs at the field's median real lap time and nobody passes. A stop there still costs the green-flag pit loss, except during a red flag, where it is free.
+- A red flag later in the race: your car is frozen with the field. On each lap the driver ran under it, it takes the stoppage from the driver's real lap time (the real lap minus the model's free-air lap for the real strategy), so the gaps hold as in the real race, and then it pays the restart loss measured in the race (`sim.restart_extra`), like `sim`. Before this, the car ran the model's pace through the stoppage and finished it early (Monte Carlo 2026, Antonelli: 2,408 s at the flag, now 225 s early, from the safety car laps, below). The "without traffic" clean-air finish gets the same stoppage. The check table below is unchanged: its races have no red flag after the start.
+- Safety car laps are still the field's median real lap time. When the leader sets the pace, as Antonelli did behind the Monte Carlo 2026 safety car (laps 62-67, 105 to 133 s against a field median near 80 s), your car pulls away: the real strategies of the six drivers on that page finish 114 to 226 s early. Read the places at such a race with care.
 - The pass chance depends on the pace gap, the tyre-age gap, a start under 0.5 s behind (close to DRS range, but DRS itself is not known) and the circuit. Defending and team orders are not in it.
 - The traffic numbers for the race you simulate include that race (`--check` leaves it out). Monte Carlo and Madring fall back to the pooled passing curve.
 - `traffic` does not take the track temperature what-if.

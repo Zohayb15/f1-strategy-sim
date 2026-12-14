@@ -80,14 +80,14 @@ class PageData(unittest.TestCase):
         self.assertEqual(set(self.data), {
             "race", "raceLaps", "compounds", "model", "fuel", "start", "startLap",
             "startCause", "startKind", "pit", "caps", "minStint", "maxStops", "bestMaxStops",
-            "tolerance", "drivers", "skipped", "warnings", "weather", "traffic",
+            "tolerance", "drivers", "skipped", "warnings", "weather", "redFlags", "traffic",
             "trafficNote"})
         self.assertEqual(set(self.data["weather"]), {"trackMin", "trackMax", "rainLaps",
                                                      "tempLimit", "wearLimit", "wearDefault",
                                                      "wearStderr", "wearRaces", "wearYears"})
         for d in self.data["drivers"]:
             self.assertEqual(set(d), {"n", "code", "name", "pos", "laps", "pace", "real",
-                                      "realTotal", "best", "notes", "checks", "free",
+                                      "realTotal", "best", "notes", "checks", "free", "green",
                                       "restart"})
         self.assertNotIn("lap_duration", embed_json(self.data))
         self.assertEqual(self.data["compounds"], ["SOFT", "MEDIUM", "HARD"])

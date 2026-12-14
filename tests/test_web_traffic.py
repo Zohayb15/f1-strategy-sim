@@ -19,12 +19,14 @@ import unittest
 from unittest import mock
 
 from f1sim.sim import Strategy
+from f1sim.sim import Simulator, real_strategy
 from f1sim.traffic import (COVERS_DEFAULT, MEASURED_PARAMS, Field, GhostField, format_what_if,
-                           what_if)
+                           free_air_model, stoppage_times, what_if)
 from f1sim.tyres import fit_tyre_model
 from f1sim.web import build_page_data, render_page, sample_strategies
 from f1sim.web_traffic import (HONESTY, TRAFFIC_JS, TRAFFIC_RUNS, TRAFFIC_SEED, _by_lap,
                                build_traffic_data, pick_cases, your_ages)
+from tests.test_redflag import STOPPAGE, mid_race_red_flag
 from tests.test_web import data_block, test_race
 
 
@@ -132,6 +134,52 @@ class TrafficData(unittest.TestCase):
             build_traffic_data(race, fit_tyre_model(race), [], sample_strategies, 1, ["MEDIUM"])
 
 
+class TrafficRedFlag(unittest.TestCase):
+    """A red flag on lap 20 of 40 with a 1200 s stoppage on lap 21 (tests.test_redflag)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.race = mid_race_red_flag()
+        cls.model = fit_tyre_model(cls.race)
+        cls.sim = Simulator(cls.race, cls.model)
+        cls.data = build_page_data(cls.race, cls.model)
+
+    def test_the_stoppage_comes_from_the_real_crossings(self):
+        f = Field(self.race, self.model)
+        free = Simulator(self.race, free_air_model(f), pit_loss=self.sim.pit_loss,
+                         start_loss=self.sim.start_loss, restart_losses=self.sim.restart_losses)
+        real = real_strategy(self.race, 5, 40, start=self.sim.start)
+        got = stoppage_times(f, free, 5, real, 40)
+        self.assertEqual(sorted(got), [20, 21])
+        self.assertAlmostEqual(got[21], STOPPAGE, delta=1.0)
+        self.assertAlmostEqual(got[20], 0.0, delta=1.0)
+
+    def test_your_car_is_frozen_with_the_field_through_the_stoppage(self):
+        # Without the stoppage your car would finish 1200 s before the real race.
+        w = what_if(self.race, self.model, 5, Strategy(["SOFT", "HARD"], [15]), runs=20)
+        for outcome in (w.real, w.yours):
+            self.assertLess(abs(outcome.median_end - w.real.real_end), 30.0)
+        self.assertLess(abs(w.clean_yours_end - w.real.real_end), 30.0)
+        self.assertLess(abs(w.yours.no_traffic_end - w.real.real_end), 30.0)
+
+    def test_python_and_page_agree_with_a_red_flag_in_the_race(self):
+        self.assertEqual(len(self.data["traffic"]["checks"]) > 0, True)
+        for c in self.data["traffic"]["checks"]:
+            w = what_if(self.race, self.model, c["n"], Strategy(*c["s"]), runs=TRAFFIC_RUNS)
+            self.assertEqual(dict(map(tuple, c["yours"]["pos"])), w.yours.positions())
+            self.assertEqual(c["yours"]["end"], w.yours.median_end)
+            self.assertLess(abs(c["yours"]["end"] - c["yours"]["realEnd"]), 120.0)
+
+    def test_the_page_says_where_the_stoppage_went(self):
+        self.assertEqual(self.data["redFlags"], 1)
+        for d in self.data["drivers"]:
+            self.assertEqual(d["green"][1], 37)
+            self.assertLess(abs(d["green"][0]), 5.0)
+        clean = build_page_data(test_race(), fit_tyre_model(test_race()))
+        self.assertEqual(clean["redFlags"], 0)
+        self.assertTrue(all(d["green"] is None for d in clean["drivers"]))
+
+
 class TrafficPage(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -194,7 +242,7 @@ const wait = () => {
   if (byId.trafficcheck.className === "check" && Date.now() - started < 90000) return setTimeout(wait, 50);
   setTimeout(() => {
     const out = {check: byId.trafficcheck.className, text: text("trafficcheck"),
-      selfcheck: text("selfcheck"), status: text("tr-status"), verdict: text("tr-verdict"),
+      selfcheck: text("selfcheck"), vsReal: text("vs-real"), status: text("tr-status"), verdict: text("tr-verdict"),
       hidden: N("tr-out").hidden, vs: text("tr-vs"),
       rows: N("tr-table").children.map(r => r.children.map(c => c.textContent)),
       notes: items("tr-notes"), rejoin: items("tr-rejoin"), model: items("tr-model"),
@@ -328,6 +376,21 @@ class TrafficScript(unittest.TestCase):
             self.assertEqual(row[4], flag)
         self.assertIn(f"P{w.yours.most_likely_position}", got["verdict"])
         self.assertGreater(got["bars"], 2)
+
+    def test_model_vs_reality_names_the_stoppage_at_a_red_flag_race(self):
+        race = mid_race_red_flag()
+        model = fit_tyre_model(race)
+        page = render_page(build_page_data(race, model))
+        got = self.run_page(page, "#driver=5&s=M-15-H")
+        self.assertEqual(got["check"], "check ok", got["text"])
+        self.assertIn("A red flag stopped this race: the stoppage is in the real race time",
+                      got["vsReal"])
+        self.assertIn("Read the green-lap error instead: ", got["vsReal"])
+        self.assertIn(" s over 37 laps (laps under a safety car, VSC or red flag", got["vsReal"])
+        self.assertFalse(self.run_page(self.page, "#driver=D05&s=M-15-H")["vsReal"]
+                         .count("red flag"))
+        self.assertFalse(self.run_page(page, "#driver=5&s=M-15-H&t=5&w=20")["vsReal"]
+                         .count("A red flag stopped"))
 
     def test_a_link_with_a_bad_strategy_races_nothing(self):
         got = self.run_page(self.page, "#driver=D05&s=M-999-H")
