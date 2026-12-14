@@ -4,7 +4,7 @@ What if a team had pitted five laps later? Picked hard tyres instead of mediums?
 
 This project replays real Formula 1 races lap by lap and lets you test a different strategy against what actually happened.
 
-> **Status:** early work in progress. The data loader, the tyre model, the race simulator, the compare command, the optimizer and the safety car risk runs work.
+> **Status:** early work in progress. The data loader, the tyre model, the race simulator, the compare command, the optimizer, the safety car risk runs and the strategy web page work.
 
 ## What it will do
 
@@ -14,10 +14,10 @@ This project replays real Formula 1 races lap by lap and lets you test a differe
 4. **Compare.** See how much time your strategy gains or loses against the real one, with a lap-by-lap chart.
 5. **Find the best strategy.** Search every sensible strategy and explain why the winner wins.
 6. **Weigh the risk.** Run the race 1,000 times with random safety cars and VSCs and compare the odds of each strategy, not just one result.
+7. **Try it in the browser.** Make one web page for a race and change the tyres and pit laps with the result updating at once.
 
 Later:
 - **Weather.** Use track temperature and rain to adjust tyre wear.
-- **Web page.** Try strategies in the browser.
 
 ## How it works
 
@@ -409,6 +409,16 @@ res.head_to_head(1, 0)       # (share faster, share tied, mean gap in s)
 measure_neutral(race, model, sim)   # safety car and VSC costs at a race that had them
 ```
 
+### Try strategies in the browser
+
+```bash
+python -m f1sim.web 2024 Monza --html monza.html
+```
+
+This writes one page you open in any browser, with no internet needed. Pick a driver, set the number of stops, the tyre for each stint and each pit lap; the page shows your total against the real strategy (both simulated), the real race time, a stint table and a chart of the running gap. It starts from the driver's real strategy, has buttons for the real strategy and the optimizer's best, and warns about one-compound strategies and stints past a compound's cap or under the shortest stint. The address bar holds a link to the strategy on screen, e.g. `#driver=LEC&s=M-20-H`.
+
+The page is made on your computer from the local race cache and is not committed, because OpenF1 data is for non-commercial use. Without `--html` nothing is written, and the command will not overwrite a file unless you add `--force`. The page runs the same simulator in JavaScript and checks itself on load against totals from the Python simulator; its footer says "Self-check: N of N totals match" or shows a red warning.
+
 Run the tests (offline, no internet needed):
 
 ```bash
@@ -425,7 +435,8 @@ f1-strategy-sim/
 │   ├── sim.py    # race simulator: strategies, pit and start loss, replay and holdout checks
 │   ├── compare.py  # your strategy vs the real one: text, +- range, HTML charts
 │   ├── optimize.py # best strategy search, why it wins, field check
-│   └── risk.py     # safety car risk: Monte Carlo runs, SC/VSC measurement, check
+│   ├── risk.py     # safety car risk: Monte Carlo runs, SC/VSC measurement, check
+│   └── web.py      # one self-contained web page to try strategies in the browser
 ├── tests/        # offline tests
 ├── data/         # local cache of downloaded race data (not committed)
 ├── README.md

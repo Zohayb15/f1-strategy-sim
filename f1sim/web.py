@@ -1,0 +1,1000 @@
+"""Write one static web page to try tyre strategies for a race in the browser.
+
+The page is plain HTML with inline CSS and JavaScript: no frameworks, no
+external files and no network requests (a Content-Security-Policy in the page
+blocks them). It embeds only what the simulator needs, as JSON: the tyre
+model's numbers, the pit and start loss, and per driver the fitted pace, the
+real strategy, the real race time, the laps completed, the optimizer's best
+and a set of self-check cases. The JavaScript recomputes ``Simulator.simulate``
+(without the safety-car hooks) and, on load, checks itself against totals
+from the Python simulator.
+
+The page is made on your machine from the local race cache and is not meant
+to be committed: OpenF1 data is CC BY-NC-SA (non-commercial).
+
+Usage:
+    from f1sim.web import build_page_data, render_page, write_page
+
+    data = build_page_data(race, model)
+    write_page(render_page(data), "monza.html")
+
+Command line:
+    python -m f1sim.web 2024 Monza                      # summary, writes nothing
+    python -m f1sim.web 2024 Monza --html monza.html    # write the page
+"""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import hashlib
+import json
+import random
+import sys
+from pathlib import Path
+
+from f1sim.compare import _CSS, _esc
+from f1sim.data import OpenF1Error, Race, load_race
+from f1sim.optimize import Limits, optimize, stint_caps
+from f1sim.sim import (Simulator, Strategy, _ascii, _by_position, _lap_times, _not_classified,
+                       _who, completed_laps, real_strategy)
+from f1sim.tyres import DRY_COMPOUNDS, MIN_DRIVER_LAPS, TyreModel, fit_tyre_model, neutral_laps
+
+EDIT_STOPS = 3           # the page offers 0 to 3 stops (more if the real strategy had more)
+CHECK_TOLERANCE = 0.001  # seconds; the page's self-check allows this much difference
+SAMPLES_PER_STOPS = 2    # random self-check strategies per driver, for each of 0 to 3 stops
+
+# --------------------------------------------------------------------------
+# Data
+# --------------------------------------------------------------------------
+
+
+def _plain(strategy: Strategy) -> list:
+    """[compounds, pit laps, start ages] as plain lists."""
+    return [list(strategy.compounds), list(strategy.pit_laps), list(strategy.start_ages)]
+
+
+def sample_strategies(rng: random.Random, laps: int, compounds: list[str],
+                      per_stops: int = SAMPLES_PER_STOPS) -> list[Strategy]:
+    """Random strategies with 0 to 3 stops over ``laps`` laps, for the self-check.
+
+    Compounds are drawn from ``compounds``; pit laps are any distinct in-laps
+    (1 to laps - 1); start ages are mostly new, sometimes used, so every term
+    of the simulator is exercised. Every compound appears at least once.
+    """
+    out: list[Strategy] = []
+    for stops in range(0, EDIT_STOPS + 1):
+        if stops > laps - 1:
+            break
+        for _ in range(per_stops):
+            seq = [rng.choice(compounds) for _ in range(stops + 1)]
+            pits = sorted(rng.sample(range(1, laps), stops))
+            ages = [rng.choice((0, 0, 1, 3))] + [rng.choice((0, 0, 0, 2)) for _ in range(stops)]
+            out.append(Strategy(seq, pits, ages))
+    used = {c for s in out for c in s.compounds}
+    for c in compounds:
+        if c not in used:
+            out.append(Strategy([c]))
+    return out
+
+
+def build_page_data(race: Race, model: TyreModel, sim: Simulator | None = None,
+                    limits: Limits = Limits(), seed: int = 1,
+                    per_stops: int = SAMPLES_PER_STOPS) -> dict:
+    """Everything the page embeds, as plain JSON-ready values.
+
+    Drivers: classified finishers with a fitted pace whose real strategy can
+    be simulated (fitted compounds only); every other driver is listed in
+    ``skipped`` with the reason. Each driver's ``checks`` are
+    [compounds, pit laps, start ages, total] from ``Simulator.simulate``: the
+    real strategy, the optimizer's best (``limits``) and a seeded random
+    sample. No lap-by-lap race data is embedded.
+    """
+    sim = sim or Simulator(race, model)
+    caps = stint_caps(race, model, limits)
+    compounds = [c for c in DRY_COMPOUNDS if c in model.compounds] + \
+                [c for c in model.compounds if c not in DRY_COMPOUNDS]
+    rng = random.Random(seed)
+    cache: dict = {}
+    drivers, skipped = [], []
+    for r in _by_position(race):
+        d = r["driver_number"]
+        who = _who(race, d)
+        reason = _not_classified(race, d)
+        if reason:
+            skipped.append([who, reason])
+            continue
+        if d not in model.driver_pace:
+            skipped.append([who, f"no fitted pace in the tyre model (it needs at least "
+                                 f"{MIN_DRIVER_LAPS} clean laps from a driver)"])
+            continue
+        laps = completed_laps(race, d)
+        if laps < 2:
+            skipped.append([who, f"completed {laps} lap(s); a pit stop needs at least 2"])
+            continue
+        notes: list[str] = []
+        try:
+            real = real_strategy(race, d, laps, notes)
+        except ValueError as error:
+            skipped.append([who, f"the real strategy cannot be read from the data ({error})"])
+            continue
+        missing = [c for c in real.compounds if c not in model.compounds]
+        if missing:
+            skipped.append([who, f"the real strategy ({real.label()}) uses {missing[0]}, which "
+                                 "the tyre model did not fit for this race, so it cannot be "
+                                 "simulated"])
+            continue
+
+        if laps < race.total_laps:
+            notes.append(f"{who} completed {laps} of {race.total_laps} laps; every total here "
+                         f"covers those {laps} laps.")
+        if any(real.start_ages[1:]):
+            used = ", ".join(f"{c} {a} lap{'s' if a != 1 else ''} old"
+                             for c, a in zip(real.compounds[1:], real.start_ages[1:]) if a)
+            notes.append(f"The real strategy fitted used tyres at a stop ({used}); yours fits "
+                         "new ones.")
+        neutral = neutral_laps(race, d)
+        for pit in real.pit_laps:
+            if pit in neutral or pit + 1 in neutral:
+                notes.append(f"The real stop on lap {pit} came under (or next to) a safety car "
+                             "or VSC, where a stop costs less; the simulation charges a full "
+                             "green-flag stop.")
+
+        times = _lap_times(race, d)
+        real_total = (sum(times[n] for n in range(1, laps + 1))
+                      if all(n in times for n in range(1, laps + 1)) else None)
+        best = optimize(sim, d, limits, laps, keep=1, caps=caps, _cache=cache).best
+
+        cases = [real] + ([best.strategy] if best is not None else [])
+        cases += sample_strategies(rng, laps, compounds, per_stops)
+        checks = [_plain(s) + [sim.simulate(d, s, laps=laps, keep_laps=False).total_time]
+                  for s in cases]
+        info = race.driver(d) or {}
+        drivers.append({
+            "n": d, "code": who, "name": str(info.get("full_name") or ""),
+            "pos": r.get("position"), "laps": laps, "pace": model.driver_pace[d],
+            "real": _plain(real), "realTotal": real_total,
+            "best": _plain(best.strategy) if best is not None else None,
+            "notes": notes, "checks": checks,
+        })
+    pl = sim.pit_loss
+    return {
+        "race": model.race_name, "raceLaps": race.total_laps, "compounds": compounds,
+        "model": {c: [model.compounds[c].offset, model.compounds[c].deg_per_lap]
+                  for c in compounds},
+        "fuel": model.fuel_per_lap, "start": sim.start_loss.seconds,
+        "pit": {"inLap": pl.in_lap, "outLap": pl.out_lap, "total": pl.total,
+                "stops": pl.stops_used, "spread": pl.spread},
+        "caps": {c: caps[c].laps for c in compounds if c in caps},
+        "minStint": limits.min_stint, "maxStops": EDIT_STOPS, "bestMaxStops": limits.max_stops,
+        "tolerance": CHECK_TOLERANCE, "drivers": drivers, "skipped": skipped,
+        "warnings": list(model.warnings),
+    }
+
+
+def embed_json(value) -> str:
+    """JSON that is safe inside a <script> element: no '<', '>' or '&' (so no
+    '</script>' or '<!--'), and only ASCII (so U+2028 and U+2029 are escaped)."""
+    text = json.dumps(value, ensure_ascii=True, allow_nan=False, separators=(",", ":"))
+    return text.replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
+
+
+# --------------------------------------------------------------------------
+# Page
+# --------------------------------------------------------------------------
+
+_PAGE_CSS = _CSS + """
+:root { --panel: #f4f4f4; --warn: #8a4b00; --bad: #b3261e; --good: #1d6b35; }
+@media (prefers-color-scheme: dark) {
+  :root { --panel: #242424; --warn: #f2b84b; --bad: #ff8a80; --good: #7bd88f; } }
+.about { background: var(--panel); border-left: 4px solid var(--axis); padding: 8px 12px;
+  margin: 0.8em 0; font-size: 0.92rem; }
+.panel { border: 1px solid var(--grid); border-radius: 8px; padding: 4px 14px 12px;
+  margin: 1em 0; }
+.field { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: 0.6em 0; }
+label, legend { font-weight: 600; }
+select, input, button { font: inherit; color: var(--text); background: var(--bg);
+  border: 1px solid var(--axis); border-radius: 6px; padding: 6px 8px; min-height: 40px; }
+select { max-width: 100%; }
+button { cursor: pointer; padding: 6px 14px; }
+button:disabled { opacity: 0.5; cursor: default; }
+:focus-visible { outline: 3px solid var(--s1); outline-offset: 2px; }
+input[type=number] { width: 5.5em; }
+input[type=range] { flex: 1 1 180px; min-width: 140px; padding: 0; border: 0;
+  accent-color: var(--s2); min-height: 32px; }
+fieldset.stint { border: 1px solid var(--grid); border-radius: 8px; margin: 8px 0;
+  padding: 4px 12px 10px; }
+.stop { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px;
+  margin: 4px 0 4px 14px; }
+.verdict { font-size: 1.25rem; }
+.warnings, .notes { padding-left: 1.2em; }
+.warnings li { color: var(--warn); }
+.error { color: var(--bad); font-weight: 600; }
+.check { padding: 6px 10px; border-radius: 6px; }
+.check.ok { color: var(--good); }
+.check.bad { color: var(--bad); font-weight: 700; border: 2px solid var(--bad); }
+tr.diff td { font-weight: 600; }
+footer { border-top: 1px solid var(--grid); margin-top: 2em; padding-top: 0.6em; }
+td.wrap { white-space: normal; min-width: 7em; }
+td.flag { white-space: normal; color: var(--warn); }
+@media (max-width: 600px) { th, td { padding-right: 6px; } .verdict { font-size: 1.15rem; } }
+[hidden] { display: none !important; }
+"""
+
+# The simulator below mirrors f1sim.sim.Simulator.simulate (no safety-car
+# hooks) operation for operation, so the totals match the Python ones.
+_JS = r"""
+(function () {
+  "use strict";
+  var $ = function (id) { return document.getElementById(id); };
+  var checkLine = $("selfcheck");
+  window.addEventListener("error", function (e) {
+    checkLine.className = "check bad";
+    checkLine.textContent = "The page script failed (" + e.message + "). Do not trust the " +
+      "numbers on this page.";
+  });
+  var D = JSON.parse($("f1-data").textContent);
+  var svg = $("chart");
+  var SVG_NS = svg.namespaceURI;
+  var NAMES = {S: "SOFT", SOFT: "SOFT", M: "MEDIUM", MEDIUM: "MEDIUM", H: "HARD", HARD: "HARD",
+    I: "INTERMEDIATE", INTER: "INTERMEDIATE", INTERMEDIATE: "INTERMEDIATE", W: "WET", WET: "WET"};
+  var SHORT = {SOFT: "S", MEDIUM: "M", HARD: "H", INTERMEDIATE: "I", WET: "W"};
+  var narrowQuery = window.matchMedia("(max-width: 600px)");
+  var state = {drv: null, comps: [], pits: []};
+  var inputs = {comp: [], num: [], range: [], legend: []};
+  var lastHash = null;
+  var lastRun = null;
+
+  // ---- small helpers
+  function el(tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text !== undefined && text !== null) e.textContent = text;
+    return e;
+  }
+  function clear(node) { while (node.firstChild) node.removeChild(node.firstChild); }
+  function has(obj, key) { return Object.prototype.hasOwnProperty.call(obj, key); }
+  function plural(n, word) { return n + " " + word + (n === 1 ? "" : "s"); }
+  function fixed(v, d) {
+    if (Math.abs(v) < 0.5 * Math.pow(10, -d)) v = 0;
+    return v.toFixed(d);
+  }
+  function signed(v, d) { var s = fixed(v, d); return (s.charAt(0) === "-" ? "" : "+") + s; }
+  function isLap(p) { return typeof p === "number" && isFinite(p) && Math.floor(p) === p; }
+  function label(comps, pits) {
+    var parts = [comps[0]];
+    for (var k = 0; k < pits.length; k++) parts.push(String(pits[k]), comps[k + 1]);
+    return parts.join(" ");
+  }
+  function shortText(comps, pits) {
+    var parts = [SHORT[comps[0]] || comps[0]];
+    for (var k = 0; k < pits.length; k++) parts.push(String(pits[k]), SHORT[comps[k + 1]] || comps[k + 1]);
+    return parts.join("-");
+  }
+  function sameList(a, b) {
+    if (a.length !== b.length) return false;
+    for (var i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+    return true;
+  }
+  function maxStops(drv) {
+    return Math.max(D.maxStops, drv.real[1].length, drv.best ? drv.best[1].length : 0);
+  }
+
+  // ---- the simulator (f1sim.sim.Simulator.simulate, no safety-car hooks)
+  function problems(drv, comps, pits) {
+    var out = [], laps = drv.laps;
+    for (var c = 0; c < comps.length; c++) {
+      if (!has(D.model, comps[c])) out.push("Stint " + (c + 1) + ": " + comps[c] +
+        " was not fitted for this race, so it cannot be simulated.");
+    }
+    if (comps.length !== pits.length + 1) out.push("Each stop needs a tyre after it.");
+    for (var k = 0; k < pits.length; k++) {
+      var p = pits[k], name = "Stop " + (k + 1);
+      if (!isLap(p)) {
+        out.push(name + ": enter a whole lap number.");
+      } else if (p < 1 || p > laps - 1) {
+        out.push(name + ": lap " + p + " is outside the race. A pit lap is the in-lap, so it " +
+          "must be 1 to " + (laps - 1) + " (" + drv.code + " completed " + laps + " laps).");
+      } else if (k > 0 && isLap(pits[k - 1]) && p <= pits[k - 1]) {
+        out.push(name + " (lap " + p + ") must come after stop " + k + " (lap " + pits[k - 1] +
+          "). Pit laps must go up.");
+      }
+    }
+    return out;
+  }
+
+  function simulate(drv, comps, pits, ages, laps) {
+    var bad = problems(drv, comps, pits);
+    if (bad.length) throw new Error(bad[0]);
+    var inLoss = {}, outLoss = {};
+    for (var k = 0; k < pits.length; k++) {
+      inLoss[pits[k]] = D.pit.inLap;
+      outLoss[pits[k] + 1] = D.pit.outLap;
+    }
+    var pace = drv.pace, fuel = D.fuel, start = D.start;
+    var rows = [], total = 0.0, stints = [];
+    var firsts = [1].concat(pits.map(function (p) { return p + 1; }));
+    var lasts = pits.concat([laps]);
+    for (var s = 0; s < comps.length; s++) {
+      var fit = D.model[comps[s]];
+      var base = pace + fit[0], deg = fit[1];
+      var stintTime = 0.0;
+      for (var n = firsts[s]; n <= lasts[s]; n++) {
+        var age = ages[s] + n - firsts[s];
+        var t = base + deg * age - fuel * n;
+        var kinds = [];
+        if (n === 1) { t += start; kinds.push("start"); }
+        if (has(outLoss, n)) { t += outLoss[n]; kinds.push("out"); }
+        if (has(inLoss, n)) { t += inLoss[n]; kinds.push("in"); }
+        total += t;
+        stintTime += t;
+        rows.push({lap: n, compound: comps[s], age: age, time: t, kind: kinds.join("+")});
+      }
+      stints.push({compound: comps[s], first: firsts[s], last: lasts[s], age0: ages[s],
+        time: stintTime});
+    }
+    return {total: total, laps: rows, stints: stints};
+  }
+
+  // compare.build_report: your first set has the real first set's age if it is
+  // the same compound (the car starts on its qualifying tyres); later sets are new.
+  function yourAges(drv, comps) {
+    var ages = comps.map(function () { return 0; });
+    if (drv.real[0][0] === comps[0] && drv.real[2][0]) ages[0] = drv.real[2][0];
+    return ages;
+  }
+
+  // ---- self-check against the Python totals embedded in the page
+  function selfCheck() {
+    var n = 0, ok = 0, worst = null;
+    D.drivers.forEach(function (drv) {
+      drv.checks.forEach(function (c) {
+        n += 1;
+        var diff;
+        try { diff = Math.abs(simulate(drv, c[0], c[1], c[2], drv.laps).total - c[3]); }
+        catch (e) { diff = Infinity; }
+        if (diff <= D.tolerance) ok += 1;
+        else if (!worst || !(diff <= worst.diff)) worst = {diff: diff, who: drv.code, what: label(c[0], c[1])};
+      });
+    });
+    if (n > 0 && ok === n) {
+      checkLine.className = "check ok";
+      checkLine.textContent = "Self-check: " + ok + " of " + n + " totals match the Python " +
+        "simulator (within " + D.tolerance + " s).";
+    } else {
+      checkLine.className = "check bad";
+      checkLine.textContent = "Self-check FAILED: only " + ok + " of " + n + " totals match " +
+        "the Python simulator (within " + D.tolerance + " s)" + (worst ? "; worst: " +
+        worst.who + " " + worst.what + ", off by " + (isFinite(worst.diff) ?
+        worst.diff.toFixed(6) + " s" : "an error") : "") + ". Do not trust the numbers on " +
+        "this page.";
+    }
+  }
+
+  // ---- strategy text, as f1sim.compare.parse_strategy (range checks are left
+  // to the editor, which shows them as messages)
+  function parseStrategy(text, drv) {
+    var tokens = String(text).trim().split(/[\s,>+\-]+/).filter(function (t) { return t; });
+    if (!tokens.length) throw new Error("it is empty.");
+    var comps = [], pits = [], wantCompound = true;
+    tokens.forEach(function (token) {
+      var word = token.toUpperCase();
+      if (/^[0-9]+$/.test(token)) {
+        if (!comps.length) throw new Error("it must start with a tyre, not pit lap " + token + ".");
+        if (wantCompound) throw new Error("two pit laps in a row (" + pits[pits.length - 1] + " then " + token + ").");
+        pits.push(parseInt(token, 10));
+        wantCompound = true;
+      } else if (has(NAMES, word)) {
+        if (!wantCompound) throw new Error("two tyres in a row (" + comps[comps.length - 1] + " then " + NAMES[word] + ").");
+        comps.push(NAMES[word]);
+        wantCompound = false;
+      } else {
+        throw new Error("unknown tyre '" + token + "': use S, M or H, or SOFT, MEDIUM or HARD.");
+      }
+    });
+    if (wantCompound) throw new Error("it ends with pit lap " + pits[pits.length - 1] + ": add the tyre fitted at that stop.");
+    comps.forEach(function (c) {
+      if (!has(D.model, c)) throw new Error("the tyre model did not fit " + c + " for this race; fitted: " + D.compounds.join(", ") + ".");
+    });
+    if (pits.length > maxStops(drv)) throw new Error("it has " + pits.length + " stops; this page allows up to " + maxStops(drv) + ".");
+    return {comps: comps, pits: pits};
+  }
+
+  // ---- the link (#driver=LEC&s=M-20-H)
+  function readHash() {
+    var h = window.location.hash.replace(/^#/, "");
+    if (!h) return null;
+    var out = {};
+    h.split("&").forEach(function (part) {
+      var i = part.indexOf("=");
+      if (i < 0) return;
+      var value;
+      try { value = decodeURIComponent(part.slice(i + 1).replace(/\+/g, " ")); }
+      catch (e) { value = ""; }
+      out[part.slice(0, i)] = value;
+    });
+    return out;
+  }
+  function findDriver(text) {
+    var want = String(text).trim().toUpperCase();
+    for (var i = 0; i < D.drivers.length; i++) {
+      var d = D.drivers[i];
+      if (d.code.toUpperCase() === want || String(d.n) === want) return d;
+    }
+    return null;
+  }
+  function linkMessage(text) {
+    var m = $("link-msg");
+    m.textContent = text || "";
+    m.hidden = !text;
+  }
+  function applyHash() {
+    var h = readHash();
+    linkMessage("");
+    if (!h || (!has(h, "driver") && !has(h, "s"))) return false;
+    var drv = D.drivers[0];
+    if (has(h, "driver")) {
+      var found = findDriver(h.driver);
+      if (!found) {
+        linkMessage("The link names driver '" + h.driver + "', who is not on this page (see " +
+          "\"Drivers left out\"). Showing " + drv.code + " instead.");
+        loadDriver(drv, null);
+        return true;
+      }
+      drv = found;
+    }
+    var parsed = null;
+    if (has(h, "s")) {
+      try { parsed = parseStrategy(h.s, drv); }
+      catch (e) { linkMessage("The strategy in the link could not be read: " + e.message + " Showing the real strategy."); }
+    }
+    loadDriver(drv, parsed);
+    return true;
+  }
+  function writeHash() {
+    var h = "#driver=" + encodeURIComponent(state.drv.code) + "&s=" +
+      encodeURIComponent(shortText(state.comps, state.pits));
+    if (h === window.location.hash) return;
+    lastHash = h;
+    try { window.history.replaceState(null, "", h); }
+    catch (e) { window.location.replace(h); }
+  }
+
+  // ---- the editor
+  function loadDriver(drv, strategy) {
+    state.drv = drv;
+    $("driver").value = String(drv.n);
+    $("real-line").textContent = "Real strategy: " + label(drv.real[0], drv.real[1]) + " (" +
+      plural(drv.real[1].length, "stop") + "), " + drv.laps + " laps.";
+    $("best").disabled = !drv.best;
+    $("best-line").textContent = drv.best ? "Model's best: " + label(drv.best[0], drv.best[1]) +
+      " (from the optimizer: 1 to " + D.bestMaxStops + " stops, two dry compounds, stints of " +
+      D.minStint + " laps up to each compound's cap)." :
+      "Model's best: no strategy fits the optimizer's limits for " + drv.laps + " laps.";
+    var s = strategy || {comps: drv.real[0], pits: drv.real[1]};
+    setStrategy(s.comps, s.pits);
+  }
+  function setStrategy(comps, pits) {
+    state.comps = comps.slice();
+    state.pits = pits.slice();
+    buildEditor();
+    update();
+  }
+  function otherCompound(c) {
+    for (var i = 0; i < D.compounds.length; i++) if (D.compounds[i] !== c) return D.compounds[i];
+    return c;
+  }
+  function setStops(n) {
+    var laps = state.drv.laps;
+    while (state.pits.length > n) { state.pits.pop(); state.comps.pop(); }
+    while (state.pits.length < n) {
+      var k = state.pits.length;
+      var first = k ? state.pits[k - 1] + 1 : 1;
+      if (!isLap(first)) first = 1;
+      state.pits.push(Math.min(Math.max(1, Math.floor((first + laps) / 2)), laps - 1));
+      state.comps.push(otherCompound(state.comps[k]));
+    }
+    buildEditor();
+    update();
+  }
+  function stintLaps(k) {
+    var laps = state.drv.laps;
+    var inRace = function (p) { return isLap(p) && p >= 1 && p <= laps - 1; };
+    if ((k > 0 && !inRace(state.pits[k - 1])) || (k < state.pits.length && !inRace(state.pits[k]))) return "laps ?";
+    var first = k === 0 ? 1 : state.pits[k - 1] + 1;
+    var last = k === state.pits.length ? laps : state.pits[k];
+    if (last < first) return "laps ?";
+    return "laps " + first + "-" + last + " (" + plural(last - first + 1, "lap") + ")";
+  }
+  function buildEditor() {
+    var drv = state.drv, box = $("stints"), stops = $("stops");
+    clear(stops);
+    for (var n = 0; n <= maxStops(drv); n++) {
+      var o = el("option", null, n === 0 ? "0 (no stop)" : String(n));
+      o.value = String(n);
+      stops.appendChild(o);
+    }
+    stops.value = String(state.pits.length);
+    clear(box);
+    inputs = {comp: [], num: [], range: [], legend: []};
+    state.comps.forEach(function (comp, k) {
+      var fs = el("fieldset", "stint");
+      var lg = el("legend");
+      lg.appendChild(document.createTextNode("Stint " + (k + 1) + " "));
+      var span = el("span", "muted");
+      lg.appendChild(span);
+      fs.appendChild(lg);
+      var row = el("div", "field");
+      var id = "tyre-" + k;
+      var lab = el("label", null, "Tyre");
+      lab.htmlFor = id;
+      var sel = el("select");
+      sel.id = id;
+      D.compounds.forEach(function (c) {
+        var o = el("option", null, c);
+        o.value = c;
+        sel.appendChild(o);
+      });
+      sel.value = comp;
+      sel.addEventListener("change", function () { state.comps[k] = sel.value; update(); });
+      row.appendChild(lab);
+      row.appendChild(sel);
+      fs.appendChild(row);
+      box.appendChild(fs);
+      inputs.comp.push(sel);
+      inputs.legend.push(span);
+      if (k < state.pits.length) {
+        var stop = el("div", "stop");
+        var numId = "pit-" + k;
+        var nl = el("label", null, "Stop " + (k + 1) + ": in-lap");
+        nl.htmlFor = numId;
+        var num = el("input");
+        num.type = "number"; num.id = numId; num.min = "1"; num.max = String(drv.laps - 1);
+        num.step = "1"; num.inputMode = "numeric";
+        num.value = isLap(state.pits[k]) ? String(state.pits[k]) : "";
+        var range = el("input");
+        range.type = "range"; range.min = "1"; range.max = String(drv.laps - 1); range.step = "1";
+        range.setAttribute("aria-label", "Stop " + (k + 1) + " in-lap, slider");
+        if (isLap(state.pits[k])) range.value = String(state.pits[k]);
+        num.addEventListener("input", function () {
+          var text = num.value.trim();
+          var v = text === "" ? NaN : Number(text);
+          state.pits[k] = v;
+          if (isLap(v) && v >= 1 && v <= drv.laps - 1) range.value = String(v);
+          update();
+        });
+        range.addEventListener("input", function () {
+          state.pits[k] = Number(range.value);
+          num.value = range.value;
+          update();
+        });
+        stop.appendChild(nl);
+        stop.appendChild(num);
+        stop.appendChild(range);
+        box.appendChild(stop);
+        inputs.num.push(num);
+        inputs.range.push(range);
+      }
+    });
+  }
+
+  // ---- output
+  function cell(row, text, cls) { var c = el("td", cls, text); row.appendChild(c); return c; }
+  function headRow(table, names, numeric) {
+    var tr = el("tr");
+    names.forEach(function (name, i) { tr.appendChild(el("th", numeric[i] ? "n" : null, name)); });
+    table.appendChild(tr);
+  }
+  function stintTable(title, comps, pits, result) {
+    var wrap = el("div");
+    wrap.appendChild(el("h3", null, title + ": " + label(comps, pits)));
+    var scroll = el("div", "scroll");
+    var table = el("table");
+    headRow(table, ["Stint", "Tyre", "Laps", "Count", "Tyre age", "Time, s", "Check"],
+      [true, false, false, true, false, true, false]);
+    result.stints.forEach(function (s, i) {
+      var tr = el("tr");
+      var n = s.last - s.first + 1;
+      cell(tr, String(i + 1), "n");
+      cell(tr, s.compound);
+      cell(tr, s.first + "-" + s.last);
+      cell(tr, String(n), "n");
+      cell(tr, s.age0 + " to " + (s.age0 + n - 1));
+      cell(tr, s.time.toFixed(2), "n");
+      var flags = [];
+      if (has(D.caps, s.compound) && D.caps[s.compound] > 0 && n > D.caps[s.compound]) flags.push("over cap (" + D.caps[s.compound] + ")");
+      if (n < D.minStint) flags.push("under " + D.minStint);
+      cell(tr, flags.join("; "), "flag");
+      table.appendChild(tr);
+    });
+    scroll.appendChild(table);
+    wrap.appendChild(scroll);
+    return wrap;
+  }
+  function warningsFor(drv, comps, result) {
+    var out = [];
+    var dry = {};
+    comps.forEach(function (c) { if (c === "SOFT" || c === "MEDIUM" || c === "HARD") dry[c] = 1; });
+    if (Object.keys(dry).length < 2) out.push("Only " + Object.keys(dry).join(", ") +
+      ": F1 rules require two different dry compounds in a dry race. Simulated anyway.");
+    result.stints.forEach(function (s, i) {
+      var n = s.last - s.first + 1, cap = D.caps[s.compound];
+      if (cap && n > cap) out.push("Stint " + (i + 1) + " is " + n + " laps on " + s.compound +
+        ", longer than its " + cap + "-lap cap (the oldest tyre age on a clean lap at this " +
+        "race, plus one). The model has no evidence past that tyre age.");
+      if (n < D.minStint) out.push("Stint " + (i + 1) + " is " + plural(n, "lap") + ", shorter " +
+        "than the optimizer's minimum of " + D.minStint + " laps.");
+    });
+    return out;
+  }
+  function update() {
+    var drv = state.drv, comps = state.comps.slice(), pits = state.pits.slice();
+    inputs.legend.forEach(function (span, k) { span.textContent = stintLaps(k); });
+    var bad = problems(drv, comps, pits);
+    var inv = $("invalid"), out = $("output");
+    clear(inv);
+    if (bad.length) {
+      inv.appendChild(el("p", null, "No result: fix the strategy first."));
+      var ul = el("ul");
+      bad.forEach(function (b) { ul.appendChild(el("li", null, b)); });
+      inv.appendChild(ul);
+      inv.hidden = false;
+      out.hidden = true;
+      lastRun = null;
+      return;
+    }
+    inv.hidden = true;
+    out.hidden = false;
+    writeHash();
+
+    var ages = yourAges(drv, comps);
+    var mine = simulate(drv, comps, pits, ages, drv.laps);
+    var real = simulate(drv, drv.real[0], drv.real[1], drv.real[2], drv.laps);
+    var delta = mine.total - real.total;
+    var same = sameList(comps, drv.real[0]) && sameList(pits, drv.real[1]) && sameList(ages, drv.real[2]);
+    var verdict;
+    if (same) verdict = "This is the real strategy.";
+    else if (Math.abs(delta) < 0.05) verdict = "The same time as the real strategy (within 0.05 s).";
+    else verdict = Math.abs(delta).toFixed(1) + " s " + (delta > 0 ? "slower" : "faster") + " than the real strategy.";
+    $("verdict").textContent = verdict;
+    $("verdict-sub").textContent = "Yours minus the real strategy, both simulated for " +
+      drv.code + " over " + drv.laps + " laps. A few seconds either way is inside the model's error.";
+
+    var nums = $("numbers");
+    clear(nums);
+    headRow(nums, ["", "Strategy", "Stops", "Total, s"], [false, false, true, true]);
+    var rows = [
+      ["Your strategy, simulated", label(comps, pits), pits.length, mine.total.toFixed(2), ""],
+      ["Real strategy, simulated", label(drv.real[0], drv.real[1]), drv.real[1].length, real.total.toFixed(2), ""],
+      ["Difference, yours minus real", "", "", signed(delta, 2), "diff"],
+      ["Real race (sum of real lap times)", label(drv.real[0], drv.real[1]), drv.real[1].length,
+        drv.realTotal === null ? "-" : drv.realTotal.toFixed(2), ""]
+    ];
+    rows.forEach(function (r) {
+      var tr = el("tr", r[4] || null);
+      cell(tr, r[0], "wrap"); cell(tr, r[1], "wrap"); cell(tr, String(r[2]), "n"); cell(tr, r[3], "n");
+      nums.appendChild(tr);
+    });
+    $("vs-real").textContent = drv.realTotal === null ? "No real race time: a real lap time is missing." :
+      "Model vs reality for " + drv.code + ": the real strategy simulated minus the real race = " +
+      signed(real.total - drv.realTotal, 2) + " s.";
+
+    var warn = $("warnings");
+    clear(warn);
+    warningsFor(drv, comps, mine).forEach(function (w) { warn.appendChild(el("li", null, w)); });
+    warn.hidden = !warn.firstChild;
+
+    var notes = $("driver-notes");
+    clear(notes);
+    var noteList = [];
+    if (ages[0]) noteList.push("Your first " + comps[0] + " set is " + plural(ages[0], "lap") +
+      " old, like the real one; your later sets are new.");
+    noteList = noteList.concat(drv.notes);
+    noteList.forEach(function (n) { notes.appendChild(el("li", null, n)); });
+    notes.hidden = !noteList.length;
+
+    var tables = $("stint-tables");
+    clear(tables);
+    tables.appendChild(stintTable("Your strategy, simulated", comps, pits, mine));
+    tables.appendChild(stintTable("Real strategy, simulated", drv.real[0], drv.real[1], real));
+
+    lastRun = {drv: drv, mine: mine, real: real, pits: pits, delta: delta};
+    drawChart();
+  }
+
+  // ---- the running-gap chart (as compare._gap_chart)
+  function niceStep(span, count) {
+    var raw = span / Math.max(count, 1);
+    if (raw <= 0) return 1;
+    var power = Math.pow(10, Math.floor(Math.log(raw) / Math.LN10));
+    var ms = [1, 2, 2.5, 5, 10];
+    for (var i = 0; i < ms.length; i++) if (ms[i] * power >= raw) return ms[i] * power;
+    return 10 * power;
+  }
+  function ticks(lo, hi, count) {
+    var step = niceStep(hi - lo, count), out = [];
+    var v = Math.ceil(lo / step - 1e-9) * step;
+    while (v <= hi + 1e-9) { out.push(Math.round(v * 1e6) / 1e6); v += step; }
+    return out;
+  }
+  function tickText(v) { return Math.abs(v - Math.round(v)) < 1e-6 ? String(Math.round(v)) : String(v); }
+  function svgEl(tag, attrs, parent, text) {
+    var e = document.createElementNS(SVG_NS, tag);
+    Object.keys(attrs).forEach(function (k) { e.setAttribute(k, String(attrs[k])); });
+    if (text !== undefined) e.textContent = text;
+    parent.appendChild(e);
+    return e;
+  }
+  function drawChart() {
+    clear(svg);
+    if (!lastRun) return;
+    var run = lastRun, narrow = narrowQuery.matches;
+    var w = narrow ? 420 : 800, h = narrow ? 320 : 340;
+    svg.setAttribute("viewBox", "0 0 " + w + " " + h);
+    svg.setAttribute("class", "chart " + (narrow ? "narrow" : "wide"));
+    var gaps = [], gap = 0.0;
+    for (var i = 0; i < run.mine.laps.length; i++) {
+      gap += run.mine.laps[i].time - run.real.laps[i].time;
+      gaps.push([run.mine.laps[i].lap, gap]);
+    }
+    svg.setAttribute("aria-label", "Running gap by lap, your strategy minus the real one, " +
+      "both simulated. After lap " + run.drv.laps + ": " + signed(gap, 2) + " s.");
+    var values = gaps.map(function (g) { return g[1]; }).concat([0]);
+    var lo = Math.min.apply(null, values), hi = Math.max.apply(null, values);
+    var pad = Math.max((hi - lo) * 0.08, 0.5);
+    var ts = ticks(lo - pad, hi + pad, narrow ? 4 : 6);
+    lo = Math.min(ts[0], lo - pad); hi = Math.max(ts[ts.length - 1], hi + pad);
+    var left = narrow ? 60 : 64, right = w - 14, top = 14, bottom = h - 46, laps = run.drv.laps;
+    function x(lap) { return left + (lap - 1) / Math.max(laps - 1, 1) * (right - left); }
+    function y(v) { return bottom - (v - lo) / (hi - lo) * (bottom - top); }
+    ts.forEach(function (t) {
+      svgEl("line", {"class": "grid", x1: left, x2: right, y1: y(t).toFixed(1), y2: y(t).toFixed(1)}, svg);
+      svgEl("text", {"class": "tick", x: left - 6, y: (y(t) + 4).toFixed(1), "text-anchor": "end"}, svg, tickText(t));
+    });
+    var step = narrow || laps > 40 ? 10 : 5, lapTicks = [1];
+    for (var l = step; l <= laps; l += step) lapTicks.push(l);
+    if (laps - lapTicks[lapTicks.length - 1] >= step / 2) lapTicks.push(laps);
+    lapTicks.forEach(function (lap) {
+      svgEl("line", {"class": "axis", x1: x(lap).toFixed(1), x2: x(lap).toFixed(1), y1: bottom, y2: bottom + 5}, svg);
+      svgEl("text", {"class": "tick", x: x(lap).toFixed(1), y: bottom + 18, "text-anchor": "middle"}, svg, String(lap));
+    });
+    svgEl("line", {"class": "axis", x1: left, x2: right, y1: bottom, y2: bottom}, svg);
+    svgEl("text", {"class": "label", x: ((left + right) / 2).toFixed(1), y: h - 8, "text-anchor": "middle"}, svg, "Lap");
+    var cy = ((top + bottom) / 2).toFixed(1);
+    svgEl("text", {"class": "label", x: 14, y: cy, "text-anchor": "middle", transform: "rotate(-90 14 " + cy + ")"}, svg, "Gap, s (+ = yours behind)");
+    svgEl("line", {"class": "zero", x1: left, x2: right, y1: y(0).toFixed(1), y2: y(0).toFixed(1)}, svg);
+    [[run.drv.real[1], "s1", "Real strategy"], [run.pits, "s2", "Your strategy"]].forEach(function (set) {
+      set[0].forEach(function (pit) {
+        var px = x(pit);
+        svgEl("line", {"class": "pit " + set[1], x1: px.toFixed(1), x2: px.toFixed(1), y1: top, y2: bottom}, svg);
+        var yb = set[1] === "s1" ? bottom - 2 : top + 2, tip = set[1] === "s1" ? yb - 8 : yb + 8;
+        var tri = svgEl("polygon", {"class": "fill-" + set[1], points: (px - 5).toFixed(1) + "," + yb.toFixed(1) + " " +
+          (px + 5).toFixed(1) + "," + yb.toFixed(1) + " " + px.toFixed(1) + "," + tip.toFixed(1)}, svg);
+        svgEl("title", {}, tri, set[2] + ": pit on lap " + pit);
+      });
+    });
+    var pts = gaps.map(function (g) { return x(g[0]).toFixed(1) + "," + y(g[1]).toFixed(1); });
+    svgEl("polyline", {"class": "line gapline", points: pts.join(" ")}, svg);
+    gaps.forEach(function (g) {
+      var dot = svgEl("circle", {"class": "hit", cx: x(g[0]).toFixed(1), cy: y(g[1]).toFixed(1), r: 4}, svg);
+      svgEl("title", {}, dot, "Lap " + g[0] + ": " + signed(g[1], 2) + " s");
+    });
+  }
+
+  // ---- start
+  selfCheck();
+  var pick = $("driver");
+  D.drivers.forEach(function (d) {
+    var o = el("option", null, d.code + " " + d.name + (d.pos ? " (P" + d.pos + ")" : ""));
+    o.value = String(d.n);
+    pick.appendChild(o);
+  });
+  pick.addEventListener("change", function () {
+    linkMessage("");
+    for (var i = 0; i < D.drivers.length; i++) {
+      if (String(D.drivers[i].n) === pick.value) { loadDriver(D.drivers[i], null); return; }
+    }
+  });
+  $("stops").addEventListener("change", function () { setStops(parseInt($("stops").value, 10)); });
+  $("reset").addEventListener("click", function () {
+    linkMessage("");
+    setStrategy(state.drv.real[0], state.drv.real[1]);
+  });
+  $("best").addEventListener("click", function () {
+    linkMessage("");
+    if (state.drv.best) setStrategy(state.drv.best[0], state.drv.best[1]);
+  });
+  window.addEventListener("hashchange", function () {
+    if (window.location.hash === lastHash) return;
+    applyHash();
+  });
+  var onWidth = function () { drawChart(); };
+  if (narrowQuery.addEventListener) narrowQuery.addEventListener("change", onWidth);
+  else if (narrowQuery.addListener) narrowQuery.addListener(onWidth);
+  $("app").hidden = false;
+  $("noscript-msg").hidden = true;
+  if (!D.drivers.length) {
+    $("app").hidden = true;
+    return;
+  }
+  if (!applyHash()) loadDriver(D.drivers[0], null);
+})();
+"""
+
+
+def _csp_hash(text: str) -> str:
+    return "'sha256-" + base64.b64encode(hashlib.sha256(text.encode("utf-8")).digest()).decode() + "'"
+
+
+def render_page(data: dict) -> str:
+    """One self-contained HTML page from ``build_page_data``. Text from the data
+    is escaped here or set with textContent by the script; the data itself is
+    embedded with ``embed_json``."""
+    race = data["race"]
+    pit = data["pit"]
+    caps = ", ".join(f"{c} {n} laps" for c, n in data["caps"].items())
+    css = _PAGE_CSS
+    js = _JS
+    csp = (f"default-src 'none'; script-src {_csp_hash(js)}; style-src {_csp_hash(css)}; "
+           "img-src 'none'; base-uri 'none'; form-action 'none'")
+    assert not set(csp) & set('"<>&')   # safe inside the attribute as it is
+    p = []
+    p.append("<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n"
+             f"<meta http-equiv=\"Content-Security-Policy\" content=\"{csp}\">\n"
+             "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n"
+             f"<title>Try a strategy: {_esc(race)}</title>\n<style>{css}</style>\n</head>\n"
+             "<body>\n<main>\n")
+    p.append(f"<h1>Try a strategy: {_esc(race)}</h1>\n")
+    p.append(f"<p class=\"muted\">{data['raceLaps']} laps. Each stop costs {pit['total']:.2f} s "
+             f"(the median of {pit['stops']} green-flag stops at this race; one stop varies by "
+             f"about {pit['spread']:.1f} s). Lap 1 costs {data['start']:+.2f} s for the "
+             f"standing start. Tyres fitted: {_esc(', '.join(data['compounds']))}.</p>\n")
+    p.append("<div class=\"about\"><p><b>What this is.</b> A clean-air model fitted on this "
+             "same race: each car runs alone, with no traffic, safety cars or rivals, and every "
+             "stop costs the race's median pit loss. The numbers come from the race itself, in "
+             "hindsight. A difference of a few seconds is inside the model's error.</p>"
+             "<p>Unofficial fan project, not associated with Formula 1, the FIA or any team. "
+             "Race data from OpenF1 (openf1.org), licensed CC BY-NC-SA 4.0: for non-commercial "
+             "use only. This page was made on your computer and loads nothing from the "
+             "internet.</p></div>\n")
+    p.append("<p id=\"noscript-msg\" class=\"error\">This page needs JavaScript to run the "
+             "simulator.</p>\n")
+    p.append("<div id=\"app\" hidden>\n<section class=\"panel\" aria-labelledby=\"h-edit\">\n"
+             "<h2 id=\"h-edit\">Your strategy</h2>\n"
+             "<div class=\"field\"><label for=\"driver\">Driver</label>"
+             "<select id=\"driver\"></select></div>\n"
+             "<p id=\"real-line\" class=\"muted\"></p>\n"
+             "<div class=\"field\"><button type=\"button\" id=\"reset\">Reset to real</button>"
+             "<button type=\"button\" id=\"best\">Model's best</button></div>\n"
+             "<p id=\"best-line\" class=\"muted\"></p>\n"
+             "<p id=\"link-msg\" class=\"error\" role=\"alert\" hidden></p>\n"
+             "<div class=\"field\"><label for=\"stops\">Pit stops</label>"
+             "<select id=\"stops\"></select></div>\n"
+             "<div id=\"stints\"></div>\n"
+             "<p class=\"note\">A pit lap is the in-lap, the lap that ends in the pit lane. "
+             f"Caps from the optimizer: {_esc(caps)} (the oldest tyre age on a clean lap at "
+             f"this race, plus one); its shortest stint is {data['minStint']} laps.</p>\n"
+             "</section>\n")
+    p.append("<section aria-labelledby=\"h-result\">\n<h2 id=\"h-result\">Result</h2>\n"
+             "<div id=\"invalid\" class=\"error\" role=\"alert\" hidden></div>\n"
+             "<div id=\"output\" aria-live=\"polite\">\n"
+             "<p id=\"verdict\" class=\"verdict\"></p>\n"
+             "<p id=\"verdict-sub\" class=\"muted\"></p>\n"
+             "<ul id=\"warnings\" class=\"warnings\" hidden></ul>\n"
+             "<div class=\"scroll\"><table id=\"numbers\"></table></div>\n"
+             "<p id=\"vs-real\" class=\"note\"></p>\n"
+             "<ul id=\"driver-notes\" class=\"notes note\" hidden></ul>\n"
+             "<h2>Running gap</h2>\n<div class=\"legend\">"
+             "<span><i class=\"key text\"></i>Gap</span>"
+             "<span><i class=\"key s1 pit\"></i>Real strategy pit stop (triangle at the "
+             "bottom)</span>"
+             "<span><i class=\"key s2 pit\"></i>Your pit stop (triangle at the top)</span>"
+             "</div>\n<figure><svg id=\"chart\" class=\"chart wide\" viewBox=\"0 0 800 340\" "
+             "role=\"img\" aria-label=\"Running gap by lap\"></svg>"
+             "<figcaption>Your strategy minus the real strategy, both simulated, added up lap "
+             "by lap. Above zero: yours is behind. Hover or tap a point for its value."
+             "</figcaption></figure>\n"
+             "<h2>Stints</h2>\n<div id=\"stint-tables\"></div>\n"
+             "<p class=\"note\">Times include the start loss on lap 1 and the pit loss on in- "
+             "and out-laps. Tyre age is in laps; 0 is a new set.</p>\n"
+             "</div>\n</section>\n</div>\n")
+    if data["warnings"] or pit["stops"] < 10:
+        p.append("<h2>Tyre model notes</h2>\n<ul class=\"note\">\n")
+        if pit["stops"] < 10:
+            p.append(f"<li>The pit loss rests on only {pit['stops']} green-flag stops, so it is "
+                     "rough.</li>\n")
+        for w in data["warnings"]:
+            p.append(f"<li>{_esc(w)}</li>\n")
+        p.append("</ul>\n")
+    p.append("<h2>Drivers left out</h2>\n")
+    if data["skipped"]:
+        p.append("<ul class=\"note\">\n")
+        for who, reason in data["skipped"]:
+            p.append(f"<li>{_esc(who)}: {_esc(reason)}</li>\n")
+        p.append("</ul>\n")
+    else:
+        p.append("<p class=\"note\">None: every classified driver is here.</p>\n")
+    p.append("<footer>\n<p id=\"selfcheck\" class=\"check bad\">Self-check: not run (JavaScript "
+             "is off or failed), so the numbers cannot be trusted.</p>\n"
+             "<p class=\"note\">The self-check recomputes, on this page, totals that the Python "
+             "simulator worked out for each driver (the real strategy, the model's best and a "
+             "random sample). The address bar holds a link to the strategy on screen, e.g. "
+             "#driver=LEC&amp;s=M-20-H.</p>\n"
+             "<p class=\"note\">Unofficial fan project. Data: OpenF1, CC BY-NC-SA 4.0 "
+             "(non-commercial).</p>\n</footer>\n</main>\n")
+    p.append(f"<script type=\"application/json\" id=\"f1-data\">{embed_json(data)}</script>\n")
+    p.append(f"<script>{js}</script>\n</body>\n</html>\n")
+    return "".join(p)
+
+
+def write_page(page: str, path: str | Path, force: bool = False) -> Path:
+    """Write ``page`` to ``path`` with LF line endings. Raises FileExistsError
+    if the file exists and ``force`` is False."""
+    path = Path(path)
+    with open(path, "w" if force else "x", encoding="utf-8", newline="\n") as handle:
+        handle.write(page)
+    return path
+
+
+def summary(data: dict) -> str:
+    """A few plain lines about what the page holds."""
+    checks = sum(len(d["checks"]) for d in data["drivers"])
+    lines = [f"Strategy page: {data['race']}, {data['raceLaps']} laps",
+             f"{len(data['drivers'])} drivers: "
+             + (", ".join(d["code"] for d in data["drivers"]) or "none"),
+             f"{checks} self-check totals from the Python simulator"]
+    if data["skipped"]:
+        lines.append("Left out:")
+        lines += [f"  {_ascii(who)}: {_ascii(reason)}" for who, reason in data["skipped"]]
+    return "\n".join(lines)
+
+
+# --------------------------------------------------------------------------
+# Command line
+# --------------------------------------------------------------------------
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="python -m f1sim.web",
+        description="Write one self-contained web page to try tyre strategies for a race.",
+        epilog="Example: python -m f1sim.web 2024 Monza --html monza.html")
+    parser.add_argument("year", type=int)
+    parser.add_argument("place", help="race location, country or circuit (quote if spaces)")
+    parser.add_argument("--html", metavar="PATH", help="write the page here (nothing is "
+                        "written without it)")
+    parser.add_argument("--force", action="store_true", help="let --html overwrite a file")
+    try:
+        args = parser.parse_args(sys.argv[1:] if argv is None else argv)
+    except SystemExit as stop:
+        return int(stop.code or 0)
+
+    if args.html and Path(args.html).exists() and not args.force:
+        print(f"{_ascii(args.html)} already exists; add --force to overwrite it.")
+        return 1
+    try:
+        race = load_race(args.year, args.place)
+        model = fit_tyre_model(race)
+        data = build_page_data(race, model)
+        print(summary(data))
+        if not data["drivers"]:
+            print("No driver can be simulated, so there is no page to write.")
+            return 1
+        if not args.html:
+            print("\nNothing written: add --html PATH to write the page.")
+            return 0
+        page = render_page(data)
+        written = write_page(page, args.html, force=args.force)
+        print(f"\nWrote {_ascii(str(written))} ({len(page.encode('utf-8')) / 1024:.0f} KB). "
+              "It is made from your local race cache; do not commit it (OpenF1 data is "
+              "CC BY-NC-SA, non-commercial).")
+    except FileExistsError:
+        print(f"{_ascii(args.html)} already exists; add --force to overwrite it.")
+        return 1
+    except (LookupError, OpenF1Error, ValueError, OSError) as error:
+        print(_ascii(str(error)))
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
