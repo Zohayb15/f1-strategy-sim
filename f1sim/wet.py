@@ -462,11 +462,115 @@ def fit_wet_model(race: Race, exclude_drivers=(), start: RaceStart | None = None
 # Pit loss
 # --------------------------------------------------------------------------
 
+FIRST_YEAR = 2023   # OpenF1's first season
+
+
+@dataclass
+class BorrowedPitLoss:
+    """A green pit loss BORROWED from a dry race at the same circuit in another
+    year, measured there by the dry tools (``f1sim.sim.estimate_pit_loss`` on
+    that race's own tyre model). Used only when the wet race has no green-flag
+    stop to measure. ``skipped``: (year, reason) for nearer years tried first."""
+
+    race_name: str
+    year: int
+    in_lap: float
+    out_lap: float
+    total: float
+    stops_used: int
+    spread: float
+    skipped: list[tuple[int, str]] = field(default_factory=list)
+
+    def describe(self) -> str:
+        text = (f"BORROWED, not measured in this race (it has no green-flag stop): the green "
+                f"pit loss of {self.race_name}, median of {self.stops_used} green stops there, "
+                f"from the dry tools (f1sim.sim on that race's own tyre model): in-lap "
+                f"{self.in_lap:+.2f} s, out-lap {self.out_lap:+.2f} s, total {self.total:.2f} s "
+                f"(spread {self.spread:.1f} s). Pit lane time is mostly track layout, so it "
+                "stands in for this race's; it is not checked against this race")
+        if self.skipped:
+            text += "; nearer years not usable: " + "; ".join(
+                f"{y}: {why}" for y, why in self.skipped)
+        return text
+
+
+def _load_past_race(year: int, place: str) -> Race:
+    """``load_race``, refusing a race that has not been run yet (so nothing
+    empty is downloaded and cached for it)."""
+    from f1sim.data import find_race
+    from f1sim.weather import _parse_time
+    client = OpenF1Client()
+    begin = _parse_time(find_race(year, place, client).get("date_start"))
+    if begin is not None and begin > time.time():
+        raise LookupError(f"{place} {year} has not been run yet")
+    return load_race(year, place, client)
+
+
+def borrow_green_pit_loss(race: Race, years=None, loader=None) -> BorrowedPitLoss:
+    """The green pit loss at the same circuit in another year, for a wet race
+    with no green-flag stop. Rule (set before any result): try every other
+    year from ``FIRST_YEAR`` to now, nearest first, a tie going to the earlier
+    year; skip a year whose race was not run, is at another circuit, had any
+    laps on inters or wets (only a dry race is used), cannot be fitted by the
+    dry tyre model, has no green-flag stop, or gives 0 s or less. The first
+    that works is used. Raises ValueError, naming every year tried, if none.
+
+    ``loader(year, place)`` returns a Race (default: the cached OpenF1 data)."""
+    from f1sim.sim import estimate_pit_loss
+    from f1sim.tyres import fit_tyre_model
+    loader = loader or _load_past_race
+    own = int(race.session["year"])
+    place = str(race.session["location"])
+    if years is None:
+        years = range(FIRST_YEAR, time.gmtime().tm_year + 1)
+    skipped: list[tuple[int, str]] = []
+    for year in sorted((y for y in years if y != own), key=lambda y: (abs(y - own), y)):
+        try:
+            other = loader(year, place)
+            mine, theirs = race.session.get("circuit_key"), other.session.get("circuit_key")
+            if mine is not None and theirs is not None and mine != theirs:
+                raise ValueError(f"{other.name} is at a different circuit")
+            wet = wet_tyre_laps(other.stints)
+            if wet:
+                raise ValueError(f"{wet} laps on inters or wets there; only a dry race is used")
+            pl = estimate_pit_loss(other, fit_tyre_model(other))
+            if pl.total <= 0:
+                raise ValueError(f"its green pit loss is {pl.total:.2f} s, 0 or less")
+        except (LookupError, OpenF1Error, ValueError) as error:
+            skipped.append((year, str(error).split(": ", 1)[-1]))
+            continue
+        return BorrowedPitLoss(other.name, year, pl.in_lap, pl.out_lap, pl.total,
+                               pl.stops_used, pl.spread, skipped)
+    tried = "; ".join(f"{y}: {why}" for y, why in skipped) or "no other year to try"
+    raise ValueError(f"{race.name}: no green-flag stop could be measured for the pit loss, and "
+                     f"none could be borrowed from {place} in another year ({tried})")
+
+
+def lazy_borrow(race: Race, years=None, loader=None):
+    """A callable for ``estimate_wet_pit_loss(borrow=...)``: borrows once, on
+    first call, and then returns (or raises) the same answer."""
+    memo: list = []
+
+    def borrow() -> BorrowedPitLoss:
+        if not memo:
+            try:
+                memo.append(borrow_green_pit_loss(race, years, loader))
+            except ValueError as error:
+                memo.append(error)
+        if isinstance(memo[0], ValueError):
+            raise memo[0]
+        return memo[0]
+    return borrow
+
+
 @dataclass
 class WetPitLoss:
     """Seconds a stop adds, measured in this race against the wet model.
 
-    Green stops: in-lap and out-lap both green. Under a safety car or VSC:
+    Green stops: in-lap and out-lap both green. If the race has none, and a
+    ``borrow`` callable is given, the green numbers are borrowed from the same
+    circuit in another year (``borrowed`` says from where; ``stops_used`` and
+    ``spread`` are then that race's). Under a safety car or VSC:
     measured if at least ``MIN_NEUTRAL_STOPS`` such stops and the median is
     above 0, else the green total x ``risk.MEASURED_SC_STOP_FRACTION``
     (assumed; ``neutral_rejected`` holds a measured cost of 0 s or less, which
@@ -483,6 +587,15 @@ class WetPitLoss:
     neutral_stops: int
     neutral_source: str     # "measured" or "assumed"
     neutral_rejected: float | None = None
+    borrowed: BorrowedPitLoss | None = None
+
+    def green_text(self) -> str:
+        """Where the green stop cost came from, in words."""
+        if self.borrowed is not None:
+            return "Pit loss " + self.borrowed.describe()
+        return (f"Pit loss, median of {self.stops_used} green stops: in-lap {self.in_lap:+.2f} s, "
+                f"out-lap {self.out_lap:+.2f} s, total {self.total:.2f} s "
+                f"(spread {self.spread:.1f} s)")
 
 
 def _stop_kind(lap: int, near: set[int], red: set[int]) -> str:
@@ -494,9 +607,10 @@ def _stop_kind(lap: int, near: set[int], red: set[int]) -> str:
 
 
 def estimate_wet_pit_loss(race: Race, model: WetModel, exclude_drivers=(),
-                          rows: list[_Lap] | None = None) -> WetPitLoss:
-    """Median in-lap and out-lap loss over the field's stops. Raises
-    ValueError if no green stop can be measured."""
+                          rows: list[_Lap] | None = None, borrow=None) -> WetPitLoss:
+    """Median in-lap and out-lap loss over the field's stops. If no green stop
+    can be measured: the green loss from ``borrow()`` (see ``lazy_borrow``),
+    or, without ``borrow``, ValueError."""
     from f1sim.risk import MEASURED_SC_STOP_FRACTION
     rows = _prepare(race) if rows is None else rows
     times = {(r.driver, r.lap): r.time for r in rows if r.time is not None}
@@ -536,15 +650,24 @@ def estimate_wet_pit_loss(race: Race, model: WetModel, exclude_drivers=(),
                         break
                 else:
                     neutral_totals.append(total)
+    borrowed = None
     if not ins:
-        raise ValueError(f"{race.name}: no green-flag stop could be measured for the pit loss")
-    in_lap, out_lap = _median(ins), _median(outs)
-    if in_lap + out_lap <= 0:
-        raise ValueError(f"{race.name}: the measured green pit loss is {in_lap + out_lap:.2f} s, "
-                         "0 or less, which is not believable; cannot simulate stops")
-    totals = [a + b for a, b in zip(ins, outs)]
-    mid = _median(totals)
-    spread = 1.4826 * _median([abs(t - mid) for t in totals])
+        if borrow is None:
+            raise ValueError(f"{race.name}: no green-flag stop could be measured for the pit "
+                             "loss (the command line borrows one from the same circuit in "
+                             "another year)")
+        borrowed = borrow()
+        in_lap, out_lap = borrowed.in_lap, borrowed.out_lap
+        stops, spread = borrowed.stops_used, borrowed.spread
+    else:
+        in_lap, out_lap = _median(ins), _median(outs)
+        if in_lap + out_lap <= 0:
+            raise ValueError(f"{race.name}: the measured green pit loss is "
+                             f"{in_lap + out_lap:.2f} s, 0 or less, which is not believable; "
+                             "cannot simulate stops")
+        totals = [a + b for a, b in zip(ins, outs)]
+        mid = _median(totals)
+        stops, spread = len(ins), 1.4826 * _median([abs(t - mid) for t in totals])
     rejected = None
     if len(neutral_totals) >= MIN_NEUTRAL_STOPS and _median(neutral_totals) > 0:
         n_total, n_source = _median(neutral_totals), "measured"
@@ -552,8 +675,8 @@ def estimate_wet_pit_loss(race: Race, model: WetModel, exclude_drivers=(),
         if len(neutral_totals) >= MIN_NEUTRAL_STOPS:
             rejected = _median(neutral_totals)
         n_total, n_source = (in_lap + out_lap) * MEASURED_SC_STOP_FRACTION, "assumed"
-    return WetPitLoss(in_lap, out_lap, in_lap + out_lap, len(ins), spread, n_total,
-                      len(neutral_totals), n_source, rejected)
+    return WetPitLoss(in_lap, out_lap, in_lap + out_lap, stops, spread, n_total,
+                      len(neutral_totals), n_source, rejected, borrowed)
 
 
 # --------------------------------------------------------------------------
@@ -621,12 +744,12 @@ class WetSimulator:
     """One wet race's model and pit loss; ``simulate`` is cheap."""
 
     def __init__(self, race: Race, model: WetModel, pit_loss: WetPitLoss | None = None,
-                 exclude_drivers=(), rows: list[_Lap] | None = None) -> None:
+                 exclude_drivers=(), rows: list[_Lap] | None = None, borrow=None) -> None:
         self.race = race
         self.model = model
         self.rows = _prepare(race) if rows is None else rows
         self.pit_loss = pit_loss or estimate_wet_pit_loss(race, model, exclude_drivers,
-                                                          self.rows)
+                                                          self.rows, borrow)
         self._red = _red_laps(race)
         self._near: dict[int, set[int]] = {}
 
@@ -877,12 +1000,14 @@ def wet_replay(race: Race, sim: WetSimulator) -> tuple[list[WetReplayRow], list[
 
 
 def wet_holdout(race: Race, rows: list[_Lap] | None = None,
-                min_first_stint_laps: int = MIN_FIRST_STINT_LAPS
+                min_first_stint_laps: int = MIN_FIRST_STINT_LAPS, borrow=None
                 ) -> tuple[list[WetHoldoutRow], list[tuple[str, str]]]:
     """For each classified driver who stopped: measure the conditions and pit
     loss without them, take their pace from the clean laps before their first
     stop (median of lap time minus the condition, measured laps only), and
-    predict from their first in-lap to the flag."""
+    predict from their first in-lap to the flag. ``borrow``: as for
+    ``estimate_wet_pit_loss``; a borrowed green loss is the same for every
+    driver, so the holdout does not test it."""
     start = race_start(race)
     rows = _prepare(race) if rows is None else rows
     out, skipped = [], []
@@ -906,7 +1031,7 @@ def wet_holdout(race: Race, rows: list[_Lap] | None = None,
             if len(own) < min_first_stint_laps:
                 raise ValueError(f"{len(own)} clean measured lap(s) before the first stop, "
                                  f"fewer than {min_first_stint_laps}")
-            sim = WetSimulator(race, model, exclude_drivers={d}, rows=rows)
+            sim = WetSimulator(race, model, exclude_drivers={d}, rows=rows, borrow=borrow)
             result = sim.simulate(d, strategy, laps=laps, pace=_median(own))
             real, predicted, green, green_error = _compare(race, sim, d, result, first, laps)
         except ValueError as error:
@@ -1067,12 +1192,14 @@ def condition_lines(model: WetModel, race: Race) -> list[str]:
     return lines
 
 
-def race_report(race: Race, allow_filled: bool = False) -> str:
+def race_report(race: Race, allow_filled: bool = False, borrow=None) -> str:
+    """``borrow``: see ``estimate_wet_pit_loss`` (default: ``lazy_borrow``)."""
     _require_wet(race)
     began = time.perf_counter()
+    borrow = borrow or lazy_borrow(race)
     rows = _prepare(race)
     model = fit_wet_model(race, rows=rows)
-    sim = WetSimulator(race, model, rows=rows)
+    sim = WetSimulator(race, model, rows=rows, borrow=borrow)
     pl = sim.pit_loss
     lines = [f"Wet race model: {race.name}, {model.total_laps} laps, simulated "
              f"{model.start.describe()}",
@@ -1092,8 +1219,7 @@ def race_report(race: Race, allow_filled: bool = False) -> str:
     for key in ((INTER, SLICK), (WET, SLICK)):
         if key in model.relations:
             lines.append("  " + model.relations[key].describe())
-    lines.append(f"Pit loss, median of {pl.stops_used} green stops: in-lap {pl.in_lap:+.2f} s, "
-                 f"out-lap {pl.out_lap:+.2f} s, total {pl.total:.2f} s (spread {pl.spread:.1f} s)")
+    lines.append(_ascii(pl.green_text()))
     lines.append("  " + neutral_stop_text(pl))
     lines += [f"  {w}" for w in model.warnings]
 
@@ -1103,6 +1229,8 @@ def race_report(race: Race, allow_filled: bool = False) -> str:
               "Replay: each driver's real strategy. IN-SAMPLE (the conditions were measured on",
               "this race), so it checks that the pieces add up. Green leaves out each driver's",
               "safety car / VSC / red flag and restart laps. Filled = laps not measured.",
+              *([f"The green pit loss is borrowed from {pl.borrowed.race_name}, not measured "
+                 "here."] if pl.borrowed else []),
               "",
               f"Drv  {'Strategy':<{width}}  Laps     Real s      Sim s  Error s  Green s  Filled"]
     for r in rep:
@@ -1120,10 +1248,13 @@ def race_report(race: Race, allow_filled: bool = False) -> str:
         lines.append("Skipped:")
         lines += [f"  {who}: {_ascii(why)}" for who, why in skipped]
 
-    hold, h_skipped = wet_holdout(race, rows)
+    hold, h_skipped = wet_holdout(race, rows, borrow=borrow)
     lines += ["",
               "Holdout: conditions and pit loss measured without the driver, pace from their",
               "clean laps before the first stop only, predicted from the first in-lap on.",
+              *([f"The green pit loss is borrowed from {pl.borrowed.race_name} here too: the "
+                 "same for every driver, not measured without them, so not tested."]
+                if pl.borrowed else []),
               "",
               "Drv  From  Laps     Real s     Pred s  Error s   s/lap  Green s   s/lap"]
     for r in hold:
@@ -1182,14 +1313,17 @@ def neutral_stop_text(pl: WetPitLoss) -> str:
 
 
 def driver_report(race: Race, driver_number: int, to_wet: int = 0, to_slicks: int = 0,
-                  strategy_text: str | None = None, allow_filled: bool = False) -> str:
+                  strategy_text: str | None = None, allow_filled: bool = False,
+                  borrow=None) -> str:
     """One driver: the real strategy simulated, a switch-lap table, and a
     what-if if asked. Strict unless ``allow_filled``: where the what-if runs a
-    different tyre type from the real race, every lap must be measured."""
+    different tyre type from the real race, every lap must be measured.
+    ``borrow``: see ``estimate_wet_pit_loss`` (default: ``lazy_borrow``)."""
     _require_wet(race)
+    borrow = borrow or lazy_borrow(race)
     rows = _prepare(race)
     model = fit_wet_model(race, rows=rows)
-    sim = WetSimulator(race, model, rows=rows)
+    sim = WetSimulator(race, model, rows=rows, borrow=borrow)
     start = model.start
     who = _who(race, driver_number)
     laps = completed_laps(race, driver_number)
@@ -1205,6 +1339,8 @@ def driver_report(race: Race, driver_number: int, to_wet: int = 0, to_slicks: in
              f"error {real_sim.total_time - real_total:+.2f} s"
              + (f" (no real time for lap(s) {missing})" if missing else "")]
     lines += [f"  {_ascii(n)}" for n in notes]
+    if sim.pit_loss.borrowed is not None:
+        lines.append(_ascii(sim.pit_loss.green_text()))
     if sim.pit_loss.neutral_rejected is not None:
         lines.append(neutral_stop_text(sim.pit_loss))
 
@@ -1248,7 +1384,7 @@ def driver_report(race: Race, driver_number: int, to_wet: int = 0, to_slicks: in
     changed = [a.lap_number for a, b in zip(real_sim.laps, result.laps)
                if abs(a.lap_time - b.lap_time) > 1e-9]
     measured_changed = [n for n in changed if n not in filled]
-    hold, _ = wet_holdout(race, rows)
+    hold, _ = wet_holdout(race, rows, borrow=borrow)
     per_lap = holdout_stats(hold).get("mean_abs_per_lap")
     lines += ["",
               f"Yours: {mine.label()}, simulated {result.total_time:.2f} s",
