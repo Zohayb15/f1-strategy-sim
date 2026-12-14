@@ -8,7 +8,7 @@ This project replays real Formula 1 races lap by lap and lets you test a differe
 
 ## Status
 
-Built: data loader, tyre model, race simulator, compare, optimizer, safety car risk (with odds measured from every race of 2023-2026), weather and a browser page. Wet races are not modelled: laps on wet tyres, and laps on dry tyres while rain falls, are left out. Track temperature is a what-if setting; how much it changes tyre wear is measured across 79 races, with a wide range (see [Weather](#weather)). Tyre wear is a straight line in tyre age, or a curve for a compound where the race's data shows one (see [Tyre wear shape](#tyre-wear-shape)). It is a clean-air, one-car model.
+Built: data loader, tyre model, race simulator, compare, optimizer, safety car risk (with odds measured from every race of 2023-2026), weather and a browser page. The dry tools leave out laps on wet tyres, and laps on dry tyres while rain falls; wet races have their own, rougher model (see [Wet races](#wet-races)). Track temperature is a what-if setting; how much it changes tyre wear is measured across 79 races, with a wide range (see [Weather](#weather)). Tyre wear is a straight line in tyre age, or a curve for a compound where the race's data shows one (see [Tyre wear shape](#tyre-wear-shape)). It is a clean-air, one-car model.
 
 ## Quick start
 
@@ -156,7 +156,7 @@ Weather what-if, your setting: track +10 C vs the real race (which ran 43.5-51.7
 python -m f1sim.web 2024 Monza --html monza.html
 ```
 
-**Run the tests** (302, offline; one runs the page's JavaScript and is skipped without `node`):
+**Run the tests** (338, offline; one runs the page's JavaScript and is skipped without `node`):
 
 ```bash
 python -m unittest
@@ -178,7 +178,7 @@ Simulated minus real race time, mean absolute error over each race's drivers:
 | Mexico City 2024, from the restart on lap 7 | 5.4 s (4.8 s) | 0.29 s |
 | Spielberg 2023, from the restart on lap 4 | 36.9 s (36.8 s); 7.6 s on green laps | 0.44 s; 0.22 s on green laps |
 
-Sakhir's mean is pulled up by one driver (SAR, 96 s off). Lap 1 was neutralised at Suzuka 2024 (red flag), Mexico City 2024 and Spielberg 2023 (safety car), so they are compared from the restart. Silverstone 2024 could not be checked this way (rain; the drivers who ran intermediates cannot be simulated).
+Sakhir's mean is pulled up by one driver (SAR, 96 s off). Lap 1 was neutralised at Suzuka 2024 (red flag), Mexico City 2024 and Spielberg 2023 (safety car), so they are compared from the restart. Silverstone 2024 could not be checked this way (rain); see [Wet races](#wet-races).
 
 | Other check | Result |
 |---|---|
@@ -197,8 +197,52 @@ Limits:
 - Safety car and VSC chances, counts, lengths and start laps are measured from 93 races (2023-2026). Per circuit that is only 3 or 4 races, too few to tell tracks apart, so `--odds track` gives every circuit the all-races rate for now. Safety cars and VSCs are drawn independently (22 of the 93 races had both; independent draws give about 20). Periods with a red flag inside, or with a missing message, are counted, but their length is not used. Some 2026 race control logs miss messages (Monza 2026 has a safety car with no end message). The reaction rule is an assumption. The lap and stop costs are measured from three races (thin evidence); the VSC stop cost rests on six stops at one race.
 - SOFT was not fitted at Monza or Spielberg 2024 (too few clean laps).
 - Monza 2024 fits MEDIUM slower than HARD when new, which the tool flags.
-- When lap 1 ran under a red flag, safety car or VSC, the race is simulated and compared from the restart; the laps before it are left out, and tyre changes before it are not stops (free under a red flag). The safety car risk runs draw periods from the lap after the restart, with no lap 1 starts. A later red flag is not modelled: its stoppage is in the real total (read the green-lap error), and a tyre change during it is charged a full stop. Drivers who ran intermediates or wets cannot be simulated.
+- When lap 1 ran under a red flag, safety car or VSC, the race is simulated and compared from the restart; the laps before it are left out, and tyre changes before it are not stops (free under a red flag). The safety car risk runs draw periods from the lap after the restart, with no lap 1 starts. A later red flag is not modelled: its stoppage is in the real total (read the green-lap error), and a tyre change during it is charged a full stop. Drivers who ran intermediates or wets cannot be simulated with these tools; `f1sim.wet` simulates them with a rougher model (see [Wet races](#wet-races)).
 - Track temperature: its effect on wear is measured across races, not inside one (+26 % per 10 C, 95 % range +6 to +45 %; only +19 % without 2026), and pace on new tyres is assumed not to change. The `sim` command does not take it.
+
+## Wet races
+
+The tools above leave out every lap on inters or wets. `f1sim.wet` handles races where drivers ran them, to ask "what if this driver had switched to inters two laps earlier, or back to slicks one lap later?". `--find` lists the races (from cached stints only).
+
+```bash
+python -m f1sim.wet --find                                   # 11 races in 2023-2026
+python -m f1sim.wet 2024 Silverstone                         # conditions, accuracy, switch check
+python -m f1sim.wet 2024 Silverstone HAM                     # each switch moved -5 to +5 laps
+python -m f1sim.wet 2024 Silverstone HAM --inters -2         # to inters 2 laps earlier
+python -m f1sim.wet 2024 Silverstone HAM --slicks +1         # back to slicks 1 lap later
+python -m f1sim.wet 2024 Silverstone HAM --strategy "M 25 I 38 S"
+python -m f1sim.wet 2024 Silverstone HAM --slicks -2 --allow-filled   # see strict mode below
+```
+
+The races: Monaco 2023, Zandvoort 2023, Montreal 2024, Silverstone 2024, Sao Paulo 2024, Melbourne 2025, Silverstone 2025, Spa 2025, Montreal 2026, Kuala Lumpur 2026 and Sao Paulo 2026. At Spa 2025, Montreal 2026 and Kuala Lumpur 2026 inters were used only on the first laps (1 to 9 laps).
+
+The model: lap time = driver pace + track condition for that lap and tyre type (slick, inter or wet), both measured from the whole field by alternating medians on clean laps. A condition counts as measured when at least 3 cars ran a clean lap on that tyre type that lap. Where fewer did, it is filled from the same tyre type within 2 laps, or, for inters and wets, from that lap's slick time with a straight line fitted on the laps where both were measured. Slick times are never guessed from inter times, since an inter is slow both on a dry and on a very wet track; such a lap cannot be simulated, and the tools say so. Safety car, VSC and red flag laps take the field's median time. A stop costs the green pit loss measured in the race; under a safety car or VSC the measured cost if 3 or more stops and above 0 s, else the green cost x 0.59 (from `f1sim.risk`), and the output says which; during a red flag, nothing. A cost of 0 s or less is never used: Melbourne 2025's measured safety car stop cost is -5.4 s (12 stops), so it uses 12.9 s instead.
+
+Strict mode (the default): on every lap where a what-if runs a different tyre type from the real race, the condition must be measured, or the tool refuses and names the laps and how many cars ran each tyre then. Filled values decide the answer on exactly those laps, and they can be many seconds off: at Silverstone 2024, HAM back on slicks 2 laps earlier gets slicks on laps 37-38 copied from the drier lap 39, while nobody ran slicks then (12 and 4 cars on inters), and comes out 14.6 s faster. `--allow-filled` lets such laps through, with a warning that names them; its rough error figure then covers the measured laps only.
+
+How far to trust it, all 11 races (`python -m f1sim.wet <year> <place>`):
+
+| Race | Replay, in-sample (median); green laps | Holdout, per lap; green | Drivers |
+|---|---|---|---|
+| Monaco 2023 | 24.0 s (13.8 s); 24.0 s | 0.77 s; 0.77 s | 14 / 14 |
+| Zandvoort 2023 | 52.2 s (42.3 s); 12.6 s | 0.91 s; 0.36 s | 15 / 4 |
+| Montreal 2024 | 62.3 s (62.7 s); 34.9 s | 1.00 s; 1.32 s | 11 / 8 |
+| Silverstone 2024 | 10.3 s (9.3 s); 10.3 s | 0.39 s; 0.39 s | 17 / 15 |
+| Sao Paulo 2024 | 18.6 s (14.0 s); 10.1 s | 0.45 s; 0.44 s | 15 / 15 |
+| Melbourne 2025, from lap 8 | 31.5 s (24.8 s); 12.7 s | 1.68 s; 1.54 s | 13 / 13 |
+| Silverstone 2025 | 19.9 s (18.7 s); 12.4 s | none (see below) | 13 / 0 |
+| Spa 2025, from lap 2 | 13.6 s (13.5 s); 9.4 s | 0.59 s; 0.59 s | 20 / 20 |
+| Montreal 2026 | 37.1 s (32.3 s); 16.5 s | 1.00 s; 0.46 s | 14 / 11 |
+| Kuala Lumpur 2026 | 143.5 s (134.3 s); 143.8 s | none (see below) | 12 / 0 |
+| Sao Paulo 2026 | 19.9 s (14.7 s); 19.9 s | 0.49 s; 0.49 s | 20 / 20 |
+
+Mean absolute error of simulated minus real time, as in the dry table; "Drivers" = replay / holdout. The holdout per lap is 0.39 to 1.68 s, against 0.23 to 0.47 s for the dry races: the wet model is rougher. The holdout needs 5 clean laps before a driver's first stop; at Silverstone 2025 and Kuala Lumpur 2026 nobody had them. Kuala Lumpur 2026 is the worst: nearly everyone pitted after lap 1, and lap 2 alone is 76 s slower in reality than in the model, on average.
+
+Switch check: for the first five finishers, each real switch between slicks and inters/wets is moved alone by -5 to +5 laps, and the model picks the best. 61 switches in 8 races. In strict mode the real lap is within 2 laps of the model's best for 56 of 61, but that number says little: on average only 2.7 of the 11 laps can be tried, 27 switches can try only the real lap (so they pass by default), and of the other 34, 24 have the best at the edge of what can be tried. Of those 34, 29 are within 2 laps. With `--allow-filled`, 42 of 61 are within 2 laps, with the best at the edge for 43. Neither is a real pass.
+
+Which numbers came after seeing results: a first version, set before any result, also guessed slick times from inter times and filled gaps of any length. It failed the switch check (13 of 62 switches sensible; at Silverstone 2024 it had slicks lapping in 93 s in the rain, against about 103 s for inters). The fill rules, strict mode and the rule against stop costs of 0 s or less were all added after seeing results, so every number in this section is post-hoc. Strict mode changes only the switch check. The fill rules also move the replay and holdout rows (the first version gave Silverstone 2024 12.9 s and 0.53 s/lap, against 10.3 s and 0.39 s/lap now), and the stop cost rule moves Melbourne 2025's row (42.5 s and 1.98 s/lap before).
+
+Not handled: tyre age and wear in a wet race; the slick compounds (pooled as one); slicks on laps when almost nobody ran them (refused, even with `--allow-filled`); any switch onto a tyre nobody was running on those laps (refused in strict mode, a guess with `--allow-filled`); one pace per driver for wet and dry; traffic. The conditions come from the same race: hindsight. In the replay, a driver's own real tyre may still use filled laps (counted in the replay's "Filled" column).
 
 ## Weather
 
@@ -294,6 +338,7 @@ The other 57 races are unchanged. A curved compound's rate and curvature move to
 | Safety car risk | Runs a race many times with random safety cars and VSCs. |
 | Safety car odds | Measures how often, how many, how long and where, from 93 races. |
 | Weather | Leaves out rain laps; reports temperatures; a track temperature what-if (your setting) with wear measured across races. |
+| Wet races | Track condition lap by lap per tyre type; when to switch to inters and back. |
 | Web page | One local page to try strategies in the browser. |
 
 The model: lap time = driver pace + compound offset + degradation x tyre age (+ curvature x tyre age^2, for a compound that passes the curve rule) - race progress x lap number, plus a start loss on lap 1 (or on the restart lap, when lap 1 was neutralised) and a measured pit loss per stop.
@@ -356,6 +401,7 @@ f1-strategy-sim/
 │   ├── risk.py      # safety car risk
 │   ├── history.py   # safety car odds measured from 2023-2026
 │   ├── weather.py   # rain, temperatures, temperature what-if
+│   ├── wet.py       # wet races: conditions, switch laps
 │   └── web.py       # browser page
 ├── tests/           # offline tests
 ├── data/            # local race cache (not committed)
