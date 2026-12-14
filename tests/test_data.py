@@ -12,6 +12,8 @@ SESSIONS = [
      "circuit_short_name": "Imola", "year": 2024, "is_cancelled": False},
     {"session_key": 9590, "location": "Monza", "country_name": "Italy",
      "circuit_short_name": "Monza", "year": 2024, "is_cancelled": False},
+    {"session_key": 9636, "location": "São Paulo", "country_name": "Brazil",
+     "circuit_short_name": "Interlagos", "year": 2024, "is_cancelled": False},
 ]
 
 
@@ -120,6 +122,11 @@ class DataLoaderTests(unittest.TestCase):
             find_race(2024, "Italy", client)
         self.assertIn("Imola", str(error.exception))
         self.assertEqual(find_race(2024, "imola", client)["session_key"], 9515)
+
+    def test_find_race_ignores_accents(self):
+        client = self.client(FakeOpenF1())
+        self.assertEqual(find_race(2024, "Sao Paulo", client)["session_key"], 9636)
+        self.assertEqual(find_race(2024, "são paulo", client)["session_key"], 9636)
 
     def test_unknown_place_lists_races(self):
         with self.assertRaises(LookupError) as error:

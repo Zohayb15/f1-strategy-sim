@@ -20,7 +20,8 @@ from f1sim.sim import RaceStart, Strategy, real_strategy
 from f1sim.wet import (
     ESTIMATED, INTER, INTERPOLATED, MEASURED, NEUTRAL, SLICK, START, TO_SLICKS, TO_WET, WET,
     NotMeasuredError, Relation, WetModel, WetSimulator, _fit_relation, _stop_kind,
-    estimate_wet_pit_loss, filled_on, find_wet_races, fit_wet_model, group_of, main,
+    borrow_green_pit_loss, estimate_wet_pit_loss, filled_on, find_wet_races, fit_wet_model,
+    group_of, lazy_borrow, main,
     neutral_stop_text, shift_switches, shift_table, switch_check, switches, tyre_changes,
     wet_holdout, wet_replay, wet_tyre_laps,
 )
@@ -355,6 +356,106 @@ class StopCostUnderSafetyCar(unittest.TestCase):
         self.assertGreater(stop.total_time, none.total_time)
 
 
+def dry_race(year, circuit_key=None):
+    """A dry race with green stops (a 20 s stop), for borrowing."""
+    plans = {d: (80.0 + 0.1 * d, [("MEDIUM", 10 + d, 0), ("HARD", 40, 0)])
+             for d in range(1, 9)}
+    race = make_race(plans)
+    race.session.update(year=year, circuit_key=circuit_key)
+    return race
+
+
+def safety_car_stops_race():
+    """A wet race where every stop is next to a safety car: inters on in-lap
+    9, slicks on in-lap 19, a safety car on laps 9-10 and 19-20."""
+    plans = {d: (80.0 + 0.2 * d, [("MEDIUM", 9, 0), ("INTERMEDIATE", 10, 0), ("HARD", LAPS, 0)])
+             for d in range(1, 13)}
+    rc = []
+    for first in (9, 19):
+        rc += [{"category": "SafetyCar", "lap_number": first,
+                "message": "SAFETY CAR DEPLOYED"},
+               {"category": "SafetyCar", "lap_number": first + 1,
+                "message": "SAFETY CAR IN THIS LAP"}]
+    return wet_race(plans, race_control=rc, neutral={9: 130.0, 10: 130.0, 19: 130.0, 20: 130.0})
+
+
+class BorrowedPitLossFromAnotherYear(unittest.TestCase):
+    def loader(self, races):
+        calls = []
+
+        def load(year, place):
+            calls.append(year)
+            found = races.get(year)
+            if isinstance(found, Exception):
+                raise found
+            if found is None:
+                raise LookupError(f"No {year} race matches {place!r}")
+            return found
+        return load, calls
+
+    def test_nearest_year_first_and_a_tie_goes_to_the_earlier_year(self):
+        race = safety_car_stops_race()
+        race.session["year"] = 2025
+        load, calls = self.loader({2024: dry_race(2024), 2026: dry_race(2026)})
+        b = borrow_green_pit_loss(race, years=range(2023, 2027), loader=load)
+        self.assertEqual(calls, [2024])
+        self.assertEqual((b.year, b.race_name), (2024, "Testland 2024"))
+        self.assertAlmostEqual(b.total, PIT_LOSS, delta=0.3)
+        self.assertEqual(b.stops_used, 8)
+        self.assertEqual(b.skipped, [])
+
+    def test_skips_missing_wet_and_other_circuit_years_and_says_why(self):
+        race = safety_car_stops_race()
+        race.session.update(year=2025, circuit_key=10)
+        wet = wet_race()
+        wet.session["year"] = 2026
+        load, calls = self.loader({2024: dry_race(2024, circuit_key=99), 2026: wet,
+                                   2023: dry_race(2023, circuit_key=10)})
+        b = borrow_green_pit_loss(race, years=range(2022, 2027), loader=load)
+        self.assertEqual(calls, [2024, 2026, 2023])
+        self.assertEqual(b.year, 2023)
+        reasons = dict(b.skipped)
+        self.assertIn("different circuit", reasons[2024])
+        self.assertIn("only a dry race is used", reasons[2026])
+        self.assertIn("2024: ", b.describe())
+
+    def test_refuses_when_no_year_works(self):
+        race = safety_car_stops_race()
+        race.session["year"] = 2025
+        no_stops = make_race({d: (80.0, [("MEDIUM", 40, 0)]) for d in range(1, 6)})
+        load, _ = self.loader({2024: no_stops})
+        with self.assertRaises(ValueError) as caught:
+            borrow_green_pit_loss(race, years=[2024, 2025, 2026], loader=load)
+        text = str(caught.exception)
+        self.assertIn("none could be borrowed", text)
+        self.assertIn("2024: no green-flag pit stops", text)
+        self.assertIn("2026: No 2026 race", text)
+
+    def test_wet_pit_loss_uses_the_borrowed_green_loss_and_says_so(self):
+        race = safety_car_stops_race()
+        model = fit_wet_model(race)
+        with self.assertRaises(ValueError) as caught:
+            estimate_wet_pit_loss(race, model)
+        self.assertIn("no green-flag stop", str(caught.exception))
+        load, calls = self.loader({2023: dry_race(2023)})
+        borrow = lazy_borrow(race, years=[2023, 2024], loader=load)
+        pl = estimate_wet_pit_loss(race, model, borrow=borrow)
+        self.assertEqual(pl.borrowed.race_name, "Testland 2023")
+        self.assertAlmostEqual(pl.total, pl.borrowed.total)
+        self.assertEqual(pl.stops_used, 8)               # the other race's stops
+        # Every car pits on the safety car laps, so none runs a plain neutral lap
+        # to measure against: the borrowed green loss x the safety car fraction.
+        self.assertEqual(pl.neutral_source, "assumed")
+        self.assertAlmostEqual(pl.neutral_total, pl.borrowed.total * MEASURED_SC_STOP_FRACTION)
+        text = pl.green_text()
+        for part in ("BORROWED, not measured in this race", "Testland 2023",
+                     "median of 8 green stops there"):
+            self.assertIn(part, text)
+        rows, skipped = wet_holdout(race, borrow=borrow)
+        self.assertEqual(len(rows), 12)
+        self.assertEqual(calls, [2023])                  # borrowed once, then reused
+
+
 class FindWetRaces(unittest.TestCase):
     def test_lists_only_races_with_wet_tyres(self):
         class Client:
@@ -432,6 +533,28 @@ class CommandLine(unittest.TestCase):
         self.assertEqual(code, 0, msg=text)
         self.assertNotIn("WARNING", text)
         self.assertIn("Rough scale, measured laps only", text)
+
+    def test_borrowed_pit_loss_is_named_in_every_report(self):
+        race = safety_car_stops_race()
+        borrowed = dry_race(2023)
+
+        def load(year, place):
+            if year == 2023:
+                return borrowed
+            raise LookupError(f"No {year} race matches {place!r}")
+        with mock.patch("f1sim.wet._load_past_race", side_effect=load):
+            code, text = self.run_main(["2024", "Testland"], race=race)
+            self.assertEqual(code, 0, msg=text)
+            self.assertIn("Pit loss BORROWED, not measured in this race", text)
+            self.assertIn("borrowed from Testland 2023, not measured here", text)
+            self.assertIn("borrowed from Testland 2023 here too", text)
+            code, text = self.run_main(["2024", "Testland", "D01"], race=race)
+            self.assertEqual(code, 0, msg=text)
+            self.assertIn("Pit loss BORROWED", text)
+        with mock.patch("f1sim.wet._load_past_race", side_effect=LookupError("none")):
+            code, text = self.run_main(["2024", "Testland"], race=race)
+        self.assertEqual(code, 1)
+        self.assertIn("none could be borrowed from Testland in another year", text)
 
     def test_errors(self):
         dry = make_race({1: (80.0, [("MEDIUM", 20, 0), ("HARD", 20, 0)])})

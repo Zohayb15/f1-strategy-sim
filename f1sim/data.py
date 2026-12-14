@@ -20,6 +20,7 @@ import hashlib
 import json
 import sys
 import time
+import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -183,16 +184,17 @@ def find_race(
     year: int, place: str, client: OpenF1Client | None = None
 ) -> dict:
     """Find the race session for ``year`` whose location, country or circuit
-    name contains ``place`` (case-insensitive), e.g. "Monza" or "Italy"."""
+    name contains ``place`` (ignoring case and accents), e.g. "Monza",
+    "Italy" or "Sao Paulo"."""
     client = client or OpenF1Client()
     sessions = client.get("sessions", year=year, session_name="Race")
-    wanted = place.strip().lower()
+    wanted = _fold(place.strip())
     matches = [
         s
         for s in sessions
         if not s.get("is_cancelled")
         and any(
-            wanted in str(s.get(field, "")).lower()
+            wanted in _fold(str(s.get(field, "")))
             for field in ("location", "country_name", "circuit_short_name")
         )
     ]
@@ -200,13 +202,19 @@ def find_race(
         known = ", ".join(sorted({s["location"] for s in sessions})) or "none"
         raise LookupError(f"No {year} race matches {place!r}. Races found: {known}")
     if len(matches) > 1:
-        exact = [s for s in matches if s["location"].lower() == wanted
-                 or s["circuit_short_name"].lower() == wanted]
+        exact = [s for s in matches if _fold(s["location"]) == wanted
+                 or _fold(s["circuit_short_name"]) == wanted]
         if len(exact) == 1:
             return exact[0]
         names = ", ".join(s["location"] for s in matches)
         raise LookupError(f"{place!r} matches more than one {year} race: {names}")
     return matches[0]
+
+
+def _fold(text: str) -> str:
+    """Lower case without accents, so "Sao Paulo" finds "São Paulo"."""
+    return "".join(c for c in unicodedata.normalize("NFKD", text.lower())
+                   if not unicodedata.combining(c))
 
 
 def load_race(
