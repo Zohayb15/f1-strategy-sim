@@ -183,8 +183,8 @@ def _lengths(n_stints: int, laps: int, lo: Sequence[int], hi: Sequence[int]) -> 
     yield from walk(0, laps, ())
 
 
-def _pits(lengths: Sequence[int]) -> tuple[int, ...]:
-    out, lap = [], 0
+def _pits(lengths: Sequence[int], first_lap: int = 1) -> tuple[int, ...]:
+    out, lap = [], first_lap - 1
     for length in lengths[:-1]:
         lap += length
         out.append(lap)
@@ -193,25 +193,29 @@ def _pits(lengths: Sequence[int]) -> tuple[int, ...]:
 
 def candidate_strategies(laps: int, compounds: Sequence[str],
                          caps: Mapping[str, StintCap | int],
-                         limits: Limits = Limits()) -> Iterator[Strategy]:
+                         limits: Limits = Limits(), first_lap: int = 1) -> Iterator[Strategy]:
     """Every strategy inside ``limits`` for a race of ``laps`` laps, on new tyres.
 
     ``compounds``: the fitted compounds to use; ``caps``: longest stint per
-    compound (``StintCap`` or laps). Order: by stops, then compound order,
-    then pit laps. Building a ``Strategy`` costs a few microseconds each, so
-    ``optimize`` works on plain tuples instead; this is for reuse and tests.
+    compound (``StintCap`` or laps). ``first_lap``: the lap the race is
+    simulated from (the restart lap when lap 1 was neutralised). Order: by
+    stops, then compound order, then pit laps. Building a ``Strategy`` costs a
+    few microseconds each, so ``optimize`` works on plain tuples instead; this
+    is for reuse and tests.
     """
     cap = _cap_laps(caps)
+    span = laps - first_lap + 1
     for stops in range(1, limits.max_stops + 1):
         for seq in compound_orders([c for c in compounds if c in cap], stops):
             lo = [limits.min_stint] * len(seq)
-            hi = [min(cap[c], laps) for c in seq]
-            for lengths in _lengths(len(seq), laps, lo, hi):
-                yield Strategy(seq, _pits(lengths))
+            hi = [min(cap[c], span) for c in seq]
+            for lengths in _lengths(len(seq), span, lo, hi):
+                yield Strategy(seq, _pits(lengths, first_lap))
 
 
 def limit_problems(strategy: Strategy, laps: int, caps: Mapping[str, StintCap | int],
-                   limits: Limits, fitted: Sequence[str] | None = None) -> list[str]:
+                   limits: Limits, fitted: Sequence[str] | None = None,
+                   first_lap: int = 1) -> list[str]:
     """Plain reasons ``strategy`` is outside the search limits ([] if inside)."""
     cap = _cap_laps(caps)
     fitted = list(cap) if fitted is None else list(fitted)
@@ -231,7 +235,7 @@ def limit_problems(strategy: Strategy, laps: int, caps: Mapping[str, StintCap | 
     if used:
         out.append("starts a stint on used tyres (" + ", ".join(used) + "); the search "
                    "uses new tyres")
-    for c, first, last, _ in strategy.stints(laps):
+    for c, first, last, _ in strategy.stints(laps, first_lap):
         length = last - first + 1
         if length < limits.min_stint:
             out.append(f"has a {length}-lap {c} stint (laps {first}-{last}), shorter than "
@@ -252,9 +256,13 @@ def _stint_cost(offset: float, deg: float, length: int, age0: int = 0) -> float:
 
 
 def _constant(sim: Simulator, driver_number: int, laps: int) -> float:
-    """The part of every total that no strategy changes."""
+    """The part of every total that no strategy changes (laps ``sim.start_lap``
+    to ``laps``)."""
     m = sim.model
-    return (m.driver_pace[driver_number] * laps - m.fuel_per_lap * laps * (laps + 1) / 2
+    first = sim.start_lap
+    count = laps - first + 1
+    lap_sum = (first + laps) * count / 2
+    return (m.driver_pace[driver_number] * count - m.fuel_per_lap * lap_sum
             + sim.start_loss.seconds)
 
 
@@ -273,11 +281,11 @@ def strategy_time(sim: Simulator, driver_number: int, strategy: Strategy,
     """
     model = sim.model
     n = model.total_laps if laps is None else laps
-    strategy.check_laps(n)
+    strategy.check_laps(n, sim.start_lap)
     if driver_number not in model.driver_pace:
         raise ValueError(f"driver {driver_number} has no fitted pace in {model.race_name}")
     total = _constant(sim, driver_number, n) + len(strategy.pit_laps) * _stop_cost(sim)
-    for c, first, last, age0 in strategy.stints(n):
+    for c, first, last, age0 in strategy.stints(n, sim.start_lap):
         if c not in model.compounds:
             raise ValueError(f"{c} was not fitted for {model.race_name}")
         fit = model.compounds[c]
@@ -317,7 +325,7 @@ def breakdown(sim: Simulator, driver_number: int, a: Strategy, b: Strategy,
     for s in (a, b):
         wear = pace = 0.0
         per: dict[str, int] = {}
-        for c, first, last, age0 in s.stints(n):
+        for c, first, last, age0 in s.stints(n, sim.start_lap):
             if c not in model.compounds:
                 raise ValueError(f"{c} was not fitted for {model.race_name}")
             fit = model.compounds[c]
@@ -373,6 +381,8 @@ class OptimizeResult:
     best_by_stops: dict[int, Entry | None]
     seconds: float                       # search runtime
     _totals: list[float] = field(default_factory=list, repr=False)   # every total, sorted
+    first_lap: int = 1                   # the race start lap (the restart lap if lap 1
+                                         # was neutralised); stints run from it
 
     @property
     def best(self) -> Entry | None:
@@ -470,27 +480,35 @@ def optimize(sim: Simulator, driver_number: int, limits: Limits = Limits(),
     if driver_number not in model.driver_pace:
         raise ValueError(f"driver {driver_number} has no fitted pace in {model.race_name}")
     n = completed_laps(sim.race, driver_number) if laps is None else laps
-    if n < 2:
-        raise ValueError(f"a pit stop needs at least 2 laps; this driver has {n}")
+    first = sim.start_lap
+    span = n - first + 1
+    if span < 2:
+        where = "" if first == 1 else f" from the restart on lap {first}"
+        raise ValueError(f"a pit stop needs at least 2 laps{where}; this driver has "
+                         f"{max(span, 0)}")
     caps = dict(caps) if caps is not None else stint_caps(sim.race, model, limits)
     cap = _cap_laps(caps)
     compounds = tuple(c for c in DRY_COMPOUNDS if c in model.compounds and cap.get(c, 0) > 0)
     stop_cost = _stop_cost(sim)
-    key = (n, limits.max_stops, limits.min_stint, tuple(sorted(cap.items())), compounds,
+    key = (span, limits.max_stops, limits.min_stint, tuple(sorted(cap.items())), compounds,
            keep, window, stop_cost)
     if _cache is not None and key in _cache:
         found = _cache[key]
     else:
-        found = _search(model, stop_cost, n, compounds, cap, limits, keep, window)
+        # The search works on stint lengths over the laps simulated; pit laps
+        # are shifted to the race's own lap numbers below.
+        found = _search(model, stop_cost, span, compounds, cap, limits, keep, window)
         if _cache is not None:
             _cache[key] = found
     const = _constant(sim, driver_number, n)
+    shift = first - 1
 
     def entry(var: float, pits: tuple, seq: tuple) -> Entry:
-        return Entry(Strategy(seq, pits), const + var)
+        return Entry(Strategy(seq, tuple(p + shift for p in pits)), const + var)
 
     entries = [entry(var, pits, seq) for var, _, pits, seq in found.entries]
-    families = [Family(seq, entry(var, pits, seq), count, ranges)
+    families = [Family(seq, entry(var, pits, seq), count,
+                       tuple((a + shift, b + shift) for a, b in ranges))
                 for var, _, pits, seq, count, ranges in found.families]
     by_stops: dict[int, Entry | None] = {s: None for s in range(1, limits.max_stops + 1)}
     for f in families:
@@ -499,7 +517,7 @@ def optimize(sim: Simulator, driver_number: int, limits: Limits = Limits(),
     return OptimizeResult(driver_number, n, limits, caps, compounds, stop_cost, window,
                           sum(found.candidates_by_stops.values()),
                           dict(found.candidates_by_stops), entries, families, by_stops,
-                          found.seconds, [const + t for t in found.totals])
+                          found.seconds, [const + t for t in found.totals], first)
 
 
 # --------------------------------------------------------------------------
@@ -559,11 +577,12 @@ def _check_real(sim: Simulator, d: int, result: OptimizeResult) -> RealCheck:
     race, model = sim.race, sim.model
     notes: list[str] = []
     try:
-        real = real_strategy(race, d, result.laps, notes)
+        real = real_strategy(race, d, result.laps, notes, sim.start)
     except ValueError as error:
         return RealCheck(None, [], f"the real strategy cannot be read from the data ({error})",
                          notes=notes)
-    problems = limit_problems(real, result.laps, result.caps, result.limits, model.compounds)
+    problems = limit_problems(real, result.laps, result.caps, result.limits, model.compounds,
+                              sim.start_lap)
     neutral = neutral_laps(race, d)
     for pit in real.pit_laps:
         if pit in neutral or pit + 1 in neutral:
@@ -695,7 +714,7 @@ def at_cap(entry: Entry, result: OptimizeResult) -> list[tuple[str, int]]:
     """(compound, cap) for each stint of ``entry`` that is exactly as long as its cap."""
     cap = _cap_laps(result.caps)
     out = []
-    for c, first, last, _ in entry.strategy.stints(result.laps):
+    for c, first, last, _ in entry.strategy.stints(result.laps, result.first_lap):
         if last - first + 1 == cap.get(c) and (c, cap[c]) not in out:
             out.append((c, cap[c]))
     return out
@@ -761,6 +780,7 @@ def format_driver_report(rep: DriverReport, top: int = 10, show_all: bool = Fals
              f"{rep.race_name}, {res.laps} laps"]
     lines += _wrap("Clean-air model only: no traffic, safety cars or rivals. The same tyre "
                    "model and pit loss as the compare command.")
+    lines += _restart_lines(res.first_lap)
     lines += ["", "Limits:",
               f"  Stops: 1 to {lim.max_stops} (--max-stops); at least two different dry "
               "compounds; new tyres every stint"]
@@ -1019,12 +1039,20 @@ def _median(values: list[float]) -> float:
     return s[n // 2] if n % 2 else (s[n // 2 - 1] + s[n // 2]) / 2
 
 
+def _restart_lines(first_lap: int) -> list[str]:
+    if first_lap == 1:
+        return []
+    return _wrap(f"Lap 1 was neutralised: every strategy and total runs from the restart on lap "
+                 f"{first_lap}, and the first stint is on the tyres fitted for it.")
+
+
 def format_field_check(fc: FieldCheck, sim: Simulator) -> str:
     lines = [f"Field check: {fc.race_name}, the model's best strategy against what each driver "
              "really did"]
     lines += _wrap("Clean-air model only: no traffic, safety cars or rivals. In this model "
                    "driver pace adds the same time to every strategy, so every driver on the "
                    "same number of laps gets the same best strategy.")
+    lines += _restart_lines(sim.start_lap)
     any_result = next(iter(fc.best_by_laps.values()), None)
     if any_result is not None:
         caps = ", ".join(f"{c} {any_result.caps[c].laps}" for c in any_result.compounds)

@@ -75,9 +75,9 @@ class PageData(unittest.TestCase):
 
     def test_only_what_the_page_needs(self):
         self.assertEqual(set(self.data), {
-            "race", "raceLaps", "compounds", "model", "fuel", "start", "pit", "caps",
-            "minStint", "maxStops", "bestMaxStops", "tolerance", "drivers", "skipped",
-            "warnings", "weather"})
+            "race", "raceLaps", "compounds", "model", "fuel", "start", "startLap",
+            "startCause", "startKind", "pit", "caps", "minStint", "maxStops", "bestMaxStops",
+            "tolerance", "drivers", "skipped", "warnings", "weather"})
         self.assertEqual(set(self.data["weather"]), {"trackMin", "trackMax", "rainLaps",
                                                      "tempLimit", "wearLimit"})
         for d in self.data["drivers"]:

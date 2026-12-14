@@ -68,8 +68,8 @@ from f1sim.compare import _wrap, parse_strategy
 from f1sim.data import OpenF1Error, Race, load_race
 from f1sim.optimize import (MAX_STOPS, Limits, StintCap, _cap_laps, _whole, optimize,
                             stint_caps)
-from f1sim.sim import (Simulator, Strategy, _ascii, _not_classified, _who, completed_laps,
-                       find_driver, real_strategy, replay)
+from f1sim.sim import (RaceStart, Simulator, Strategy, _ascii, _not_classified, _replay_extra,
+                       _who, completed_laps, find_driver, race_start, real_strategy, replay)
 from f1sim.tyres import (MIN_DRIVER_LAPS, TyreModel, _median, _neutral_periods, _parse_time,
                          fit_tyre_model)
 from f1sim.weather import add_temperature_args, apply_temperature_args
@@ -140,7 +140,9 @@ class RiskConfig:
                                    None for all races.
     ``first_lap``                  earliest lap a period can start (ASSUMED 2:
                                    the simulator cannot neutralise lap 1, the
-                                   standing start).
+                                   standing start). In a race simulated from a
+                                   restart on lap R (lap 1 neutralised), never
+                                   before R + 1, for the same reason.
     ``green_finish``               the last laps that are always green (ASSUMED
                                    2), so a stop under a period has an out-lap
                                    before the flag.
@@ -316,9 +318,12 @@ class Scenario:
         return "sc" if self.has_sc else ("vsc" if self.has_vsc else "none")
 
 
-def _window(config: RiskConfig, laps: int) -> tuple[int, int]:
-    """(first, last) lap a period may cover."""
-    return config.first_lap, laps - config.green_finish
+def _window(config: RiskConfig, laps: int, start_lap: int = 1) -> tuple[int, int]:
+    """(first, last) lap a period may cover. ``start_lap``: the lap the race
+    is simulated from (``Simulator.start_lap``). Its start or restart loss
+    already covers that lap, so a period starts on lap ``start_lap + 1`` at
+    the earliest, as ``first_lap`` (2) keeps it off lap 1."""
+    return max(config.first_lap, start_lap + 1), laps - config.green_finish
 
 
 def _pick(weights: Sequence[float], u: float) -> int:
@@ -369,7 +374,7 @@ def start_weights(starts: Sequence[float] | None, laps: int, first: int,
 
 
 def draw_scenarios(config: RiskConfig, laps: int, runs: int,
-                   seed: int | None = DEFAULT_SEED) -> list[Scenario]:
+                   seed: int | None = DEFAULT_SEED, start_lap: int = 1) -> list[Scenario]:
     """``runs`` random scenarios for a race of ``laps`` laps.
 
     Per run: safety cars with chance ``sc_chance``, then VSCs with chance
@@ -377,14 +382,16 @@ def draw_scenarios(config: RiskConfig, laps: int, runs: int,
     ``sc_counts`` (``vsc_counts``); each one's length from ``sc_lengths``
     (``vsc_lengths``) and its start from ``sc_starts`` (``vsc_starts``; see
     ``start_weights``) over the laps that keep it inside ``first_lap`` ..
-    ``laps - green_finish`` and clear of the periods already placed (one green
+    ``laps - green_finish`` (``_window``: after ``start_lap``, the restart lap
+    of a race whose lap 1 was neutralised; such a race uses no lap 1 weight)
+    and clear of the periods already placed (one green
     lap between, never on a safety car's restart lap; ``_fits``). A period
     with no start left is dropped. The same ``seed`` gives the same scenarios.
     Raises ValueError if the race is too short for the longest period.
     """
     if isinstance(runs, bool) or not isinstance(runs, int) or runs < 1:
         raise ValueError(f"runs must be a whole number >= 1, got {runs!r}")
-    first, last = _window(config, laps)
+    first, last = _window(config, laps, start_lap)
     longest = max(n for lengths in (config.sc_lengths, config.vsc_lengths)
                   for n, w in lengths if w > 0)
     if last - first + 1 < longest:
@@ -393,6 +400,16 @@ def draw_scenarios(config: RiskConfig, laps: int, runs: int,
     kinds = (("SC", config.sc_chance, config.sc_counts, config.sc_lengths, config.sc_starts),
              ("VSC", config.vsc_chance, config.vsc_counts, config.vsc_lengths,
               config.vsc_starts))
+    if start_lap > 1:
+        # Lap 1 neutralised: the start, and the lap 1 periods it causes, are
+        # behind the simulated race, so the lap 1 weight is not moved to the
+        # first lap after the restart. Of the 16 races in the history cache
+        # with lap 1 neutralised, one had a new period on the next lap (Las
+        # Vegas 2023, joined to the opening period by ``race_start``); the
+        # next earliest began 3 laps after the restart (Melbourne 2023).
+        kinds = tuple((kind, chance, counts, lengths,
+                       None if starts is None else (0.0,) + tuple(starts[1:]))
+                      for kind, chance, counts, lengths, starts in kinds)
     rng = random.Random(seed)
     out: list[Scenario] = []
     for _ in range(runs):
@@ -465,12 +482,14 @@ def _run_total(sim: Simulator, driver_number: int, plan: Strategy, laps: int,
                         pit_loss_override=override, keep_laps=False).total_time
 
 
-def _overruns(before: Strategy, after: Strategy, laps: int, cap: Mapping[str, int]) -> bool:
+def _overruns(before: Strategy, after: Strategy, laps: int, cap: Mapping[str, int],
+              first_lap: int = 1) -> bool:
     """True if ``after`` has a stint longer than its compound's cap that is
     also longer than the same stint in ``before`` (a stint that was already
-    at or past the cap may stay, but must not grow)."""
-    old = [last - first + 1 for _, first, last, _ in before.stints(laps)]
-    for (c, first, last, _), was in zip(after.stints(laps), old):
+    at or past the cap may stay, but must not grow). Stints run from
+    ``first_lap``, the lap the race is simulated from."""
+    old = [last - first + 1 for _, first, last, _ in before.stints(laps, first_lap)]
+    for (c, first, last, _), was in zip(after.stints(laps, first_lap), old):
         length = last - first + 1
         if c in cap and length > cap[c] and length > was:
             return True
@@ -482,21 +501,23 @@ def _react(sim: Simulator, driver_number: int, strategy: Strategy, scenario: Sce
            hooks: Hooks) -> tuple[Strategy, float]:
     """(plan run, its total) for ``apply_reaction`` and ``run_risk``."""
     current, total = strategy, None
+    begin = sim.start_lap
     if config.react and strategy.pit_laps:
         for p in scenario.periods:
             s = p.start
-            if s >= laps:
+            # A stop cannot move before the restart (a lap 1 neutralised race).
+            if s >= laps or s < begin:
                 continue
             pits = list(current.pit_laps)
             k = next((i for i, lap in enumerate(pits) if lap >= s), None)
             if k is None or pits[k] <= p.end:
                 continue
-            previous = pits[k - 1] if k else 0
+            previous = pits[k - 1] if k else begin - 1
             if pits[k] > s + config.react_window or s - previous < config.react_min_stint:
                 continue
             pits[k] = s
             moved = Strategy(current.compounds, pits, current.start_ages)
-            if _overruns(current, moved, laps, cap):
+            if _overruns(current, moved, laps, cap, begin):
                 continue
             if total is None:
                 total = _run_total(sim, driver_number, current, laps, hooks)
@@ -515,11 +536,13 @@ def apply_reaction(sim: Simulator, driver_number: int, strategy: Strategy, scena
     """The plan the driver runs in this scenario (``strategy`` if nothing moves).
 
     For each period in lap order, starting on lap s: take the first planned
-    stop on lap s or later. If it is already inside the period, nothing moves
+    stop on lap s or later. A period that starts before ``sim.start_lap`` (the
+    restart, when lap 1 was neutralised) moves nothing. If it is already inside the period, nothing moves
     (it gets the cheap stop anyway). It moves to lap s only if all four hold:
 
     1. it is due on laps s+1 to s + ``react_window``;
-    2. the current tyres have done at least ``react_min_stint`` laps by lap s;
+    2. the current tyres have done at least ``react_min_stint`` laps by lap s
+       (the first stint counted from ``sim.start_lap``);
     3. no stint grows past its compound's cap (``caps``, as from
        ``optimize.stint_caps``; default ``stint_caps(sim.race, sim.model)``);
        a stint already at or past its cap may not grow at all;
@@ -583,6 +606,7 @@ class RiskResult:
     green_stop: float           # the race's green-flag stop, seconds
     green_stops: int            # green-flag stops it is the median of
     caps: dict[str, int] = field(default_factory=dict)   # stint caps the reaction rule kept to
+    start_lap: int = 1          # the lap the race is simulated from (a restart if > 1)
 
     def runs_of(self, kind: str | None) -> list[int]:
         """Run indexes of one kind ('none', 'vsc', 'sc'), or all for None."""
@@ -664,7 +688,7 @@ def run_risk(sim: Simulator, driver_number: int, strategies: Sequence[Strategy],
         raise ValueError("give at least one strategy")
     n = completed_laps(sim.race, driver_number) if laps is None else laps
     if scenarios is None:
-        scenarios = draw_scenarios(config, n, runs, seed)
+        scenarios = draw_scenarios(config, n, runs, seed, sim.start_lap)
     else:
         scenarios = list(scenarios)
         seed = None
@@ -695,7 +719,7 @@ def run_risk(sim: Simulator, driver_number: int, strategies: Sequence[Strategy],
     baseline = min(range(len(strategies)), key=lambda i: (clean[i], i))
     return RiskResult(driver_number, n, config, len(scenarios), seed, names, strategies, clean,
                       totals, list(scenarios), reacted, baseline, time.perf_counter() - began,
-                      sim.pit_loss.total, sim.pit_loss.stops_used, cap)
+                      sim.pit_loss.total, sim.pit_loss.stops_used, cap, sim.start_lap)
 
 
 # --------------------------------------------------------------------------
@@ -763,7 +787,8 @@ class _Car:
     stints: list[tuple[str, int, int, int]]
 
 
-def _cars(race: Race, model: TyreModel) -> dict[int, _Car]:
+def _cars(race: Race, model: TyreModel, start: RaceStart | None = None) -> dict[int, _Car]:
+    start = race_start(race) if start is None else start
     cars: dict[int, _Car] = {}
     for d in sorted(model.driver_pace):
         timed = {}
@@ -775,8 +800,10 @@ def _cars(race: Race, model: TyreModel) -> dict[int, _Car]:
         ins = {p["lap_number"] for p in race.pits_for(d) if p.get("lap_number") is not None}
         outs = {lap["lap_number"] for lap in race.laps_for(d) if lap.get("is_pit_out_lap")}
         try:
-            strategy = real_strategy(race, d)
-            stints = strategy.stints(completed_laps(race, d))
+            # From the restart lap when lap 1 was neutralised: the first stint's
+            # age is its age on that lap, so it must not run from lap 1.
+            strategy = real_strategy(race, d, start=start)
+            stints = strategy.stints(completed_laps(race, d), start.lap)
             ins |= set(strategy.pit_laps)
         except ValueError:
             stints = []
@@ -833,7 +860,7 @@ def measure_neutral(race: Race, model: TyreModel, sim: Simulator | None = None) 
     sim = sim or Simulator(race, model)
     periods, warnings = _neutral_periods(race)
     notes = list(warnings)
-    cars = _cars(race, model)
+    cars = _cars(race, model, sim.start)
     samples: dict[str, list[float]] = {"SC": [], "VSC": [], "restart": [], "SC stop": [],
                                        "VSC stop": []}
     used: dict[str, set[int]] = {k: set() for k in samples}
@@ -980,9 +1007,14 @@ def check_replay(race: Race, model: TyreModel, sim: Simulator | None = None,
     base = replay(race, model, sim)
     rows = []
     for r in base.rows:
-        periods = [p for p in real_periods(race, r.driver_number) if p.start <= r.laps]
+        # The opening period of a race whose lap 1 was neutralised is in the
+        # restart loss already: only periods from the restart lap on count.
+        periods = [p for p in real_periods(race, r.driver_number)
+                   if sim.start_lap <= p.start <= r.laps]
         scenario = Scenario(tuple(periods))
         factor, extra, override = scenario_hooks(sim, r.driver_number, scenario, config, r.laps)
+        for lap, seconds in _replay_extra(race, r.driver_number, sim).items():
+            extra[lap] = extra.get(lap, 0.0) + seconds    # as ``replay`` charges it
         after = sim.simulate(r.driver_number, r.strategy, laps=r.laps, lap_extra=extra,
                              lap_factor=factor, pit_loss_override=override,
                              keep_laps=False).total_time
@@ -1054,9 +1086,10 @@ def _share_list(pairs: Sequence[tuple[int, float]]) -> str:
     return ", ".join(f"{n}: {100 * w / total:.0f}%" for n, w in pairs if w > 0)
 
 
-def input_lines(config: RiskConfig, green_stop: float, green_stops: int, laps: int) -> list[str]:
+def input_lines(config: RiskConfig, green_stop: float, green_stops: int, laps: int,
+                start_lap: int = 1) -> list[str]:
     """The table of inputs printed at the top of a run."""
-    first, last = _window(config, laps)
+    first, last = _window(config, laps, start_lap)
     sc_s = config.sc_stop_fraction * green_stop
     vsc_s = config.vsc_stop_fraction * green_stop
     starts = ("see below" if config.sc_starts is not None or config.vsc_starts is not None
@@ -1131,9 +1164,13 @@ def input_lines(config: RiskConfig, green_stop: float, green_stops: int, laps: i
             sc, vsc = m["sc"], m["vsc"]
             sc_n, vsc_n = sc["lap1"] + sum(sc["starts"]), vsc["lap1"] + sum(vsc["starts"])
             text.append(f"Starts: {sc['lap1']} of {sc_n} safety cars and {vsc['lap1']} of {vsc_n} "
-                        f"VSCs started on lap 1; here those start on lap {config.first_lap} "
-                        "(the simulator cannot neutralise the standing start). The rest follow "
-                        "the share that started in each tenth of the race.")
+                        + (f"VSCs started on lap 1; here those start on lap {first} (the "
+                           "simulator cannot neutralise the standing start). The rest follow the "
+                           "share that started in each tenth of the race." if start_lap == 1 else
+                           f"VSCs started on lap 1. This race is simulated from the restart on lap "
+                           f"{start_lap}, so its start is behind it: lap 1 starts are left out, "
+                           f"and periods follow the share that started in each tenth of the race "
+                           f"from lap {first} on."))
         for t in text:
             out += _wrap(t, width=96, indent="    ")
     measured = [name for name in SOURCES if config.source(name) != "set by you"]
@@ -1224,8 +1261,11 @@ def format_risk(res: RiskResult, race: Race, notes: Sequence[str] = ()) -> str:
     seed = "fixed scenarios" if res.seed is None else f"seed {res.seed}"
     lines.append(f"{res.runs:,} runs, {seed} (--runs, --seed); every strategy runs the same "
                  "races.")
+    if res.start_lap > 1:
+        lines += _wrap(f"Simulated {race_start(race).describe()}: times cover laps "
+                       f"{res.start_lap}-{res.laps}.", width=96)
     lines.append("")
-    lines += input_lines(res.config, res.green_stop, res.green_stops, res.laps)
+    lines += input_lines(res.config, res.green_stop, res.green_stops, res.laps, res.start_lap)
     lines += [""] + _wrap(reaction_text(res.config, res.caps), width=96)
 
     c = res.counts()
@@ -1454,7 +1494,8 @@ def candidates(sim: Simulator, driver_number: int, laps: int, limits: Limits = L
             add(f"best {stops}-stop", e.strategy)
     for k, text in enumerate(extra, start=1):
         try:
-            s = parse_strategy(text, laps=laps, fitted=sim.model.compounds)
+            s = parse_strategy(text, laps=laps, fitted=sim.model.compounds,
+                               first_lap=sim.start_lap)
         except ValueError as error:
             hint = " (quote each strategy, e.g. \"M 20 H\")" if len(text.split()) == 1 else ""
             raise ValueError(f"strategy {_ascii(text)!r}: {error}{hint}") from None
