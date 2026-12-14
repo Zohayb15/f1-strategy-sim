@@ -919,7 +919,7 @@ def input_lines(config: RiskConfig, green_stop: float, green_stops: int, laps: i
                  width=96, indent="  ")
     measured = [name for name in SOURCES if config.source(name) != "set by you"]
     if measured:
-        out.append("  Measured, from 3 races on disk (thin evidence):")
+        out.append("  Measured when this was built, from 3 races (thin evidence; --measure repeats it):")
         for name in measured:
             out += _wrap(f"{_LABELS[name]}: {SOURCES[name].split(': ', 1)[1]}.", width=96,
                          indent="    ")
