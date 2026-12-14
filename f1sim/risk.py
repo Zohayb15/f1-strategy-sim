@@ -16,14 +16,17 @@ Everything goes through ``Simulator.simulate`` and its hooks (``lap_factor``
 0 plus ``lap_extra`` replaces a lap's time; ``pit_loss_override`` sets a
 stop's cost), so a run is the same simulator the other commands use.
 
-What is measured and what is assumed. ``measure_neutral`` measures, from one
-race with a safety car or VSC: the lap-time factors, the restart lap and the
-cost of a stop made under the period (its in-lap plus out-lap, against cars
-that stayed out on those same laps). The defaults in ``RiskConfig`` marked
-"measured" come from it (``SOURCES`` says which races and how many laps or
-stops). Everything else is an assumption, labelled "assumed" in every run:
-the chances of a safety car and a VSC, their lengths, the laps they can start
-on, and the reaction rule.
+What is measured and what is assumed. How often safety cars and VSCs come,
+how many per race, how long they last and where in the race they start are
+measured from race control in every race of 2023-2026 (``f1sim.history``,
+which stores the counts; ``--odds track`` uses one circuit's chances,
+blended with all races, instead).
+``measure_neutral`` measures, from one race with a safety car or VSC: the
+lap-time factors, the restart lap and the cost of a stop made under the
+period (its in-lap plus out-lap, against cars that stayed out on those same
+laps); ``SOURCES`` says which races and how many laps or stops. The rest is
+an assumption, labelled "assumed" in every run: the first and last laps a
+period may cover, and the reaction rule.
 
 Reaction rule (``apply_reaction``): when a safety car or VSC starts on lap s,
 a driver whose next planned stop is due on laps s+1 to s+window pits on lap s
@@ -44,6 +47,7 @@ Usage:
 Command line:
     python -m f1sim.risk 2024 Monza LEC                 # 1,000 runs, default candidates
     python -m f1sim.risk 2024 Monza LEC "M 20 H" --runs 2000 --seed 7 --no-react
+    python -m f1sim.risk 2024 Jeddah PER --odds track   # chances from Jeddah's races only
     python -m f1sim.risk 2024 Jeddah --measure          # SC / VSC numbers from a race
     python -m f1sim.risk 2024 Jeddah --check            # replay with the real safety car
 """
@@ -51,6 +55,7 @@ Command line:
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import math
 import random
 import sys
@@ -58,6 +63,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Mapping, Sequence
 
+from f1sim import history
 from f1sim.compare import _wrap, parse_strategy
 from f1sim.data import OpenF1Error, Race, load_race
 from f1sim.optimize import (MAX_STOPS, Limits, StintCap, _cap_laps, _whole, optimize,
@@ -97,6 +103,12 @@ SOURCES = {
                          "taken as 1.0 (no cheaper); the only VSC stops in the data",
 }
 
+# Safety car and VSC odds: measured from race control in every race of
+# 2023-2026 by ``python -m f1sim.history`` (see ``history.MEASURED``, and its
+# docstring for how to regenerate). Labelled "measured (93 races, 2023-2026)".
+HISTORY_FIELDS = ("sc_chance", "vsc_chance", "sc_counts", "vsc_counts", "sc_lengths",
+                  "vsc_lengths", "sc_starts", "vsc_starts")
+
 
 # --------------------------------------------------------------------------
 # Configuration
@@ -104,19 +116,31 @@ SOURCES = {
 
 @dataclass(frozen=True)
 class RiskConfig:
-    """Every input of the scenario model. ``SOURCES`` names the measured ones;
-    the rest are assumptions, printed as "assumed" in every run.
+    """Every input of the scenario model. ``HISTORY_FIELDS`` and ``SOURCES``
+    name the measured ones; the rest are assumptions, printed as "assumed" in
+    every run.
 
-    ``sc_chance``, ``vsc_chance``  chance of one safety car / one VSC in a race
-                                   (independent; a race can have both). ASSUMED:
-                                   round numbers, not a historical rate.
-    ``sc_laps``, ``vsc_laps``      (shortest, longest) length in laps, counted
-                                   like race control: from the deploy lap to the
-                                   "in this lap" / "ending" lap. Drawn uniformly.
-                                   ASSUMED (the safety cars on disk were 3 laps,
-                                   the VSCs 1 and 2).
+    ``sc_chance``, ``vsc_chance``  chance of at least one safety car / VSC in a
+                                   race (independent; a race can have both).
+                                   Measured: share of 2023-2026 races.
+    ``sc_counts``, ``vsc_counts``  how many periods a race with any has: weights
+                                   for 1, 2, 3 ... Measured (races with 1, 2, 3).
+    ``sc_lengths``, ``vsc_lengths`` (laps, weight) pairs the length is drawn
+                                   from, counted like race control: from the
+                                   deploy lap to the "in this lap" / "ending"
+                                   lap. Measured (periods of each length).
+    ``sc_laps``, ``vsc_laps``      (shortest, longest): if given, replaces the
+                                   lengths with a uniform draw over that range.
+    ``sc_starts``, ``vsc_starts``  where a period starts: weights for lap 1,
+                                   then for each tenth of the race after lap 1.
+                                   A lap 1 start is run from ``first_lap``.
+                                   Measured; None = uniform over the laps.
+    ``track``                      the circuit whose own chances ``sc_chance``
+                                   and ``vsc_chance`` are (``with_track``), or
+                                   None for all races.
     ``first_lap``                  earliest lap a period can start (ASSUMED 2:
-                                   no lap 1 incidents).
+                                   the simulator cannot neutralise lap 1, the
+                                   standing start).
     ``green_finish``               the last laps that are always green (ASSUMED
                                    2), so a stop under a period has an out-lap
                                    before the flag.
@@ -138,10 +162,17 @@ class RiskConfig:
                                    optimizer's shortest stint).
     """
 
-    sc_chance: float = 0.5
-    vsc_chance: float = 0.4
-    sc_laps: tuple[int, int] = (3, 5)
-    vsc_laps: tuple[int, int] = (1, 2)
+    sc_chance: float = history.measured_chance("SC")
+    vsc_chance: float = history.measured_chance("VSC")
+    sc_counts: tuple[float, ...] = history.measured_counts("SC")
+    vsc_counts: tuple[float, ...] = history.measured_counts("VSC")
+    sc_lengths: tuple[tuple[int, float], ...] = history.measured_lengths("SC")
+    vsc_lengths: tuple[tuple[int, float], ...] = history.measured_lengths("VSC")
+    sc_laps: tuple[int, int] | None = None
+    vsc_laps: tuple[int, int] | None = None
+    sc_starts: tuple[float, ...] | None = history.measured_starts("SC")
+    vsc_starts: tuple[float, ...] | None = history.measured_starts("VSC")
+    track: str | None = None
     first_lap: int = 2
     green_finish: int = 2
     sc_factor: float = MEASURED_SC_FACTOR
@@ -159,12 +190,38 @@ class RiskConfig:
             if not 0.0 <= value <= 1.0:
                 raise ValueError(f"{name} must be 0 to 1, got {value!r}")
         for name in ("sc_laps", "vsc_laps"):
+            if getattr(self, name) is None:
+                continue
             value = tuple(getattr(self, name))
             if len(value) != 2 or any(isinstance(v, bool) or not isinstance(v, int)
                                       for v in value) or not 1 <= value[0] <= value[1]:
                 raise ValueError(f"{name} must be two whole numbers 1 <= shortest <= longest, "
                                  f"got {value!r}")
             object.__setattr__(self, name, value)
+            object.__setattr__(self, name.replace("laps", "lengths"),
+                               tuple((n, 1.0) for n in range(value[0], value[1] + 1)))
+        for name in ("sc_lengths", "vsc_lengths"):
+            pairs = tuple(tuple(p) for p in getattr(self, name))
+            if not pairs or any(len(p) != 2 or isinstance(p[0], bool) or not isinstance(p[0], int)
+                                or p[0] < 1 or not p[1] >= 0 for p in pairs) \
+                    or not sum(p[1] for p in pairs) > 0:
+                raise ValueError(f"{name} must be (laps >= 1, weight >= 0) pairs with some "
+                                 f"weight, got {pairs!r}")
+            object.__setattr__(self, name, pairs)
+        for name in ("sc_counts", "vsc_counts", "sc_starts", "vsc_starts"):
+            value = getattr(self, name)
+            if value is None and name.endswith("starts"):
+                continue
+            value = tuple(value) if value is not None else ()
+            size_ok = len(value) == 1 + history.START_BINS if name.endswith("starts") else value
+            if not size_ok or any(not w >= 0 for w in value) or not sum(value) > 0:
+                raise ValueError(f"{name} must be weights >= 0 with some weight"
+                                 + (f", {1 + history.START_BINS} of them (lap 1, then each "
+                                    "tenth)" if name.endswith("starts") else "")
+                                 + f"; got {value!r}")
+            object.__setattr__(self, name, value)
+        if self.track is not None and self.track not in history.MEASURED["tracks"]:
+            raise ValueError(f"no stored odds for circuit {self.track!r}")
         for name, low in (("first_lap", 2), ("green_finish", 1), ("react_window", 0),
                           ("react_min_stint", 1)):
             value = getattr(self, name)
@@ -181,11 +238,39 @@ class RiskConfig:
                                  f"got {value!r}")
 
     def source(self, name: str) -> str:
-        """'measured: ...', 'assumed' or 'set by you' for one field."""
+        """'measured (93 races, 2023-2026)', 'measured, blended with all races'
+        (a circuit's chance), 'measured: ...' (``SOURCES``), 'assumed' or 'set
+        by you' for one field."""
+        if name in ("sc_chance", "vsc_chance") and self.track is not None:
+            kind = name.split("_")[0].upper()
+            if getattr(self, name) == history.measured_chance(kind, self.track):
+                return "measured, blended with all races"
+            return "set by you"
         default = getattr(RiskConfig(), name)
         if getattr(self, name) != default:
             return "set by you"
+        if name in HISTORY_FIELDS:
+            return f"measured ({history.measured_label()})"
         return SOURCES.get(name, "assumed")
+
+    def with_track(self, circuit: str) -> "RiskConfig":
+        """This config with one circuit's chances of a safety car and a VSC:
+        its own count blended with all races (``history.measured_chance``;
+        chances set by you stay). Lengths, counts and starts stay
+        those of all races: one circuit has too few periods for them. Raises
+        ValueError if the circuit has fewer than ``history.MIN_TRACK_RACES``
+        races in the stored measurement."""
+        name = history.find_track(circuit)
+        if name is None:
+            raise ValueError(
+                f"{circuit} has fewer than {history.MIN_TRACK_RACES} races in the stored "
+                f"measurement ({history.measured_label()}), too few for odds of its own. Leave "
+                "out --odds track to use all races.")
+        changes: dict = {"track": name}
+        for kind, field_name in (("SC", "sc_chance"), ("VSC", "vsc_chance")):
+            if self.source(field_name) != "set by you":
+                changes[field_name] = history.measured_chance(kind, name)
+        return dataclasses.replace(self, **changes)
 
 
 # --------------------------------------------------------------------------
@@ -236,45 +321,98 @@ def _window(config: RiskConfig, laps: int) -> tuple[int, int]:
     return config.first_lap, laps - config.green_finish
 
 
+def _pick(weights: Sequence[float], u: float) -> int:
+    """Index drawn with chance proportional to its weight; ``u`` in [0, 1).
+    Equal weights give ``int(u * len(weights))``."""
+    x = u * sum(weights)
+    acc = 0.0
+    for i, w in enumerate(weights):
+        acc += w
+        if x < acc:
+            return i
+    return max(i for i, w in enumerate(weights) if w > 0)
+
+
+def _fits(kind: str, start: int, end: int, placed: Sequence[Period]) -> bool:
+    """True if a period on laps ``start``-``end`` leaves at least one green lap
+    between it and every placed period, and never falls on a safety car's
+    restart lap."""
+    for q in placed:
+        before = end <= q.start - 2 - (1 if kind == "SC" else 0)
+        after = start >= q.end + 2 + (1 if q.kind == "SC" else 0)
+        if not (before or after):
+            return False
+    return True
+
+
+def start_weights(starts: Sequence[float] | None, laps: int, first: int,
+                  candidates: Sequence[int]) -> list[float]:
+    """Weight of each candidate start lap. ``starts`` = (lap 1, then each
+    tenth of the race after lap 1), as in ``RiskConfig.sc_starts``: a tenth's
+    weight is shared equally by its laps, and the lap 1 weight goes to lap
+    ``first`` (the simulator cannot neutralise the standing start). None, or
+    no weight on any candidate: all equal."""
+    if starts is None:
+        return [1.0] * len(candidates)
+    size: dict[int, int] = {}
+    for n in range(2, laps + 1):
+        b = history.start_bin(n, laps)
+        size[b] = size.get(b, 0) + 1
+    out = []
+    for n in candidates:
+        b = history.start_bin(n, laps)
+        w = starts[1 + b] / size[b] if b is not None and size.get(b) else 0.0
+        if n == first:
+            w += starts[0]
+        out.append(w)
+    return out if sum(out) > 0 else [1.0] * len(candidates)
+
+
 def draw_scenarios(config: RiskConfig, laps: int, runs: int,
                    seed: int | None = DEFAULT_SEED) -> list[Scenario]:
     """``runs`` random scenarios for a race of ``laps`` laps.
 
-    Per run, in this order: a safety car with chance ``sc_chance``, its length
-    uniform in ``sc_laps`` and its start uniform over the laps that keep it
-    inside ``first_lap`` .. ``laps - green_finish``; then a VSC the same way,
-    with the starts that would overlap or touch the safety car or its restart
-    lap left out (one green lap between them). If no start is left the VSC is
-    dropped. The same ``seed`` gives the same scenarios. Raises ValueError if
-    the race is too short for the longest period.
+    Per run: safety cars with chance ``sc_chance``, then VSCs with chance
+    ``vsc_chance``. If there are any, their number is drawn from
+    ``sc_counts`` (``vsc_counts``); each one's length from ``sc_lengths``
+    (``vsc_lengths``) and its start from ``sc_starts`` (``vsc_starts``; see
+    ``start_weights``) over the laps that keep it inside ``first_lap`` ..
+    ``laps - green_finish`` and clear of the periods already placed (one green
+    lap between, never on a safety car's restart lap; ``_fits``). A period
+    with no start left is dropped. The same ``seed`` gives the same scenarios.
+    Raises ValueError if the race is too short for the longest period.
     """
     if isinstance(runs, bool) or not isinstance(runs, int) or runs < 1:
         raise ValueError(f"runs must be a whole number >= 1, got {runs!r}")
     first, last = _window(config, laps)
-    longest = max(config.sc_laps[1], config.vsc_laps[1])
+    longest = max(n for lengths in (config.sc_lengths, config.vsc_lengths)
+                  for n, w in lengths if w > 0)
     if last - first + 1 < longest:
         raise ValueError(f"a {laps}-lap race leaves laps {first} to {last} for a safety car or "
                          f"VSC, too few for one of {longest} laps")
+    kinds = (("SC", config.sc_chance, config.sc_counts, config.sc_lengths, config.sc_starts),
+             ("VSC", config.vsc_chance, config.vsc_counts, config.vsc_lengths,
+              config.vsc_starts))
     rng = random.Random(seed)
     out: list[Scenario] = []
     for _ in range(runs):
         periods: list[Period] = []
-        # Draw every number every run, used or not, so changing one chance
-        # does not shift the random stream of the other draws.
-        sc_on, sc_len, sc_u = rng.random(), rng.randint(*config.sc_laps), rng.random()
-        vsc_on, vsc_len, vsc_u = rng.random(), rng.randint(*config.vsc_laps), rng.random()
-        sc = None
-        if sc_on < config.sc_chance:
-            starts = list(range(first, last - sc_len + 2))
-            s = starts[int(sc_u * len(starts))]
-            sc = Period("SC", s, s + sc_len - 1)
-            periods.append(sc)
-        if vsc_on < config.vsc_chance:
-            starts = [s for s in range(first, last - vsc_len + 2)
-                      if sc is None or s + vsc_len - 1 <= sc.start - 2 or s >= sc.end + 3]
-            if starts:
-                s = starts[int(vsc_u * len(starts))]
-                periods.append(Period("VSC", s, s + vsc_len - 1))
+        for kind, chance, counts, lengths, starts in kinds:
+            # Draw every number every run, used or not, so changing one input
+            # does not shift the random stream of the other draws.
+            on, how_many = rng.random(), rng.random()
+            draws = [(rng.random(), rng.random()) for _ in counts]
+            if on >= chance:
+                continue
+            for len_u, start_u in draws[:1 + _pick(counts, how_many)]:
+                length = lengths[_pick([w for _, w in lengths], len_u)][0]
+                candidates = [s for s in range(first, last - length + 2)
+                              if _fits(kind, s, s + length - 1, periods)]
+                if not candidates:
+                    continue
+                weights = start_weights(starts, laps, first, candidates)
+                s = candidates[_pick(weights, start_u)]
+                periods.append(Period(kind, s, s + length - 1))
         out.append(Scenario(tuple(sorted(periods, key=lambda p: p.start))))
     return out
 
@@ -866,7 +1004,11 @@ IGNORES = [
     "track position, traffic and overtaking: every car runs alone against the clock;",
     "red flags (free tyre changes), double stacking and pit lane closures;",
     "tyre wear being lower on slow laps: tyres age the same under a safety car;",
-    "rain, and more than one safety car or one VSC per race;",
+    "rain, and a VSC that turns into a safety car;",
+    "any link between safety cars and VSCs: they are drawn independently (of the "
+    f"{history.MEASURED['races']} races measured, {history.MEASURED['both']} had both; "
+    "independent draws give about "
+    f"{round(history.measured_chance('SC') * history.measured_chance('VSC') * history.MEASURED['races'])});",
     "hindsight: the tyre numbers and the green-flag stop come from this same race.",
 ]
 
@@ -885,16 +1027,51 @@ _LABELS = {"sc_factor": "Safety car lap", "restart_factor": "Restart lap",
            "vsc_stop_fraction": "Stop under a VSC"}
 
 
+def _counts_text(counts: Sequence[float]) -> str:
+    if len([w for w in counts if w > 0]) <= 1:
+        return str(1 + max(range(len(counts)), key=lambda i: counts[i]))
+    mean = sum((i + 1) * w for i, w in enumerate(counts)) / sum(counts)
+    return f"1-{len(counts)}, mean {mean:.2f}"
+
+
+def _lengths_text(lengths: Sequence[tuple[int, float]], uniform: tuple[int, int] | None) -> str:
+    if uniform is not None:
+        return _range(uniform)
+    used = [n for n, w in lengths if w > 0]
+    values = sorted((n, w) for n, w in lengths if w > 0)
+    half, acc, median = sum(w for _, w in values) / 2, 0.0, values[0][0]
+    for n, w in values:
+        acc += w
+        if acc >= half:
+            median = n
+            break
+    span = f"{min(used)}-{max(used)}" if min(used) != max(used) else f"{min(used)}"
+    return f"{span} laps, med. {median}"
+
+
+def _share_list(pairs: Sequence[tuple[int, float]]) -> str:
+    total = sum(w for _, w in pairs)
+    return ", ".join(f"{n}: {100 * w / total:.0f}%" for n, w in pairs if w > 0)
+
+
 def input_lines(config: RiskConfig, green_stop: float, green_stops: int, laps: int) -> list[str]:
     """The table of inputs printed at the top of a run."""
     first, last = _window(config, laps)
     sc_s = config.sc_stop_fraction * green_stop
     vsc_s = config.vsc_stop_fraction * green_stop
+    starts = ("see below" if config.sc_starts is not None or config.vsc_starts is not None
+              else "uniform")
     rows = [
         ("Safety car chance per race", _pct(config.sc_chance), ("sc_chance",), "--sc-chance"),
         ("VSC chance per race", _pct(config.vsc_chance), ("vsc_chance",), "--vsc-chance"),
-        ("Safety car length", _range(config.sc_laps), ("sc_laps",), "--sc-laps"),
-        ("VSC length", _range(config.vsc_laps), ("vsc_laps",), "--vsc-laps"),
+        ("Safety cars, if any", _counts_text(config.sc_counts), ("sc_counts",),
+         "--one-each"),
+        ("VSCs, if any", _counts_text(config.vsc_counts), ("vsc_counts",), "--one-each"),
+        ("Safety car length", _lengths_text(config.sc_lengths, config.sc_laps), ("sc_lengths",),
+         "--sc-laps"),
+        ("VSC length", _lengths_text(config.vsc_lengths, config.vsc_laps), ("vsc_lengths",),
+         "--vsc-laps"),
+        ("Where a period starts", starts, ("sc_starts", "vsc_starts"), "--starts uniform"),
         ("Laps a period can cover", f"{first} to {last}", ("first_lap", "green_finish"),
          "--first-lap, --green-finish"),
         ("Safety car lap", f"x{config.sc_factor:.2f}", ("sc_factor",), "--sc-factor"),
@@ -906,21 +1083,63 @@ def input_lines(config: RiskConfig, green_stop: float, green_stops: int, laps: i
         ("Stop under a VSC", f"{config.vsc_stop_fraction:.2f} = {vsc_s:.1f} s",
          ("vsc_stop_fraction",), "--vsc-stop"),
     ]
-    out = ["Inputs (assumed = a guess, change it with its flag; measured = from race data, "
-           "see --measure):"]
+    out = ["Inputs (assumed = a guess; measured = from race data; each flag changes one):"]
     for label, value, names, flag in rows:
         sources = [config.source(n) for n in names]
         word = ("set by you" if "set by you" in sources else sources[0].split(":")[0])
-        out.append(f"  {label:<28}{value:<16}{word:<11}{flag}")
-    out.append(f"  {'Green-flag stop':<28}{f'{green_stop:.2f} s':<16}{'measured':<11}"
-               f"this race, median of {green_stops} stops")
+        out.append(f"  {label:<27}{value:<17}{flag + ' ':<18}{word}")
+    out.append(f"  {'Green-flag stop':<27}{f'{green_stop:.2f} s':<17}{'':<18}measured (this race, "
+               f"{green_stops} stops)")
     out += _wrap("Lap factors multiply the driver's clean lap on a new reference tyre (under a "
                  "safety car or VSC the tyre does not matter); stop costs are a fraction of the "
                  "green-flag stop. A stop counts as under a period if its in-lap is.",
                  width=96, indent="  ")
+    odds = [name for name in HISTORY_FIELDS if config.source(name).startswith("measured")]
+    if odds:
+        m = history.MEASURED
+        out.append(f"  Measured from race control in {history.measured_label()} "
+                   "(python -m f1sim.history):")
+        text = []
+        if config.track is not None and any(n in odds for n in ("sc_chance", "vsc_chance")):
+            parts = []
+            for kind, word in (("SC", "a safety car"), ("VSC", "a VSC")):
+                k, n = history.measured_raw(kind, config.track)
+                prior = history.measured_prior(kind)
+                parts.append(f"{word} in {k} of its {n} races, blended "
+                             f"{_pct(history.measured_chance(kind, config.track))} ("
+                             f"{history.weight_text(prior)})")
+            text.append(f"Chances at {config.track}: " + "; ".join(parts) + ".")
+            text.append(f"A few races cannot support 0% or 100%, so each circuit's count is "
+                        f"blended with all {m['races']} races: chance = (k + a) / (n + a + b), a "
+                        f"beta prior fitted across {m['prior']['circuits']} circuits. The prior "
+                        f"weight a + b is how many races the all-races rate counts as; it is "
+                        f"infinite when circuits differ no more than chance would make them.")
+        elif "sc_chance" in odds or "vsc_chance" in odds:
+            text.append(f"Races with a safety car: {m['sc']['races_with']} of {m['races']}; "
+                        f"with a VSC: {m['vsc']['races_with']}.")
+        for kind, word in (("sc", "safety cars"), ("vsc", "VSCs")):
+            if f"{kind}_counts" in odds:
+                k = m[kind]
+                text.append(f"Races with {word}, by number: " + ", ".join(
+                    f"{n}: {r}" for n, r in sorted(k["per_race"].items()) if n) + ".")
+            if f"{kind}_lengths" in odds:
+                k = m[kind]
+                text.append(f"Length of {word} (laps: share): {_share_list(sorted(k['lengths'].items()))}; "
+                            f"{sum(k['lengths'].values())} {word} with an end message ("
+                            f"{k['unsure']} more had a red flag inside or no end, so no length).")
+        if "sc_starts" in odds or "vsc_starts" in odds:
+            sc, vsc = m["sc"], m["vsc"]
+            sc_n, vsc_n = sc["lap1"] + sum(sc["starts"]), vsc["lap1"] + sum(vsc["starts"])
+            text.append(f"Starts: {sc['lap1']} of {sc_n} safety cars and {vsc['lap1']} of {vsc_n} "
+                        f"VSCs started on lap 1; here those start on lap {config.first_lap} "
+                        "(the simulator cannot neutralise the standing start). The rest follow "
+                        "the share that started in each tenth of the race.")
+        for t in text:
+            out += _wrap(t, width=96, indent="    ")
     measured = [name for name in SOURCES if config.source(name) != "set by you"]
     if measured:
-        out.append("  Measured when this was built, from 3 races (thin evidence; --measure repeats it):")
+        out.append("  Lap and stop costs measured when this was built, from 3 races (thin "
+                   "evidence; --measure):")
         for name in measured:
             out += _wrap(f"{_LABELS[name]}: {SOURCES[name].split(': ', 1)[1]}.", width=96,
                          indent="    ")
@@ -999,8 +1218,9 @@ def format_risk(res: RiskResult, race: Race, notes: Sequence[str] = ()) -> str:
     info = race.driver(d) or {}
     lines = [f"Safety car risk: {_who(race, d)} {_ascii(str(info.get('full_name') or ''))} "
              f"(#{d}), {race.name}, {res.laps} laps"]
-    lines += _wrap("One car against the clock under assumed safety car odds: no rivals, "
-                   "traffic or track position (see the list at the end).", width=96)
+    lines += _wrap("One car against the clock with random safety cars and VSCs, at the odds "
+                   "below: no rivals, traffic or track position (see the list at the end).",
+                   width=96)
     seed = "fixed scenarios" if res.seed is None else f"seed {res.seed}"
     lines.append(f"{res.runs:,} runs, {seed} (--runs, --seed); every strategy runs the same "
                  "races.")
@@ -1263,14 +1483,26 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--seed", type=int, default=DEFAULT_SEED,
                         help=f"random seed (default {DEFAULT_SEED}; same seed, same runs)")
     d = RiskConfig()
-    parser.add_argument("--sc-chance", type=_share, default=d.sc_chance,
-                        help=f"chance of a safety car per race (assumed {d.sc_chance:g})")
-    parser.add_argument("--vsc-chance", type=_share, default=d.vsc_chance,
-                        help=f"chance of a VSC per race (assumed {d.vsc_chance:g})")
-    parser.add_argument("--sc-laps", type=_lap_range, default=d.sc_laps,
-                        help="safety car length in laps, e.g. 3-5 (assumed)")
-    parser.add_argument("--vsc-laps", type=_lap_range, default=d.vsc_laps,
-                        help="VSC length in laps, e.g. 1-2 (assumed)")
+    label = history.measured_label()
+    parser.add_argument("--odds", choices=("all", "track"), default="all",
+                        help=f"safety car and VSC chances from all races ({label}; default) or "
+                             f"from this circuit's races only (needs {history.MIN_TRACK_RACES})")
+    parser.add_argument("--sc-chance", type=_share, default=None,
+                        help=f"chance of at least one safety car per race (measured "
+                             f"{d.sc_chance:.2f}, {label})")
+    parser.add_argument("--vsc-chance", type=_share, default=None,
+                        help=f"chance of at least one VSC per race (measured {d.vsc_chance:.2f})")
+    parser.add_argument("--one-each", action="store_true",
+                        help="at most one safety car and one VSC per race (measured: up to "
+                             f"{len(d.sc_counts)} and {len(d.vsc_counts)})")
+    parser.add_argument("--sc-laps", type=_lap_range, default=None,
+                        help="safety car length in laps, drawn uniformly, e.g. 3-5 (default: "
+                             "the measured lengths)")
+    parser.add_argument("--vsc-laps", type=_lap_range, default=None,
+                        help="VSC length in laps, e.g. 1-2 (default: the measured lengths)")
+    parser.add_argument("--starts", choices=("measured", "uniform"), default="measured",
+                        help="where a period starts: as measured (lap 1 incidents are common) "
+                             "or uniform over the laps")
     parser.add_argument("--first-lap", type=_whole(2), default=d.first_lap,
                         help=f"earliest lap a period starts (assumed {d.first_lap})")
     parser.add_argument("--green-finish", type=_whole(1), default=d.green_finish,
@@ -1317,8 +1549,17 @@ def main(argv: list[str] | None = None) -> int:
         print("Give a driver (e.g. LEC), or --measure or --check for the whole race.")
         return 2
     try:
+        odds: dict = {}
+        if args.sc_chance is not None:
+            odds["sc_chance"] = args.sc_chance
+        if args.vsc_chance is not None:
+            odds["vsc_chance"] = args.vsc_chance
+        if args.one_each:
+            odds["sc_counts"] = odds["vsc_counts"] = (1.0,)
+        if args.starts == "uniform":
+            odds["sc_starts"] = odds["vsc_starts"] = None
         config = RiskConfig(
-            sc_chance=args.sc_chance, vsc_chance=args.vsc_chance, sc_laps=args.sc_laps,
+            **odds, sc_laps=args.sc_laps,
             vsc_laps=args.vsc_laps, first_lap=args.first_lap, green_finish=args.green_finish,
             sc_factor=args.sc_factor, vsc_factor=args.vsc_factor,
             restart_factor=args.restart_factor, sc_stop_fraction=args.sc_stop,
@@ -1339,6 +1580,9 @@ def main(argv: list[str] | None = None) -> int:
             print(format_check(check_replay(race, model, sim, config), config,
                                sim.pit_loss.total))
             return 0
+        if args.odds == "track":
+            config = config.with_track(str(race.session.get("circuit_short_name")
+                                           or race.session.get("location") or "?"))
         driver = find_driver(race, args.driver)
         who = _who(race, driver)
         laps = completed_laps(race, driver)
