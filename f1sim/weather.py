@@ -45,9 +45,9 @@ Z95 = 1.96               # 95 % range, normal approximation
 # the "%: circuit x compound + year" fit of ``python -m f1sim.weather --across``
 # on every dry race of 2023-2026. To regenerate, run that command and copy the
 # line for that variant (effect, +-) and the race count here.
-MEASURED_WEAR_PCT = 25.6        # % more wear per 10 C hotter
-MEASURED_WEAR_STDERR = 9.9      # %; 95 % range = +-1.96 x this
-MEASURED_WEAR_RACES = 79
+MEASURED_WEAR_PCT = 18.9        # % more wear per 10 C hotter
+MEASURED_WEAR_STDERR = 10.3     # %; 95 % range = +-1.96 x this
+MEASURED_WEAR_RACES = 82
 MEASURED_WEAR_YEARS = "2023-2026"
 
 

@@ -78,6 +78,14 @@ CURVE_RULE = (
 _CURVE_SCALE = 100.0        # the fit uses (age / 10)^2 to keep the numbers well scaled
 
 SLOW_LAP_FACTOR = 1.05   # coarse filter: laps > 5% slower than the driver's median
+# After a red flag later in the race, laps behind the safety car and formation
+# laps can follow the restart signal with no message (Monte Carlo 2026: one
+# lap behind the safety car from the pit lane, then the formation lap and the
+# start in the next). The restart lap is the last of the RESTART_WINDOW laps
+# after the signal whose median time over the field is more than
+# RESTART_SLOW x the race's median lap; the laps before it are neutral.
+RESTART_SLOW = 1.5
+RESTART_WINDOW = 3
 OUTLIER_MADS = 3.5       # residual filter: |residual - median| > 3.5 robust SDs
 MIN_COMPOUND_LAPS = 10   # fewer clean laps than this: compound is not fitted
 MIN_DRIVER_LAPS = 5      # fewer clean laps than this: driver is not fitted
@@ -99,10 +107,11 @@ SLOW = f"slow lap (> {SLOW_LAP_FACTOR - 1:.0%} over driver's median)"
 HELD_OUT = "driver held out of the fit"
 FEW_COMPOUND = f"compound with < {MIN_COMPOUND_LAPS} clean laps"
 FEW_DRIVER = f"driver with < {MIN_DRIVER_LAPS} clean laps"
+UNLINKED = "compound no driver ran with the others"
 OUTLIER = f"residual outlier (> {OUTLIER_MADS:g} MADs)"
 REASONS = (AFTER_FINISH, LAP_ONE, NO_TIME, RED_FLAG, SAFETY_CAR, PIT_IN, PIT_OUT,
            DUPLICATE, STINT_PROBLEM, NOT_DRY, RAIN, SLOW, HELD_OUT, FEW_COMPOUND, FEW_DRIVER,
-           OUTLIER)
+           UNLINKED, OUTLIER)
 
 
 # --------------------------------------------------------------------------
@@ -132,6 +141,43 @@ class _Period:
     end_lap: int          # last neutralised lap (leader's lap count)
     start_time: float | None
     end_time: float | None  # None: unknown or never ended
+
+
+def _red_flag_message(category, flag: str, text: str) -> bool:
+    """True for a message that starts a red flag: the RED flag itself, the
+    session status "SESSION ABORTED" that comes with it, or a "RED FLAG ..."
+    note. The 2026 logs give the red flag only as the last two ("RED FLAG -
+    RACE SUSPENDED" with no RED flag message: Monza, Monte Carlo, Zandvoort,
+    Mexico City 2026). "ABORTED START" (category Other) is not a red flag."""
+    return ((category == "Flag" and flag == "RED")
+            or (category == "SessionStatus" and "ABORTED" in text)
+            or (category == "Other" and text.startswith("RED FLAG")))
+
+
+def _late_restarts(race: Race, periods: list[_Period]) -> None:
+    """Move the end of each red flag after lap 1 to the lap before its real
+    restart (``RESTART_SLOW``, ``RESTART_WINDOW``), with any safety car or VSC
+    that ended with it. Red flags on lap 1 are left to ``sim.race_start``."""
+    reds = [p for p in periods if p.kind == "RED" and p.start_lap > 1 and p.end_time is not None]
+    if not reds or not race.laps:
+        return
+    by_lap: dict[int, list[float]] = {}
+    for lap in race.laps:
+        n, t = lap.get("lap_number"), lap.get("lap_duration")
+        if n is not None and t:
+            by_lap.setdefault(n, []).append(float(t))
+    if not by_lap:
+        return
+    typical = _median([t for ts in by_lap.values() for t in ts])
+    for red in reds:
+        slow = [n for n in range(red.end_lap + 1, red.end_lap + 1 + RESTART_WINDOW)
+                if n in by_lap and _median(by_lap[n]) > RESTART_SLOW * typical]
+        if not slow or slow[-1] - 1 <= red.end_lap:
+            continue
+        old = red.end_lap
+        for p in periods:
+            if p is red or (p.kind != "RED" and p.end_lap == old and p.end_time == red.end_time):
+                p.end_lap = slow[-1] - 1
 
 
 def _neutral_periods(race: Race) -> tuple[list[_Period], list[str]]:
@@ -192,11 +238,19 @@ def _neutral_periods(race: Race) -> tuple[list[_Period], list[str]]:
                 close(kind, lap, when)
             else:
                 warnings.append(f"'{text}' on lap {lap} has no matching start; ignored.")
-        elif category == "Flag" and flag == "RED":
+        elif _red_flag_message(category, flag, text):
             if lap is None:
                 warnings.append("Red flag without a lap number ignored.")
                 continue
             open_.setdefault("RED", (lap, when))
+        elif "EXTRA FORMATION LAP" in text and lap is not None:
+            # An extra formation lap before a red flag restart is one more lap
+            # that is not raced (Monza and Zandvoort 2026): the red flag
+            # period runs to it, and the restart lap is the one after.
+            red = next((p for p in reversed(periods) if p.kind == "RED"), None)
+            if red is not None and red.end_time is not None and when is not None \
+                    and when > red.end_time and red.end_lap <= lap <= red.end_lap + 1:
+                red.end_lap = lap
         elif "RED" in open_ and (
                 (category == "Flag" and flag == "GREEN" and m.get("scope") in (None, "Track"))
                 # A restart after a red flag can come with no green flag message,
@@ -204,6 +258,7 @@ def _neutral_periods(race: Race) -> tuple[list[_Period], list[str]]:
                 or (category == "SessionStatus" and ("STARTED" in text or "RESUMED" in text))):
             close("RED", lap if lap is not None else open_["RED"][0], when)
 
+    _late_restarts(race, periods)
     for kind in ("RED", "SC", "VSC"):   # never ended
         if kind not in open_:
             continue
@@ -635,9 +690,46 @@ class TyreModel:
                 - self.fuel_per_lap * lap_number)
 
 
-def _usable(rows: list[dict], excluded: dict[str, int]) -> list[dict]:
-    """Drop compounds and drivers with too little data, until stable."""
+def _linked(rows: list[dict]) -> list[dict]:
+    """The rows of the largest group of drivers and compounds linked by
+    drivers who ran more than one compound (most laps; then the one with
+    MEDIUM). A compound run only by drivers who ran nothing else has a pace
+    that cannot be told apart from theirs (Spa 2025: HARD, run on clean laps
+    only by drivers who ran nothing else), so the model could not be fitted
+    with it."""
+    parent: dict = {}
+
+    def root(x):
+        while parent.setdefault(x, x) != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    for r in rows:
+        a, b = root(("driver", r["driver_number"])), root(("compound", r["compound"]))
+        if a != b:
+            parent[a] = b
+    groups: dict = {}
+    for r in rows:
+        groups.setdefault(root(("compound", r["compound"])), []).append(r)
+    if len(groups) < 2:
+        return rows
+    return max(groups.values(), key=lambda rs: (len(rs),
+                                                 any(r["compound"] == "MEDIUM" for r in rs)))
+
+
+def _usable(rows: list[dict], excluded: dict[str, int],
+            unlinked: set[str] | None = None) -> list[dict]:
+    """Drop compounds and drivers with too little data, and compounds no
+    driver links to the rest (``_linked``; added to ``unlinked`` if given),
+    until stable."""
     while True:
+        linked = _linked(rows)
+        if len(linked) < len(rows):
+            excluded[UNLINKED] += len(rows) - len(linked)
+            if unlinked is not None:
+                unlinked |= {r["compound"] for r in rows} - {r["compound"] for r in linked}
+            rows = linked
         laps_by_compound: dict[str, list[dict]] = {}
         for r in rows:
             laps_by_compound.setdefault(r["compound"], []).append(r)
@@ -791,6 +883,15 @@ def _fuel_ok(value: float, stderr: float) -> bool:
         and value <= FUEL_MAX
 
 
+# Races where OpenF1 labels tyres wrongly in a way the checks above cannot
+# see. The dry tyre model refuses them, since its answer would be wrong.
+KNOWN_BAD_LABELS = {
+    (2025, "Spa-Francorchamps"): "OpenF1 labels the intermediate laps 2-12 as MEDIUM, so a dry "
+                                 "tyre model fitted here is wrong (replay error about 230 s); "
+                                 "use python -m f1sim.wet for this race",
+}
+
+
 def fit_tyre_model(race: Race, exclude_drivers=(), curvature: bool = True) -> TyreModel:
     """Fit the tyre model for one race. Raises ValueError if nothing can be fitted.
 
@@ -799,6 +900,9 @@ def fit_tyre_model(race: Race, exclude_drivers=(), curvature: bool = True) -> Ty
     get no ``driver_pace``. ``curvature=False``: every compound a straight
     line, without trying ``CURVE_RULE``.
     """
+    bad = KNOWN_BAD_LABELS.get((race.session.get("year"), race.session.get("location")))
+    if bad:
+        raise ValueError(f"{race.name}: {bad}")
     rows, excluded = clean_laps(race)
     held = set(exclude_drivers)
     if held:
@@ -813,9 +917,17 @@ def fit_tyre_model(race: Race, exclude_drivers=(), curvature: bool = True) -> Ty
     before: dict[str, list[dict]] = {}
     for r in rows:
         before.setdefault(r["compound"], []).append(r)
-    rows = _usable(rows, excluded)
+    unlinked: set[str] = set()
+    rows = _usable(rows, excluded, unlinked)
     for c, rs in before.items():
-        if not any(r["compound"] == c for r in rows):
+        if any(r["compound"] == c for r in rows):
+            continue
+        if c in unlinked:
+            who = len({r["driver_number"] for r in rs})
+            warnings.append(f"{c}: {len(rs)} clean lap(s) from {who} driver(s) who ran no other "
+                            "fitted compound on clean laps, so its pace cannot be told apart "
+                            "from theirs; not fitted.")
+        else:
             warnings.append(f"{c}: only {len(rs)} clean lap(s) in {_stints(rs)} stint(s); "
                             "not fitted.")
     if not rows:

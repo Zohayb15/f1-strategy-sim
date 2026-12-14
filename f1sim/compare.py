@@ -411,9 +411,13 @@ def build_report(race: Race, model: TyreModel, driver: str | int, strategy_text:
         notes.append(f"The real strategy fitted used tyres at a stop ({used}); yours fits new "
                      "ones.")
     neutral = neutral_laps(race, d)
+    free = sim.free_laps(d)
     if real is not None:
         for pit in real.pit_laps:
-            if pit in neutral or pit + 1 in neutral:
+            if pit in free:
+                notes.append(f"The real stop on lap {pit} was a tyre change during the red flag: "
+                             "free, as it is for yours if you stop on that lap.")
+            elif pit in neutral or pit + 1 in neutral:
                 notes.append(f"The real stop on lap {pit} came under (or next to) a safety car "
                              "or VSC, where a stop costs less; the simulation charges a full "
                              "green-flag stop.")

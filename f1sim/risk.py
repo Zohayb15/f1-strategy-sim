@@ -1034,7 +1034,8 @@ IGNORES = [
     "the field bunching up behind a safety car: gaps to rivals vanish, which a one-car time "
     "model cannot show, so a stop under it is worth more on track than here;",
     "track position, traffic and overtaking: every car runs alone against the clock;",
-    "red flags (free tyre changes), double stacking and pit lane closures;",
+    "random red flags (the race's own red flag stays: a tyre change during it is free), "
+    "double stacking and pit lane closures;",
     "tyre wear being lower on slow laps: tyres age the same under a safety car;",
     "rain, and a VSC that turns into a safety car;",
     "any link between safety cars and VSCs: they are drawn independently (of the "

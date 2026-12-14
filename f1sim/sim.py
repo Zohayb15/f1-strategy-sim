@@ -328,6 +328,34 @@ def tyres_before_restart(race: Race, driver_number: int,
     return [str(s.get("compound") or "").strip().upper() for s in before]
 
 
+def red_flag_laps(race: Race, driver_number: int, periods=None) -> set[int]:
+    """In-laps on which a stop is a tyre change during a red flag, and free.
+
+    During a red flag the cars wait in the pit lane and teams may change
+    tyres there, so the tyre change costs no time beyond the stoppage itself.
+    These are the driver's own laps that overlap a red flag in time (from the
+    red flag to the restart signal), which covers lapped cars whose lap count
+    lags the leader's; with no lap times there, the red flag's laps as race
+    control counts them. ``periods``: ``tyres._neutral_periods(race)[0]``, if
+    already parsed. Red flags before the race start lap do not matter (no
+    stop can be there).
+    """
+    periods = _neutral_periods(race)[0] if periods is None else periods
+    laps: set[int] = set()
+    timed = None
+    for p in periods:
+        if p.kind != "RED":
+            continue
+        own: set[int] = set()
+        if p.start_time is not None:
+            if timed is None:
+                timed = _lap_end_times(race, driver_number)
+            end = p.end_time if p.end_time is not None else math.inf
+            own = {n for n, (t0, t1) in timed.items() if t0 < end and t1 > p.start_time}
+        laps |= own or set(range(p.start_lap, p.end_lap + 1))
+    return laps
+
+
 def completed_laps(race: Race, driver_number: int) -> int:
     """Laps the driver completed: session_result if present, else lap rows."""
     for r in race.session_result:
@@ -351,12 +379,23 @@ def real_strategy(race: Race, driver_number: int, laps: int | None = None,
     Tyre changes before it are not stops: under a red flag they are free,
     and a stop under an opening safety car falls before the compared span.
     A change of compound before the restart is noted.
+
+    A stint boundary during a later red flag (its in-lap is in
+    ``red_flag_laps``) is a tyre change in the pit lane while the race is
+    stopped: the simulator charges nothing for it. If the new stint is the
+    same compound and its tyre age carries on from the old one, the tyres were
+    not changed and it is not a stop at all.
+
     Messy data is handled where the fix is safe, and each fix is appended to
     ``notes`` if given: gaps between stints, a missing tyre age (taken as 0),
-    a stint split with no pit stop and no tyre change (merged), a pit stop
-    with no tyre change (not simulated). Raises ValueError when the strategy
-    cannot be built (no stints, a stint with no start lap or an unknown
-    compound, the first stint not starting on lap 1, two stints on one lap).
+    a stint that ends before it starts (left out), a stint split with no pit
+    stop and no tyre change (merged), a pit stop with no tyre change (not
+    simulated). In a race with no pit records at all (Melbourne 2023), the
+    pit-out laps place each stop: on the lap before the first pit-out lap, not
+    used by an earlier stop, among the new stint's first lap and the next one.
+    Raises ValueError when the strategy cannot be built (no stints, a stint
+    with no start lap or an unknown compound, the first stint not starting on
+    lap 1, two stints on one lap).
     """
     who = _who(race, driver_number)
     notes = [] if notes is None else notes
@@ -370,7 +409,11 @@ def real_strategy(race: Race, driver_number: int, laps: int | None = None,
         if s.get("lap_start") is None:
             raise ValueError(f"{who}: stint {s.get('stint_number')} has no start lap")
     stints = sorted(stints, key=lambda s: (s["lap_start"], s.get("stint_number") or 0))
-    stints = [s for s in stints if s["lap_start"] <= laps]
+    empty = [s for s in stints if s.get("lap_end") is not None and s["lap_end"] < s["lap_start"]]
+    for s in empty:
+        notes.append(f"{who}: stint {s.get('stint_number')} ends on lap {s['lap_end']}, before "
+                     f"it starts (lap {s['lap_start']}); it covers no laps and is left out.")
+    stints = [s for s in stints if s not in empty and s["lap_start"] <= laps]
     begin = race_start(race) if start is None else start
     first_lap = begin.lap
     if first_lap > 1:
@@ -396,10 +439,15 @@ def real_strategy(race: Race, driver_number: int, laps: int | None = None,
                 if p.get("lap_number") is not None and p["lap_number"] >= first_lap}
     out_laps = {lap["lap_number"] for lap in race.laps_for(driver_number)
                 if lap.get("is_pit_out_lap")}
+    red = red_flag_laps(race, driver_number)
+    no_pit_data = not race.pit
+    used_outs: set[int] = set()
+    same_tyres: set[int] = set()    # red flag in-laps where the stint data splits, same tyres
 
     compounds: list[str] = []
     pit_laps: list[int] = []
     ages: list[int] = []
+    kept_first = first_lap     # the lap the last stint kept in the strategy starts on
     prev = None
     for s in stints:
         start, end = s["lap_start"], s.get("lap_end")
@@ -424,14 +472,40 @@ def real_strategy(race: Race, driver_number: int, laps: int | None = None,
                 notes.append(f"{who}: stints overlap on laps {start}-{prev_end}; the later "
                              "stint starts on its own start lap.")
             pit = start - 1
-            stopped = pit in pit_rows or start in out_laps
-            if not stopped and start in pit_rows and (start + 1) in out_laps:
-                # The stint data starts the new tyre one lap early: the pit
-                # record and the pit-out lap agree the stop was a lap later.
-                notes.append(f"{who}: stint data starts the new tyre on lap {start}, but the "
-                             f"pit stop is on lap {start} (out-lap {start + 1}); the stop is "
-                             f"taken on lap {start}.")
-                pit, stopped = start, True
+            if no_pit_data:
+                # Only the pit-out laps say where a stop was.
+                outs = [o for o in (start, start + 1) if o in out_laps and o not in used_outs]
+                stopped = bool(outs)
+                if outs:
+                    used_outs.add(outs[0])
+                    if outs[0] != start:
+                        notes.append(f"{who}: stint data starts the new tyre on lap {start}, "
+                                     f"but the pit-out lap is {outs[0]} (no pit records in "
+                                     f"this race); the stop is taken on lap {outs[0] - 1}.")
+                    pit = outs[0] - 1
+            else:
+                stopped = pit in pit_rows or start in out_laps
+                if not stopped and start in pit_rows and (start + 1) in out_laps:
+                    # The stint data starts the new tyre one lap early: the pit
+                    # record and the pit-out lap agree the stop was a lap later.
+                    notes.append(f"{who}: stint data starts the new tyre on lap {start}, but "
+                                 f"the pit stop is on lap {start} (out-lap {start + 1}); the "
+                                 f"stop is taken on lap {start}.")
+                    pit, stopped = start, True
+            if pit in red:
+                if compound == compounds[-1] and int(age) == ages[-1] + start - kept_first:
+                    notes.append(f"{who}: stint split on lap {start} during the red flag, on "
+                                 "the same tyres (same compound, tyre age carries on); not a "
+                                 "stop.")
+                    same_tyres.add(pit)
+                    prev = s
+                    continue
+                change = (f"{compounds[-1]} to {compound}" if compound != compounds[-1]
+                          else f"to another {compound} set")
+                notes.append(f"{who}: changed {change} during the red flag (in-lap {pit}); a "
+                             "tyre change while the race is stopped is free, so no pit loss "
+                             "is charged.")
+                stopped = True
             if not stopped and compound == compounds[-1]:
                 notes.append(f"{who}: stint split on lap {start} with no pit stop and the same "
                              "compound; treated as one stint.")
@@ -441,12 +515,18 @@ def real_strategy(race: Race, driver_number: int, laps: int | None = None,
                 notes.append(f"{who}: compound changes on lap {start} but no pit stop is "
                              f"recorded; treated as a stop on lap {pit}.")
             pit_laps.append(pit)
+            kept_first = start
         compounds.append(compound)
         ages.append(int(age))
         prev = s
 
     for lap in sorted(pit_rows - set(pit_laps)):
-        if lap < laps:
+        if lap in same_tyres:
+            continue
+        if lap < laps and lap in red:
+            notes.append(f"{who}: in the pit lane during the red flag (lap {lap}) and kept the "
+                         "same tyres; not a stop.")
+        elif lap < laps:
             notes.append(f"{who}: pit stop on lap {lap} with no tyre change in the stint data "
                          "(e.g. a penalty or repair); not simulated.")
     return Strategy(compounds, pit_laps, ages)
@@ -505,8 +585,9 @@ def estimate_pit_loss(race: Race, model: TyreModel, exclude_drivers=(),
                       start: RaceStart | None = None) -> PitLoss:
     """Median in-lap and out-lap time lost to a pit stop, from this race.
 
-    Uses every stop of every driver with a fitted pace, except stops whose in-
-    or out-lap ran under a safety car / VSC / red flag or was the restart lap
+    Uses every stop of every driver with a fitted pace, except tyre changes
+    during a red flag (free, ``red_flag_laps``), stops whose in- or out-lap
+    ran under a safety car / VSC / red flag or was the restart lap
     (``tyres.neutral_laps``), stops on lap 1, stops whose in- or out-lap has no
     time, and stops onto or off an unfitted compound.
 
@@ -532,12 +613,15 @@ def estimate_pit_loss(race: Race, model: TyreModel, exclude_drivers=(),
             continue
         times = _lap_times(race, d)
         near = neutral_laps(race, d)
+        red = red_flag_laps(race, d)
         stints = strategy.stints(completed_laps(race, d), start.lap)
         for k, pit in enumerate(strategy.pit_laps):
             c_in, start_in, _, age_in = stints[k]
             c_out, _, _, age_out = stints[k + 1]
             if pit == 1:
                 skip("in-lap is lap 1 (start)")
+            elif pit in red:
+                skip("tyre change during a red flag (free)")
             elif pit in near or pit + 1 in near:
                 skip("safety car / VSC nearby")
             elif pit not in times or pit + 1 not in times:
@@ -641,6 +725,11 @@ class Simulator:
     are estimated from the race (leaving out ``exclude_drivers``). ``start``
     is where the race is simulated from (default ``race_start(race)``: lap 1,
     or the restart lap when lap 1 was neutralised).
+
+    A red flag later in the race is part of the race, like a neutralised lap
+    1: a stop whose in-lap ran during it (``free_laps``) is a tyre change in
+    the pit lane while the race is stopped and costs nothing, for any
+    strategy. The stoppage itself is not simulated.
     """
 
     def __init__(self, race: Race, model: TyreModel, pit_loss: PitLoss | None = None,
@@ -652,6 +741,16 @@ class Simulator:
         self.pit_loss = pit_loss or estimate_pit_loss(race, model, exclude_drivers, self.start)
         self.start_loss = start_loss or estimate_start_loss(race, model, exclude_drivers,
                                                             self.start)
+        self._periods = _neutral_periods(race)[0]
+        self._free: dict[int, frozenset[int]] = {}
+
+    def free_laps(self, driver_number: int) -> frozenset[int]:
+        """In-laps on which a stop costs nothing for this driver: laps run
+        during a red flag after the race start lap (``red_flag_laps``)."""
+        if driver_number not in self._free:
+            laps = red_flag_laps(self.race, driver_number, self._periods)
+            self._free[driver_number] = frozenset(n for n in laps if n >= self.start.lap)
+        return self._free[driver_number]
 
     @property
     def start_lap(self) -> int:
@@ -679,6 +778,8 @@ class Simulator:
                           estimate. Keys that are not pit laps of this strategy
                           are ignored, so one mapping (e.g. every safety-car
                           lap) can serve every strategy.
+        A stop whose in-lap is in ``free_laps`` (a tyre change during a red
+        flag) costs nothing, whatever the override says.
         Raises ValueError for an unfitted driver or compound, or pit laps
         outside the race.
         """
@@ -698,8 +799,11 @@ class Simulator:
         share_in = pl.in_lap / pl.total if pl.total else 0.5
         in_loss: dict[int, float] = {}
         out_loss: dict[int, float] = {}
+        free = self.free_laps(driver_number)
         for pit in strategy.pit_laps:
-            if pit_loss_override and pit in pit_loss_override:
+            if pit in free:
+                a = b = 0.0
+            elif pit_loss_override and pit in pit_loss_override:
                 total = float(pit_loss_override[pit])
                 a, b = total * share_in, total * (1.0 - share_in)
             else:
@@ -1016,6 +1120,10 @@ def holdout(race: Race, min_first_stint_laps: int = MIN_FIRST_STINT_LAPS,
     lap time minus the model's tyre and progress terms), re-measure the pit
     and start losses from the other drivers, then predict from their first
     in-lap to the flag and compare with their real time over the same laps.
+    A tyre change during a red flag is free and does not end the first stint
+    here: the prediction starts at the first stop that costs time (the laps
+    before it may then be on two compounds; the model's offsets take care of
+    that).
     ``curvature=False`` fits every compound as a straight line (see
     ``tyres.CURVE_RULE``).
     """
@@ -1035,7 +1143,12 @@ def holdout(race: Race, min_first_stint_laps: int = MIN_FIRST_STINT_LAPS,
             strategy = real_strategy(race, d, laps, start=start)
             if not strategy.pit_laps:
                 raise ValueError("no pit stop, so nothing after the first stint")
-            first = strategy.pit_laps[0]
+            red = red_flag_laps(race, d)
+            paid = [p for p in strategy.pit_laps if p not in red]
+            if not paid:
+                raise ValueError("every stop was a tyre change during a red flag (free), so "
+                                 "nothing after the first stint")
+            first = paid[0]
             model = fit_tyre_model(race, exclude_drivers={d}, curvature=curvature)
             own = [row for row in clean if row["driver_number"] == d
                    and row["lap_number"] < first and row["compound"] in model.compounds]
@@ -1113,6 +1226,20 @@ def _start_lines(race: Race, sim: Simulator) -> list[str]:
     return lines
 
 
+def _red_flag_lines(race: Race, sim: Simulator, rows: Sequence[ReplayRow]) -> list[str]:
+    """What the simulator does with red flags after the race start lap."""
+    reds = [p for p in _neutral_periods(race)[0]
+            if p.kind == "RED" and p.start_lap >= sim.start.lap and p.start_lap < race.total_laps]
+    if not reds:
+        return []
+    which = ", ".join(_period_text(p.kind, p.start_lap, p.end_lap) for p in reds)
+    changed = sum(1 for r in rows for pit in r.strategy.pit_laps
+                  if pit in sim.free_laps(r.driver_number))
+    return [f"Red flag later in the race ({which}): a tyre change during it costs nothing "
+            f"({changed} in the replay below). The stoppage itself is not simulated: it is in "
+            "each real total, so read the green-lap error."]
+
+
 def _race_report(race: Race, model: TyreModel) -> str:
     sim = Simulator(race, model)
     pl, sl = sim.pit_loss, sim.start_loss
@@ -1134,6 +1261,7 @@ def _race_report(race: Race, model: TyreModel) -> str:
                  f"drivers: {sl.seconds:+.2f} s")
 
     rep = replay(race, model, sim)
+    lines += _red_flag_lines(race, sim, rep.rows)
     width = max([len(r.strategy.label()) for r in rep.rows] + [8])
     span = ("over the laps they completed." if not sim.start.restarted else
             f"from the restart on lap {sim.start.lap} to their last lap.")

@@ -18,12 +18,14 @@ Every candidate is costed exactly, with no sampling and no pruning by time.
 For a strategy on new tyres the simulator's total is a closed form:
 
     total = sum over laps n of (pace - fuel * n)  +  start loss
-          + stops * (in-lap loss + out-lap loss)
+          + paid stops * (in-lap loss + out-lap loss)
           + sum over stints of  L * offset[c] + deg[c] * (sum of the L ages)
                                 + deg2[c] * (sum of the L squared ages)
 
 with the stint's ages age0 .. age0 + L - 1 (sums in ``_age_sums``); deg2 is 0
-for a compound whose wear is a straight line.
+for a compound whose wear is a straight line. A stop is paid unless its
+in-lap ran during a red flag (``Simulator.free_laps``): a tyre change while
+the race is stopped costs nothing, so the search can find it too.
 
 The first line is the same for every strategy of one driver, so the ranking
 only depends on the pit stops and the stints. ``strategy_time`` gives that
@@ -286,6 +288,12 @@ def _stop_cost(sim: Simulator) -> float:
     return sim.pit_loss.in_lap + sim.pit_loss.out_lap
 
 
+def _paid_stops(sim: Simulator, driver_number: int, strategy: Strategy) -> int:
+    """Stops that cost time: all but tyre changes during a red flag."""
+    free = sim.free_laps(driver_number)
+    return sum(1 for p in strategy.pit_laps if p not in free)
+
+
 def strategy_time(sim: Simulator, driver_number: int, strategy: Strategy,
                   laps: int | None = None) -> float:
     """Closed-form total time, equal to ``sim.simulate(...).total_time`` (no
@@ -299,7 +307,8 @@ def strategy_time(sim: Simulator, driver_number: int, strategy: Strategy,
     strategy.check_laps(n, sim.start_lap)
     if driver_number not in model.driver_pace:
         raise ValueError(f"driver {driver_number} has no fitted pace in {model.race_name}")
-    total = _constant(sim, driver_number, n) + len(strategy.pit_laps) * _stop_cost(sim)
+    total = _constant(sim, driver_number, n) + \
+        _paid_stops(sim, driver_number, strategy) * _stop_cost(sim)
     for c, first, last, age0 in strategy.stints(n, sim.start_lap):
         if c not in model.compounds:
             raise ValueError(f"{c} was not fitted for {model.race_name}")
@@ -312,7 +321,8 @@ def strategy_time(sim: Simulator, driver_number: int, strategy: Strategy,
 class Breakdown:
     """``a`` minus ``b`` in seconds, split exactly into three parts.
 
-    pit  = (stops of a - stops of b) x pit loss per stop
+    pit  = (paid stops of a - paid stops of b) x pit loss per stop (a tyre
+           change during a red flag is free)
     wear = sum over laps of the tyre's wear at its age, a minus b
     pace = sum over laps of compound offset, a minus b
     pit + wear + pace = total; driver pace, race progress and start loss are
@@ -325,6 +335,7 @@ class Breakdown:
     total: float
     stops: tuple[int, int]                 # (a, b)
     laps_by_compound: tuple[dict, dict]    # (a, b): compound -> laps
+    free_stops: tuple[int, int] = (0, 0)   # (a, b): stops during a red flag, free
 
 
 def breakdown(sim: Simulator, driver_number: int, a: Strategy, b: Strategy,
@@ -349,10 +360,12 @@ def breakdown(sim: Simulator, driver_number: int, a: Strategy, b: Strategy,
             wear += fit.deg_per_lap * ages + fit.deg2 * squares
             pace += length * fit.offset
             per[c] = per.get(c, 0) + length
-        parts.append((len(s.pit_laps), wear, pace, per))
-    (sa, wa, pa, la), (sb, wb, pb, lb) = parts
-    pit = (sa - sb) * _stop_cost(sim)
-    return Breakdown(pit, wa - wb, pa - pb, pit + (wa - wb) + (pa - pb), (sa, sb), (la, lb))
+        parts.append((len(s.pit_laps), wear, pace, per,
+                      len(s.pit_laps) - _paid_stops(sim, driver_number, s)))
+    (sa, wa, pa, la, fa), (sb, wb, pb, lb, fb) = parts
+    pit = ((sa - fa) - (sb - fb)) * _stop_cost(sim)
+    return Breakdown(pit, wa - wb, pa - pb, pit + (wa - wb) + (pa - pb), (sa, sb), (la, lb),
+                     (fa, fb))
 
 
 # --------------------------------------------------------------------------
@@ -428,7 +441,9 @@ def _sort_key(var: float, stops: int, pits: tuple, seq: tuple) -> tuple:
 
 def _search(model: TyreModel, stop_cost: float, laps: int, compounds: Sequence[str],
             cap: Mapping[str, int], limits: Limits, keep: int | None,
-            window: float) -> _Search:
+            window: float, free: frozenset = frozenset()) -> _Search:
+    """``free``: in-laps (counted from 1 = the first lap simulated) on which a
+    stop costs nothing (a tyre change during a red flag)."""
     began = time.perf_counter()
     costs: dict[str, list[float]] = {}
     for c in compounds:
@@ -452,6 +467,12 @@ def _search(model: TyreModel, stop_cost: float, laps: int, compounds: Sequence[s
                 var = base
                 for t, length in zip(table, lengths):
                     var += t[length]
+                if free:
+                    lap = 0
+                    for length in lengths[:-1]:
+                        lap += length
+                        if lap in free:
+                            var -= stop_cost
                 rows.append((var, lengths))
             if not rows:
                 continue
@@ -489,7 +510,8 @@ def optimize(sim: Simulator, driver_number: int, limits: Limits = Limits(),
     ``sim.simulate(driver, strategy, laps=laps).total_time``.
 
     In this model driver pace only adds the same amount to every total, so
-    drivers with the same number of laps get the same ranking; ``_cache``
+    drivers with the same number of laps (and red flag laps) get the same
+    ranking; ``_cache``
     (a dict) lets a caller reuse one search for them.
     Raises ValueError for a driver without a fitted pace.
     """
@@ -507,14 +529,15 @@ def optimize(sim: Simulator, driver_number: int, limits: Limits = Limits(),
     cap = _cap_laps(caps)
     compounds = tuple(c for c in DRY_COMPOUNDS if c in model.compounds and cap.get(c, 0) > 0)
     stop_cost = _stop_cost(sim)
+    # The search works on stint lengths over the laps simulated; pit laps are
+    # shifted to the race's own lap numbers below.
+    free = frozenset(p - first + 1 for p in sim.free_laps(driver_number) if first <= p < n)
     key = (span, limits.max_stops, limits.min_stint, tuple(sorted(cap.items())), compounds,
-           keep, window, stop_cost)
+           keep, window, stop_cost, free)
     if _cache is not None and key in _cache:
         found = _cache[key]
     else:
-        # The search works on stint lengths over the laps simulated; pit laps
-        # are shifted to the race's own lap numbers below.
-        found = _search(model, stop_cost, span, compounds, cap, limits, keep, window)
+        found = _search(model, stop_cost, span, compounds, cap, limits, keep, window, free)
         if _cache is not None:
             _cache[key] = found
     const = _constant(sim, driver_number, n)
@@ -601,8 +624,12 @@ def _check_real(sim: Simulator, d: int, result: OptimizeResult) -> RealCheck:
     problems = limit_problems(real, result.laps, result.caps, result.limits, model.compounds,
                               sim.start_lap)
     neutral = neutral_laps(race, d)
+    free = sim.free_laps(d)
     for pit in real.pit_laps:
-        if pit in neutral or pit + 1 in neutral:
+        if pit in free:
+            notes.append(f"The real stop on lap {pit} was a tyre change during the red flag: "
+                         "free, for every strategy.")
+        elif pit in neutral or pit + 1 in neutral:
             notes.append(f"The real stop on lap {pit} came under (or next to) a safety car or "
                          "VSC, where a stop costs less; the model charges a full green-flag "
                          "stop.")
@@ -698,7 +725,7 @@ def explain(bd: Breakdown, winner: str = "it") -> str:
     """One or two plain sentences from a breakdown of winner minus other."""
     parts = []
     sa, sb = bd.stops
-    n = sa - sb
+    n = (sa - bd.free_stops[0]) - (sb - bd.free_stops[1])     # stops that cost time
     if n:
         word = _NUMBER_WORDS.get(abs(n), str(abs(n)))
         noun = "stop" if abs(n) == 1 else "stops"

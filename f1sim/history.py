@@ -525,17 +525,17 @@ MEASURED = {
     'years': (2023, 2024, 2025, 2026),
     'races': 93,
     'both': 22,          # races with a safety car and a VSC
-    'red': 8,           # races with a red flag
+    'red': 12,           # races with a red flag
     # races_with: races with at least one; per_race: count -> races;
     # lengths: laps -> periods with a trusted length; unsure: periods without;
     # lap1: periods starting on lap 1; starts: the rest by tenth of race distance
     'sc': {
         'races_with': 44,
-        'per_race': {0: 49, 1: 31, 2: 9, 3: 4},
-        'lengths': {2: 1, 3: 12, 4: 18, 5: 9, 6: 7, 7: 3, 8: 2},
+        'per_race': {0: 49, 1: 30, 2: 10, 3: 4},
+        'lengths': {2: 1, 3: 12, 4: 19, 5: 9, 6: 7, 7: 3, 8: 2},
         'unsure': 9,
         'lap1': 12,
-        'starts': (5, 7, 2, 8, 4, 6, 4, 4, 5, 4),
+        'starts': (5, 7, 2, 8, 4, 6, 4, 4, 6, 4),
     },
     'vsc': {
         'races_with': 43,

@@ -428,6 +428,12 @@ class Flags(unittest.TestCase):
 
 
 class Misc(unittest.TestCase):
+    def test_known_bad_labels_are_refused(self):
+        race = make_race(standard_plans())
+        race.session.update(year=2025, location="Spa-Francorchamps")
+        with self.assertRaisesRegex(ValueError, "labels the intermediate laps"):
+            fit_tyre_model(race)
+
     def test_parse_time(self):
         a = _parse_time("2024-06-30T14:20:23+00:00")
         self.assertEqual(_parse_time("2024-06-30T14:20:23Z"), a)

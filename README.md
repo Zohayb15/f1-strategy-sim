@@ -8,7 +8,7 @@ This project replays real Formula 1 races lap by lap and lets you test a differe
 
 ## Status
 
-Built: data loader, tyre model, race simulator, compare, optimizer, safety car risk (with odds measured from every race of 2023-2026), weather and a browser page. The dry tools leave out laps on wet tyres, and laps on dry tyres while rain falls; wet races have their own, rougher model (see [Wet races](#wet-races)). Track temperature is a what-if setting; how much it changes tyre wear is measured across 79 races, with a wide range (see [Weather](#weather)). Tyre wear is a straight line in tyre age, or a curve for a compound where the race's data shows one (see [Tyre wear shape](#tyre-wear-shape)). The tools are a clean-air, one-car model; `f1sim.traffic` races one car through the real field, with dirty air and passing measured from 81 races (see [Traffic](#traffic)).
+Built: data loader, tyre model, race simulator, compare, optimizer, safety car risk (with odds measured from every race of 2023-2026), weather and a browser page. The dry tools leave out laps on wet tyres, and laps on dry tyres while rain falls; wet races have their own, rougher model (see [Wet races](#wet-races)). Track temperature is a what-if setting; how much it changes tyre wear is measured across 82 races, with a wide range that includes 0 (see [Weather](#weather)). Tyre wear is a straight line in tyre age, or a curve for a compound where the race's data shows one (see [Tyre wear shape](#tyre-wear-shape)). The tools are a clean-air, one-car model; `f1sim.traffic` races one car through the real field, with dirty air and passing measured from 81 races (see [Traffic](#traffic)).
 
 ## Quick start
 
@@ -118,11 +118,11 @@ python -m f1sim.history
 
 ```
 Safety cars and VSCs measured from race control: 93 races, 2023-2026
-Safety car: in 44 of 93 races (47%); 61 in all, 0.66 per race
-  Per race (count: races): 0: 49, 1: 31, 2: 9, 3: 4
-  Length in laps (laps: periods): 2: 1, 3: 12, 4: 18, 5: 9, 6: 7, 7: 3, 8: 2; median 4; 52 periods
+Safety car: in 44 of 93 races (47%); 62 in all, 0.67 per race
+  Per race (count: races): 0: 49, 1: 30, 2: 10, 3: 4
+  Length in laps (laps: periods): 2: 1, 3: 12, 4: 19, 5: 9, 6: 7, 7: 3, 8: 2; median 4; 53 periods
   9 more with no length (a red flag inside, no end message, or deployed again)
-  Start on lap 1: 12 of 61 (20%). ...
+  Start on lap 1: 12 of 62 (19%). ...
 VSC: in 43 of 93 races (46%); 60 in all, 0.65 per race
 ...
 ```
@@ -135,28 +135,28 @@ One safety car in five starts on lap 1, so starts follow the measured spread rat
 python -m f1sim.weather 2024 Monza
 ```
 
-To try a hotter or cooler track, add `--track-temp` to `compare`, `optimize` or `risk`. Tyre wear then changes by +25.6 % per 10 C, measured across races (see [Weather](#weather)); `--wear-per-10c` sets your own value, and `--wear-per-10c 0` turns it off.
+To try a hotter or cooler track, add `--track-temp` to `compare`, `optimize` or `risk`. Tyre wear then changes by +18.9 % per 10 C, measured across races (with a range that includes 0) (see [Weather](#weather)); `--wear-per-10c` sets your own value, and `--wear-per-10c 0` turns it off.
 
 ```bash
 python -m f1sim.optimize 2024 Monza LEC --track-temp +10
 ```
 
 ```
-Weather what-if, your setting: track +10 C vs the real race (which ran 43.5-51.7 C). Tyre wear +25.6 % per 10 C, measured across 79 races (2023-2026), +-9.9 %, 95 % range +6 to +45 %; so all tyre wear x1.26. ...
-   1  MEDIUM 21 HARD                      1    4487.93    0.00      -  20-21
+Weather what-if, your setting: track +10 C vs the real race (which ran 43.5-51.7 C). Tyre wear +18.9 % per 10 C, measured across 82 races (2023-2026), +-10.3 %, 95 % range -1 to +39 %; so all tyre wear x1.19. ...
+   1  MEDIUM 21 HARD                      1    4485.75    0.00      -  20-21
 ...
-   3  MEDIUM 17 HARD 35 HARD              2    4497.21    9.29    1.8  12-21, 31-39
+   3  MEDIUM 16 HARD 34 HARD              2    4495.85   10.10    1.9  12-21, 30-39
 ```
 
-10 C hotter costs the best one-stop 8.3 s; the two-stop stays 9.3 s behind. With `--wear-per-10c 100` (wear twice as fast) the two-stop comes within 0.16 s.
+10 C hotter costs the best one-stop 6.1 s; the two-stop stays 10.1 s behind. With `--wear-per-10c 100` (wear twice as fast) the two-stop comes within 0.16 s.
 
-**Make the browser page**: one HTML file to try strategies, no internet needed. It has the same weather what-if as the commands: a track temperature change (your setting, 0 by default, so nothing changes) and the wear per 10 C (the measured +25.6 % by default, which you can change).
+**Make the browser page**: one HTML file to try strategies, no internet needed. It has the same weather what-if as the commands: a track temperature change (your setting, 0 by default, so nothing changes) and the wear per 10 C (the measured +18.9 % by default, which you can change).
 
 ```bash
 python -m f1sim.web 2024 Monza --html monza.html
 ```
 
-**Run the tests** (362, offline; one runs the page's JavaScript and is skipped without `node`):
+**Run the tests** (383, offline; one runs the page's JavaScript and is skipped without `node`):
 
 ```bash
 python -m unittest
@@ -195,11 +195,12 @@ Limits:
 - The numbers come from the same race: hindsight.
 - At Montreal, Melbourne and Monaco, OpenF1's stint data often starts the new tyre one lap before the pit stop. When the pit record and the pit-out lap agree, the stop is put on the pit record's lap (249 stops in 10 of the 93 races). This lowered the green-lap replay error at Melbourne 2024 from 13.0 to 9.5 s and at Monaco 2025 from 15.0 to 10.3 s; Melbourne 2026 went from 11.1 to 12.0 s.
 - Small differences are inside the model's error. The tools say "too close to call" when the +- includes zero.
-- Safety car and VSC chances, counts, lengths and start laps are measured from 93 races (2023-2026). Per circuit that is only 3 or 4 races, too few to tell tracks apart, so `--odds track` gives every circuit the all-races rate for now. Safety cars and VSCs are drawn independently (22 of the 93 races had both; independent draws give about 20). Periods with a red flag inside, or with a missing message, are counted, but their length is not used. Some 2026 race control logs miss messages (Monza 2026 has a safety car with no end message). The reaction rule is an assumption. The lap and stop costs are measured from three races (thin evidence); the VSC stop cost rests on six stops at one race.
+- Safety car and VSC chances, counts, lengths and start laps are measured from 93 races (2023-2026). Per circuit that is only 3 or 4 races, too few to tell tracks apart, so `--odds track` gives every circuit the all-races rate for now. Safety cars and VSCs are drawn independently (22 of the 93 races had both; independent draws give about 20). Periods with a red flag inside, or with a missing message, are counted, but their length is not used. 2026 race control logs mark a red flag only as "SESSION ABORTED" or "RED FLAG - RACE SUSPENDED", with no flag; these count as red flags (12 of the 93 races had one; 8 were found before). A safety car with a red flag inside and no end message ends with the red flag (Monza 2026). The reaction rule is an assumption. The lap and stop costs are measured from three races (thin evidence); the VSC stop cost rests on six stops at one race.
 - SOFT was not fitted at Monza or Spielberg 2024 (too few clean laps).
+- A compound run on clean laps only by drivers who ran no other fitted compound is not fitted: its pace cannot be told apart from theirs (Spa 2025: HARD). Spa 2025 then fits MEDIUM only, but OpenF1 labels the intermediate laps 2-12 as MEDIUM, so the dry tools are wrong there (replay error 231 s); use `f1sim.wet`. Melbourne 2023 has no pit records, so its stops are placed from the pit-out laps; every finisher ended on SOFT, which has 8 clean laps there and is not fitted, so nobody can be replayed.
 - Monza 2024 fits MEDIUM slower than HARD when new, which the tool flags.
-- When lap 1 ran under a red flag, safety car or VSC, the race is simulated and compared from the restart; the laps before it are left out, and tyre changes before it are not stops (free under a red flag). The safety car risk runs draw periods from the lap after the restart, with no lap 1 starts. A later red flag is not modelled: its stoppage is in the real total (read the green-lap error), and a tyre change during it is charged a full stop. Drivers who ran intermediates or wets cannot be simulated with these tools; `f1sim.wet` simulates them with a rougher model (see [Wet races](#wet-races)).
-- Track temperature: its effect on wear is measured across races, not inside one (+26 % per 10 C, 95 % range +6 to +45 %; only +19 % without 2026), and pace on new tyres is assumed not to change. The `sim` command does not take it.
+- When lap 1 ran under a red flag, safety car or VSC, the race is simulated and compared from the restart; the laps before it are left out, and tyre changes before it are not stops (free under a red flag). The safety car risk runs draw periods from the lap after the restart, with no lap 1 starts. A later red flag is not modelled: its stoppage is in the real total (read the green-lap error). A tyre change during it is free, as it was in the race, in `sim`, `optimize`, `compare`, `risk`, `traffic` and the page; a stint that OpenF1 splits at the red flag on the same tyres is not a stop. The logs do not say when racing resumed, so the red flag runs to the last of the 3 laps after the restart message whose field median is over 1.5 x the race median (`RESTART_SLOW`, `RESTART_WINDOW` in `f1sim/tyres.py`). The first lap after a standing restart is not modelled: at Monte Carlo 2026 it is 9 to 12 s slower in reality than in the model, most of that race's 10.0 s green-lap replay error. Drivers who ran intermediates or wets cannot be simulated with these tools; `f1sim.wet` simulates them with a rougher model (see [Wet races](#wet-races)).
+- Track temperature: its effect on wear is measured across races, not inside one (+19 % per 10 C, 95 % range -1 to +39 %, so not clearly above 0; only +12 % without 2026), and pace on new tyres is assumed not to change. The `sim` command does not take it.
 
 ## Wet races
 
@@ -265,23 +266,25 @@ Track temperature, inside one race: `python -m f1sim.weather 2024 Monza` refits 
 
 Track temperature, across races: the same circuit ran at different temperatures in different years (Montreal: 30 C in 2023, 50 C in 2025, 18 C in 2026). `python -m f1sim.weather --across` fits the tyre model on every race of 2023-2026, then fits each compound's degradation = circuit effect + year effect + compound effect + beta x the race's mean track temperature, weighted by 1 / stderr^2. The first run downloads every race (about 650 requests, 20 minutes); later runs use the cache.
 
-79 races are used. 14 are left out: 10 wet (more than 10 % of laps on wet tyres or in rain), and 4 the tyre model cannot fit (Melbourne 2023, Sao Paulo 2023, Spa 2025, Monza 2026). 23 circuits were raced in more than one year; only they tell beta anything. Every variant comes out positive:
+82 races are used. 11 are left out: 10 wet (more than 10 % of laps on wet tyres or in rain), and Spa 2025 (OpenF1 labels its intermediate laps as MEDIUM, so the dry tyre model refuses it). 24 circuits were raced in more than one year; only they tell beta anything.
 
 | Variant | Per 10 C hotter | 95 % range |
 |---|---|---|
-| s/lap: circuit + year + compound | +0.013 s/lap | +0.006 to +0.020 |
-| s/lap: no year effect | +0.011 s/lap | +0.005 to +0.018 |
-| s/lap: circuit x compound + year | +0.013 s/lap | +0.004 to +0.022 |
-| s/lap: unweighted | +0.013 s/lap | +0.003 to +0.024 |
-| s/lap: races with a fitted fuel term only | +0.012 s/lap | +0.005 to +0.019 |
-| s/lap: without 2026 (new cars) | +0.009 s/lap | +0.000 to +0.017 |
-| % of wear: circuit x compound + year | **+26 %** | +6 to +45 % |
-| % of wear: no year effect | +24 % | +4 to +43 % |
-| % of wear: without 2026 | +19 % | +0.5 to +38 % |
+| s/lap: circuit + year + compound | +0.010 s/lap | +0.003 to +0.016 |
+| s/lap: no year effect | +0.010 s/lap | +0.003 to +0.016 |
+| s/lap: circuit x compound + year | +0.010 s/lap | +0.001 to +0.018 |
+| s/lap: unweighted | +0.011 s/lap | +0.000 to +0.021 |
+| s/lap: races with a fitted fuel term only | +0.010 s/lap | +0.003 to +0.017 |
+| s/lap: without 2026 (new cars) | +0.006 s/lap | -0.004 to +0.015 |
+| % of wear: circuit x compound + year | **+19 %** | -1 to +39 % |
+| % of wear: no year effect | +20 % | +1 to +39 % |
+| % of wear: without 2026 | +12 % | -11 to +34 % |
 
-Leaving out one circuit at a time keeps the % figure between +20 % and +32 %; leaving out one year, between +19 % (no 2026) and +26 %. A hotter track wearing tyres faster is the expected direction, and the size holds across variants, so +25.6 % per 10 C (95 % range +6 to +45 %) is now the default of `--wear-per-10c`. `--track-temp` still defaults to 0, so nothing changes unless you ask. It scales every compound's wear by `1 + wear / 100 x change / 10` (both terms, for a curved compound); pace on new tyres, pit loss and start loss stay as measured. The across-races fit uses each race's straight-line degradation rates (no curves), so the +25.6 % stays one comparable number per race.
+Leaving out one circuit at a time keeps the % figure between +14 % and +24 %; leaving out one year, between +12 % (no 2026) and +25 % (no 2023). Every central value is positive, the expected direction, but the main % range now just includes 0, and without 2026 it is well inside. +18.9 % per 10 C (95 % range -1 to +39 %) is the default of `--wear-per-10c`. `--track-temp` still defaults to 0, so nothing changes unless you ask. It scales every compound's wear by `1 + wear / 100 x change / 10` (both terms, for a curved compound); pace on new tyres, pit loss and start loss stay as measured. The across-races fit uses each race's straight-line degradation rates (no curves), so the % stays one comparable number per race.
 
-How far to trust it: the range is wide, and without 2026 the lower end only just clears zero. The races scatter about three times more than their own standard errors say (chi-square per degree of freedom about 10), so the +- is widened to match, or clustered by circuit if that is larger. SOFT, MEDIUM and HARD are different Pirelli compounds at different circuits and years; cars change every year (2026 most); circuits get resurfaced; and each race's degradation depends on its fuel term. Year effects and circuit x compound effects soak up some of this, but not all. OpenF1 sometimes reports a track temperature of 0.0 (a missing reading); those are ignored.
+History of this number: the first fit (79 races) gave +25.6 % (+6 to +45 %). Fixing red flags (a tyre change during one is free, and 2026 logs mark them differently) changed several races' degradation rates and let more races into the fit; the re-run gives +18.9 %. That change was not made to move this number, but it did, which shows how loose it is.
+
+How far to trust it: the range is wide and includes 0, and without 2026 the effect is about half as big. The races scatter about three times more than their own standard errors say (chi-square per degree of freedom about 10), so the +- is widened to match, or clustered by circuit if that is larger. SOFT, MEDIUM and HARD are different Pirelli compounds at different circuits and years; cars change every year (2026 most); circuits get resurfaced; and each race's degradation depends on its fuel term. Year effects and circuit x compound effects soak up some of this, but not all. OpenF1 sometimes reports a track temperature of 0.0 (a missing reading); those are ignored.
 
 ## Tyre wear shape
 
@@ -294,7 +297,7 @@ Real tyres often lose more time per lap as they age. The tyre model can add a cu
 
 Otherwise the compound stays a straight line, and `python -m f1sim.tyres` says why. Only a quadratic was tried.
 
-Checked on every cached dry race of 2023-2026 with a holdout (93 races; 10 wet left out, and 6 where the tyre model or the holdout cannot run; 77 used): holdout error per lap with the straight line for every compound, then with the rule.
+Checked on every cached dry race of 2023-2026 with a holdout (93 races; 10 wet left out, and 6 where the tyre model or the holdout cannot run; 77 used): holdout error per lap with the straight line for every compound, then with the rule. Not re-run since the red flag changes of December 2026, which moved the holdout at some races and let more races fit.
 
 | | Straight line | With the rule |
 |---|---|---|
@@ -388,7 +391,7 @@ Limits:
 - The ghosts do not react to your car, except being held up behind it. They keep their real stops, so nobody covers your undercut. Their real laps already hold their real traffic.
 - Lapped cars do not block (blue flags), and lapping costs nothing.
 - Nobody races on a lap where either car is on an in- or out-lap. Your car can come out of the pits just behind a slower car and be held from the next lap.
-- Under a safety car, VSC or red flag (and the restart lap) your car runs at the field's median real lap time and nobody passes. A stop there still costs the green-flag pit loss.
+- Under a safety car, VSC or red flag (and the restart lap) your car runs at the field's median real lap time and nobody passes. A stop there still costs the green-flag pit loss, except during a red flag, where it is free.
 - The pass chance depends only on the pace gap and the circuit. DRS, tyre-age gaps, defending and team orders are not in it.
 - The traffic numbers for the race you simulate include that race (`--check` leaves it out). Monte Carlo and Madring fall back to the pooled passing curve.
 - `traffic` does not take the track temperature what-if.

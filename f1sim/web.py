@@ -142,8 +142,12 @@ def build_page_data(race: Race, model: TyreModel, sim: Simulator | None = None,
             notes.append(f"The real strategy fitted used tyres at a stop ({used}); yours fits "
                          "new ones.")
         neutral = neutral_laps(race, d)
+        free = sim.free_laps(d)
         for pit in real.pit_laps:
-            if pit in neutral or pit + 1 in neutral:
+            if pit in free:
+                notes.append(f"The real stop on lap {pit} was a tyre change during the red flag: "
+                             "free, for any strategy that stops on that lap.")
+            elif pit in neutral or pit + 1 in neutral:
                 notes.append(f"The real stop on lap {pit} came under (or next to) a safety car "
                              "or VSC, where a stop costs less; the simulation charges a full "
                              "green-flag stop.")
@@ -164,6 +168,8 @@ def build_page_data(race: Race, model: TyreModel, sim: Simulator | None = None,
             "real": _plain(real), "realTotal": real_total,
             "best": _plain(best.strategy) if best is not None else None,
             "notes": notes, "checks": checks,
+            # in-laps on which a stop costs nothing (a tyre change during a red flag)
+            "free": sorted(free),
         })
     pl = sim.pit_loss
     return {
@@ -330,8 +336,9 @@ _JS = r"""
     if (bad.length) throw new Error(bad[0]);
     var inLoss = {}, outLoss = {};
     for (var k = 0; k < pits.length; k++) {
-      inLoss[pits[k]] = D.pit.inLap;
-      outLoss[pits[k] + 1] = D.pit.outLap;
+      var free = (drv.free || []).indexOf(pits[k]) >= 0;   // tyre change during a red flag
+      inLoss[pits[k]] = free ? 0 : D.pit.inLap;
+      outLoss[pits[k] + 1] = free ? 0 : D.pit.outLap;
     }
     var pace = drv.pace, fuel = D.fuel, start = D.start;
     var rows = [], total = 0.0, stints = [];
