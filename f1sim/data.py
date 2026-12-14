@@ -206,6 +206,13 @@ def find_race(
                  or _fold(s["circuit_short_name"]) == wanted]
         if len(exact) == 1:
             return exact[0]
+        # "Spa" is inside "Spain": a match on the place itself beats one on
+        # the country.
+        by_place = [s for s in matches if any(
+            wanted in _fold(str(s.get(field, "")))
+            for field in ("location", "circuit_short_name"))]
+        if len(by_place) == 1:
+            return by_place[0]
         names = ", ".join(s["location"] for s in matches)
         raise LookupError(f"{place!r} matches more than one {year} race: {names}")
     return matches[0]

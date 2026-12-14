@@ -179,7 +179,7 @@ Weather what-if, your setting: track +10 C vs the real race (which ran 43.5-51.7
 python -m f1sim.web 2024 Monza --html monza.html
 ```
 
-**Run the tests** (444, offline; the ones that run the pages' JavaScript are skipped without `node`):
+**Run the tests** (445, offline; the ones that run the pages' JavaScript are skipped without `node`):
 
 ```bash
 python -m unittest

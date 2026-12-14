@@ -128,6 +128,18 @@ class DataLoaderTests(unittest.TestCase):
         self.assertEqual(find_race(2024, "Sao Paulo", client)["session_key"], 9636)
         self.assertEqual(find_race(2024, "são paulo", client)["session_key"], 9636)
 
+    def test_place_name_beats_country_name(self):
+        # "Spa" is inside "Spain"; the race at Spa is the one meant.
+        sessions = [
+            {"session_key": 1, "location": "Barcelona", "country_name": "Spain",
+             "circuit_short_name": "Catalunya", "is_cancelled": False},
+            {"session_key": 2, "location": "Spa-Francorchamps",
+             "country_name": "Belgium",
+             "circuit_short_name": "Spa-Francorchamps", "is_cancelled": False},
+        ]
+        fake = FakeOpenF1([(200, json.dumps(sessions).encode())])
+        self.assertEqual(find_race(2025, "Spa", self.client(fake))["session_key"], 2)
+
     def test_unknown_place_lists_races(self):
         with self.assertRaises(LookupError) as error:
             find_race(2024, "Narnia", self.client(FakeOpenF1()))
