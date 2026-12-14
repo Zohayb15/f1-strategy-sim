@@ -39,6 +39,7 @@ from f1sim.optimize import Limits, optimize, stint_caps
 from f1sim.sim import (Simulator, Strategy, _ascii, _by_position, span_lap_times, _not_classified,
                        _who, completed_laps, real_strategy)
 from f1sim.tyres import DRY_COMPOUNDS, MIN_DRIVER_LAPS, TyreModel, fit_tyre_model, neutral_laps
+from f1sim.web_traffic import TRAFFIC_JS, build_traffic_data, traffic_section
 from f1sim.weather import (MEASURED_WEAR_PCT, MEASURED_WEAR_RACES, MEASURED_WEAR_STDERR,
                            MEASURED_WEAR_YEARS, TEMP_DELTA_LIMIT, WEAR_PCT_LIMIT, Z95, summarize)
 
@@ -173,6 +174,13 @@ def build_page_data(race: Race, model: TyreModel, sim: Simulator | None = None,
             # [lap, seconds]: the restart loss after a red flag later in the race
             "restart": [[n, s] for n, s in sorted(sim.restart_extra(d).items())],
         })
+    traffic, traffic_note = None, ""
+    if drivers:
+        try:
+            traffic = build_traffic_data(race, model, drivers, sample_strategies, start.lap,
+                                         compounds)
+        except (ValueError, KeyError) as error:
+            traffic_note = str(error)
     pl = sim.pit_loss
     return {
         "race": model.race_name, "raceLaps": race.total_laps, "compounds": compounds,
@@ -188,6 +196,8 @@ def build_page_data(race: Race, model: TyreModel, sim: Simulator | None = None,
         "tolerance": CHECK_TOLERANCE, "drivers": drivers, "skipped": skipped,
         "warnings": list(model.warnings),
         "weather": _weather_data(race),
+        # the traffic view (f1sim.web_traffic): None, with the reason, if it cannot be built
+        "traffic": traffic, "trafficNote": traffic_note,
     }
 
 
@@ -250,7 +260,7 @@ td.flag { white-space: normal; color: var(--warn); }
 
 # The simulator below mirrors f1sim.sim.Simulator.simulate (no safety-car
 # hooks) operation for operation, so the totals match the Python ones.
-_JS = r"""
+_JS_BASE = r"""
 (function () {
   "use strict";
   var $ = function (id) { return document.getElementById(id); };
@@ -333,7 +343,7 @@ _JS = r"""
     return out;
   }
 
-  function simulate(drv, comps, pits, ages, laps, wear) {
+  function simulate(drv, comps, pits, ages, laps, wear, pace0) {
     var bad = problems(drv, comps, pits);
     if (bad.length) throw new Error(bad[0]);
     var inLoss = {}, outLoss = {};
@@ -342,7 +352,7 @@ _JS = r"""
       inLoss[pits[k]] = free ? 0 : D.pit.inLap;
       outLoss[pits[k] + 1] = free ? 0 : D.pit.outLap;
     }
-    var pace = drv.pace, fuel = D.fuel, start = D.start;
+    var pace = pace0 === undefined ? drv.pace : pace0, fuel = D.fuel, start = D.start;
     var restart = {};   // first racing lap after a red flag later in the race
     (drv.restart || []).forEach(function (x) { restart[x[0]] = x[1]; });
     var rows = [], total = 0.0, stints = [];
@@ -727,6 +737,7 @@ _JS = r"""
       inv.hidden = false;
       out.hidden = true;
       lastRun = null;
+      trHide();
       return;
     }
     inv.hidden = true;
@@ -790,6 +801,7 @@ _JS = r"""
 
     lastRun = {drv: drv, mine: mine, real: real, pits: pits, delta: delta};
     drawChart();
+    trChanged(drv, comps, pits, ages);
   }
 
   // ---- the running-gap chart (as compare._gap_chart)
@@ -871,8 +883,10 @@ _JS = r"""
     });
   }
 
+/*TRAFFIC*/
   // ---- start
   selfCheck();
+  trStart();
   var pick = $("driver");
   D.drivers.forEach(function (d) {
     var o = el("option", null, d.code + " " + d.name + (d.pos ? " (P" + d.pos + ")" : ""));
@@ -913,6 +927,9 @@ _JS = r"""
 })();
 """
 
+_JS = _JS_BASE.replace("/*TRAFFIC*/\n", TRAFFIC_JS)
+assert _JS != _JS_BASE
+
 
 def _csp_hash(text: str) -> str:
     return "'sha256-" + base64.b64encode(hashlib.sha256(text.encode("utf-8")).digest()).decode() + "'"
@@ -952,7 +969,9 @@ def render_page(data: dict) -> str:
     p.append("<div class=\"about\"><p><b>What this is.</b> A clean-air model fitted on this "
              "same race: each car runs alone, with no traffic, safety cars or rivals, and every "
              "stop costs the race's median pit loss. The numbers come from the race itself, in "
-             "hindsight. A difference of a few seconds is inside the model's error.</p>"
+             "hindsight. A difference of a few seconds is inside the model's error. The "
+             "\"In traffic\" part under the result is the exception: it puts the car back in the "
+             "field.</p>"
              "<p>Unofficial fan project, not associated with Formula 1, the FIA or any team. "
              "Race data from OpenF1 (openf1.org), licensed CC BY-NC-SA 4.0: for non-commercial "
              "use only. This page was made on your computer and loads nothing from the "
@@ -999,6 +1018,7 @@ def render_page(data: dict) -> str:
              f"<p class=\"note\">Times include the {'start' if first == 1 else 'restart'} "
              f"loss on lap {first} and the pit loss on in- "
              "and out-laps. Tyre age is in laps; 0 is a new set.</p>\n"
+             f"{traffic_section(data)}"
              "</div>\n</section>\n</div>\n")
     if data["warnings"] or pit["stops"] < 10:
         p.append("<h2>Tyre model notes</h2>\n<ul class=\"note\">\n")
@@ -1018,9 +1038,13 @@ def render_page(data: dict) -> str:
         p.append("<p class=\"note\">None: every classified driver is here.</p>\n")
     p.append("<footer>\n<p id=\"selfcheck\" class=\"check bad\">Self-check: not run (JavaScript "
              "is off or failed), so the numbers cannot be trusted.</p>\n"
+             "<p id=\"trafficcheck\" class=\"check bad\">Traffic self-check: not run "
+             "(JavaScript is off or failed), so the traffic numbers cannot be trusted.</p>\n"
              "<p class=\"note\">The self-check recomputes, on this page, totals that the Python "
              "simulator worked out for each driver (the real strategy, the model's best and a "
-             "random sample). The address bar holds a link to the strategy on screen, e.g. "
+             "random sample). The traffic self-check races a few strategies through the field "
+             "here and compares the places and times with Python's, run with the same seed. The "
+             "address bar holds a link to the strategy on screen, e.g. "
              "#driver=LEC&amp;s=M-20-H.</p>\n"
              "<p class=\"note\">Unofficial fan project. Data: OpenF1, CC BY-NC-SA 4.0 "
              "(non-commercial).</p>\n</footer>\n</main>\n")
@@ -1071,7 +1095,10 @@ def summary(data: dict) -> str:
     lines = [f"Strategy page: {data['race']}, {data['raceLaps']} laps",
              f"{len(data['drivers'])} drivers: "
              + (", ".join(d["code"] for d in data["drivers"]) or "none"),
-             f"{checks} self-check totals from the Python simulator"]
+             f"{checks} self-check totals from the Python simulator",
+             (f"traffic view: {len(data['traffic']['checks'])} self-check strategies, "
+              f"{data['traffic']['runs']} races each" if data.get("traffic")
+              else f"traffic view: not available ({data.get('trafficNote') or 'no drivers'})")]
     if data["skipped"]:
         lines.append("Left out:")
         lines += [f"  {_ascii(who)}: {_ascii(reason)}" for who, reason in data["skipped"]]
