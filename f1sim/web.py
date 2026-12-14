@@ -36,8 +36,8 @@ from pathlib import Path
 from f1sim.compare import _CSS, _esc
 from f1sim.data import OpenF1Error, Race, load_race
 from f1sim.optimize import Limits, optimize, stint_caps
-from f1sim.sim import (Simulator, Strategy, _ascii, _by_position, span_lap_times, _not_classified,
-                       _who, completed_laps, real_strategy)
+from f1sim.sim import (Simulator, Strategy, _ascii, _by_position, _compare, _neutral_periods,
+                       span_lap_times, _not_classified, _who, completed_laps, real_strategy)
 from f1sim.tyres import DRY_COMPOUNDS, MIN_DRIVER_LAPS, TyreModel, fit_tyre_model, neutral_laps
 from f1sim.web_traffic import TRAFFIC_JS, build_traffic_data, traffic_section
 from f1sim.weather import (MEASURED_WEAR_PCT, MEASURED_WEAR_RACES, MEASURED_WEAR_STDERR,
@@ -104,6 +104,9 @@ def build_page_data(race: Race, model: TyreModel, sim: Simulator | None = None,
     rng = random.Random(seed)
     cache: dict = {}
     drivers, skipped = [], []
+    # red flags after the race start: their stoppage is in the real race time, not in the simulation
+    red_flags = sum(1 for p in _neutral_periods(race)[0]
+                    if p.kind == "RED" and p.start_lap >= start.lap and p.end_time is not None)
     for r in _by_position(race):
         d = r["driver_number"]
         who = _who(race, d)
@@ -162,6 +165,14 @@ def build_page_data(race: Race, model: TyreModel, sim: Simulator | None = None,
         cases += sample_strategies(rng, laps, compounds, per_stops, start.lap)
         checks = [_plain(s) + [sim.simulate(d, s, laps=laps, keep_laps=False).total_time]
                   for s in cases]
+        green = None     # the real strategy's error on green laps only, which leaves the stoppage out
+        if red_flags:
+            try:
+                _, _, green_laps, green_error = _compare(
+                    race, d, sim.simulate(d, real, laps=laps), start.lap, laps, start)
+                green = [green_error, green_laps]
+            except ValueError:
+                pass
         info = race.driver(d) or {}
         drivers.append({
             "n": d, "code": who, "name": str(info.get("full_name") or ""),
@@ -173,6 +184,7 @@ def build_page_data(race: Race, model: TyreModel, sim: Simulator | None = None,
             "free": sorted(free),
             # [lap, seconds]: the restart loss after a red flag later in the race
             "restart": [[n, s] for n, s in sorted(sim.restart_extra(d).items())],
+            "green": green,
         })
     traffic, traffic_note = None, ""
     if drivers:
@@ -195,7 +207,7 @@ def build_page_data(race: Race, model: TyreModel, sim: Simulator | None = None,
         "minStint": limits.min_stint, "maxStops": EDIT_STOPS, "bestMaxStops": limits.max_stops,
         "tolerance": CHECK_TOLERANCE, "drivers": drivers, "skipped": skipped,
         "warnings": list(model.warnings),
-        "weather": _weather_data(race),
+        "weather": _weather_data(race), "redFlags": red_flags,
         # the traffic view (f1sim.web_traffic): None, with the reason, if it cannot be built
         "traffic": traffic, "trafficNote": traffic_note,
     }
@@ -778,7 +790,11 @@ _JS_BASE = r"""
       "Model vs reality for " + drv.code + ": the real strategy simulated minus the real race = " +
       signed(real.total - drv.realTotal, 2) + " s" + (wear === undefined ? "." :
       "; the simulation has your track temperature what-if and the real race did not, so this is not a " +
-      "check of the model.");
+      "check of the model.") + (D.redFlags && wear === undefined ? " A red flag stopped this race: the " +
+      "stoppage is in the real race time and is not simulated, so this difference is mostly the stoppage, " +
+      "not the model's error. Read the green-lap error instead: " + (drv.green ?
+      signed(drv.green[0], 2) + " s over " + plural(drv.green[1], "lap") + " (laps under a safety car, " +
+      "VSC or red flag, and the restart lap, left out)." : "not available, a real lap time is missing.") : "");
 
     var warn = $("warnings");
     clear(warn);

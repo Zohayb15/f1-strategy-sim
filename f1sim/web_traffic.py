@@ -455,7 +455,7 @@ TRAFFIC_JS = r"""
   }
 
   // make_plan: the stint table at free-air pace; a safety car lap runs at the field's median
-  function trPlan(F, drv, others, comps, pits, ages, laps, anchor, anchorTime, realStops) {
+  function trPlan(F, drv, others, comps, pits, ages, laps, anchor, anchorTime, realStops, stoppage) {
     var own = F.raws[drv.n], fpace = own.pace + own.shift;
     var result = simulate(drv, comps, pits, ages, laps, undefined, fpace);
     var rows = {}, neutral = new Set(own.neutral), free = {}, pace = {}, agesOut = {};
@@ -465,7 +465,9 @@ TRAFFIC_JS = r"""
       agesOut[n] = row.age;
       pace[n] = fpace + fit[0] + fit[1] * row.age + fit[2] * row.age * row.age - D.fuel * n;
       var t = row.time;
-      if (neutral.has(n)) {
+      if (has(stoppage, n)) {
+        t = row.time + stoppage[n];       // a red flag lap: the real stoppage, so gaps hold
+      } else if (neutral.has(n)) {
         var times = [];
         others.forEach(function (g) {
           if (g.cross[n] != null && g.cross[n - 1] != null && !g.pits.has(n)) times.push(g.cross[n] - g.cross[n - 1]);
@@ -555,9 +557,22 @@ TRAFFIC_JS = r"""
       return t;
     }
     var shift = upTo(mine.laps, function (n) { return n <= anchor; }) - upTo(base.laps, function (n) { return n <= anchor; });
-    var realPlan = trPlan(F, drv, others, drv.real[0], drv.real[1], drv.real[2], laps, anchor, own.cross[anchor], drv.real[1]);
-    var yourPlan = trPlan(F, drv, others, comps, pits, ages, laps, anchor, own.cross[anchor] + shift, drv.real[1]);
-    var cleanEnd = own.cross[anchor] + shift + upTo(mine.laps, function (n) { return n > anchor; });
+    // stoppage_times: on each lap run under a red flag, the real lap time minus the model's free-air lap
+    var realFree = simulate(drv, drv.real[0], drv.real[1], drv.real[2], laps, undefined, own.pace + own.shift);
+    var rows = {}, stoppage = {};
+    realFree.laps.forEach(function (r) { rows[r.lap] = r; });
+    (drv.free || []).forEach(function (n) {
+      if (has(rows, n) && own.cross[n] != null && own.cross[n - 1] != null) {
+        stoppage[n] = own.cross[n] - own.cross[n - 1] - rows[n].time;
+      }
+    });
+    var after = 0;
+    Object.keys(stoppage).map(Number).sort(function (a, b) { return a - b; }).forEach(function (n) {
+      if (n > anchor) after += stoppage[n];
+    });
+    var realPlan = trPlan(F, drv, others, drv.real[0], drv.real[1], drv.real[2], laps, anchor, own.cross[anchor], drv.real[1], stoppage);
+    var yourPlan = trPlan(F, drv, others, comps, pits, ages, laps, anchor, own.cross[anchor] + shift, drv.real[1], stoppage);
+    var cleanEnd = own.cross[anchor] + shift + upTo(mine.laps, function (n) { return n > anchor; }) + after;
     return {anchor: anchor, laps: laps, code: drv.code, cleanEnd: cleanEnd,
       cleanPos: trFinish(others, laps, cleanEnd, {}),
       real: trOutcome(F, others, realPlan, label(drv.real[0], drv.real[1]), TR.runs, TR.seed, own.cross),

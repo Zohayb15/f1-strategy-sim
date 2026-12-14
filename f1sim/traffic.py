@@ -1333,13 +1333,31 @@ def free_air_model(f: Field, model: TyreModel | None = None) -> TyreModel:
                                        for d, p in model.driver_pace.items()})
 
 
+def stoppage_times(f: Field, sim: Simulator, driver_number: int, real: Strategy,
+                   laps: int) -> dict[int, float]:
+    """Lap -> seconds the driver's real lap ran over the model's free-air lap for the
+    real strategy, on each lap run during a red flag (``Simulator.free_laps``): the
+    stoppage, from the real line crossings. The simulator does not run it (the ghosts
+    carry it in their real times), so a plan that skipped it would finish a whole
+    stoppage early. ``sim`` is the free-air simulator."""
+    cross = f.cross.get(driver_number, {})
+    rows = {r.lap_number: r for r in sim.simulate(driver_number, real, laps=laps).laps}
+    return {n: cross[n] - cross[n - 1] - rows[n].lap_time
+            for n in sorted(sim.free_laps(driver_number))
+            if n in rows and n in cross and n - 1 in cross}
+
+
 def make_plan(ghosts: GhostField, sim: Simulator, driver_number: int, strategy: Strategy,
               laps: int, anchor_lap: int, anchor_time: float,
-              real_stops: Iterable[int] = ()) -> UserPlan:
+              real_stops: Iterable[int] = (),
+              stoppage: Mapping[int, float] | None = None) -> UserPlan:
     """Your car's plan: ``sim`` (at free-air pace) from ``anchor_lap`` + 1 to
     ``laps``. On a safety car / VSC / red flag lap the car runs at the
     field's median real lap time (plus any pit loss) instead of its racing pace.
-    ``real_stops``: the driver's real in-laps (no ghost covers those again)."""
+    ``real_stops``: the driver's real in-laps (no ghost covers those again).
+    ``stoppage``: lap -> seconds of a red flag stoppage (``stoppage_times``), added to
+    that lap's model time, so the car is frozen with the field and the gaps hold as in
+    the real race; the restart loss comes with ``sim``."""
     if anchor_lap < sim.start_lap:
         raise ValueError(f"the anchor lap {anchor_lap} is before the race start lap "
                          f"{sim.start_lap}")
@@ -1354,7 +1372,9 @@ def make_plan(ghosts: GhostField, sim: Simulator, driver_number: int, strategy: 
         ages[n] = row.tyre_age
         pace[n] = sim.model.lap_time(driver_number, row.compound, row.tyre_age, n)
         t = row.lap_time
-        if n in neutral:
+        if stoppage and n in stoppage:
+            t = row.lap_time + stoppage[n]
+        elif n in neutral:
             slow = ghosts.field_lap(n)
             if slow is not None:
                 t = slow + (row.lap_time - pace[n])
@@ -1444,13 +1464,17 @@ def what_if(race: Race, model: TyreModel, driver_number: int, yours: Strategy,
     shift = sum(r.lap_time for r in mine.laps if r.lap_number <= anchor) - \
         sum(r.lap_time for r in base.laps if r.lap_number <= anchor)
     free = Simulator(race, free_air_model(f), pit_loss=std.pit_loss,
-                     start_loss=std.start_loss, start=std.start)
+                     start_loss=std.start_loss, start=std.start,
+                     restart_losses=std.restart_losses)
+    stoppage = stoppage_times(f, free, d, real, laps)
     ghosts = GhostField(f, params, exclude=d, covers=covers, blue_flags=blue_flags)
-    real_plan = make_plan(ghosts, free, d, real, laps, anchor, cross[anchor], real.pit_laps)
+    real_plan = make_plan(ghosts, free, d, real, laps, anchor, cross[anchor], real.pit_laps,
+                          stoppage)
     your_plan = make_plan(ghosts, free, d, yours, laps, anchor, cross[anchor] + shift,
-                          real.pit_laps)
+                          real.pit_laps, stoppage)
     clean_end = cross[anchor] + shift + sum(r.lap_time for r in mine.laps
-                                            if r.lap_number > anchor)
+                                            if r.lap_number > anchor) + \
+        sum(x for n, x in stoppage.items() if n > anchor)
     return WhatIf(race.name, ghosts.circuit, d, _who(race, d), laps, anchor,
                   run_plan(ghosts, real_plan, real, runs, seed),
                   run_plan(ghosts, your_plan, yours, runs, seed),
@@ -1528,12 +1552,15 @@ def _check_one(race: Race, f: Field, model: TyreModel, std: Simulator, d: int,
         raise ValueError(f"no line crossing for lap {anchor} or {laps}")
     ghosts = GhostField(f, params, exclude=d, covers=covers, blue_flags=blue_flags)
     free_sim = Simulator(race, free_air_model(f, model), pit_loss=std.pit_loss,
-                         start_loss=std.start_loss, start=std.start)
+                         start_loss=std.start_loss, start=std.start,
+                         restart_losses=std.restart_losses)
+    stoppage = stoppage_times(f, free_sim, d, strategy, laps)
     plan = make_plan(ghosts, free_sim, d, strategy, laps, anchor, cross[anchor],
-                     strategy.pit_laps)
+                     strategy.pit_laps, stoppage)
     out = run_plan(ghosts, plan, strategy, runs, seed)
     clean = std.simulate(d, strategy, laps=laps)
-    clean_end = cross[anchor] + sum(r.lap_time for r in clean.laps if r.lap_number > anchor)
+    clean_end = cross[anchor] + sum(r.lap_time for r in clean.laps if r.lap_number > anchor) + \
+        sum(x for n, x in stoppage.items() if n > anchor)
     real_end = cross[laps]
     real_pos = out.real_position
     return CheckRow(d, _who(race, d), mode, anchor, laps, real_pos, _official(race, d),
