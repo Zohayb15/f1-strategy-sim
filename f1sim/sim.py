@@ -38,6 +38,7 @@ import math
 import sys
 import time
 from dataclasses import dataclass, field, replace
+from functools import lru_cache
 from typing import Mapping, Sequence
 
 from f1sim.data import OpenF1Error, Race, load_race
@@ -367,6 +368,80 @@ def completed_laps(race: Race, driver_number: int) -> int:
     return max(numbers, default=0)
 
 
+def match_stops(starts: Sequence[int], pit_rows: set[int], out_laps: set[int],
+                carry: Sequence[bool] | None = None) -> list[int | None]:
+    """Pair each stint boundary with the lap of its pit stop.
+
+    ``starts`` are the start laps of the stints after the first. A stint that
+    starts on lap ``s`` follows a stop on lap ``s - 1`` (a pit record on that
+    lap, or the new stint's first lap is a pit-out lap). OpenF1 sometimes
+    starts the new tyre one lap early, on the in-lap: then the pit record is on
+    lap ``s`` and the pit-out lap is ``s + 1``.
+
+    ``carry[i]`` is True where the stint is the same compound with its tyre age
+    carrying on, so the tyres were not changed: a pass through the pit lane,
+    which needs no pit record of its own and may share one with its
+    neighbour. The boundaries that changed tyres get a pit record each, used
+    once: as many as can be paired, and among those as many exact readings as
+    possible. So a one-lap stint cannot take the pit record of the stint after
+    it, and two changes on consecutive laps with an early start each keep their
+    own. Returns the lap for each boundary, None where no pit record or
+    pit-out lap fits.
+    """
+    carry = [False] * len(starts) if carry is None else list(carry)
+    stops: list[int | None] = [None] * len(starts)
+
+    def options(s: int) -> list[tuple[int, bool]]:
+        found = []
+        if s - 1 in pit_rows or s in out_laps:
+            found.append((s - 1, True))
+        if s in pit_rows and (s + 1) in out_laps:
+            found.append((s, False))
+        return found
+
+    changes = [i for i in range(len(starts)) if not carry[i]]
+
+    @lru_cache(maxsize=None)
+    def best(k: int, last: int) -> tuple[tuple[int, int], tuple[int | None, ...]]:
+        # Best pairing of changes[k:], given the latest pit record already used.
+        if k == len(changes):
+            return (0, 0), ()
+        s = starts[changes[k]]
+        skip_score, skip_rest = best(k + 1, last)
+        top, plan = skip_score, (None,) + skip_rest
+        for lap, exact in options(s):
+            if lap == last:
+                continue
+            score, rest = best(k + 1, max(last, lap))
+            score = (score[0] + 1, score[1] + exact)
+            if score > top:
+                top, plan = score, (lap,) + rest
+        return top, plan
+
+    for i, lap in zip(changes, best(0, -1)[1]):
+        stops[i] = lap
+    for i in range(len(starts)):
+        if carry[i]:
+            found = options(starts[i])
+            stops[i] = found[0][0] if found else None
+    return stops
+
+
+def _carries_on(stints: Sequence[dict]) -> list[bool]:
+    """For each stint after the first: same compound as the one before, and
+    its tyre age is the earlier one's plus the laps between their starts."""
+    def key(st):
+        age = st.get("tyre_age_at_start")
+        return (str(st.get("compound") or "").strip().upper(),
+                0 if age is None else int(age), st["lap_start"])
+    out = []
+    for prev, cur in zip(stints, stints[1:]):
+        c0, a0, s0 = key(prev)
+        c1, a1, s1 = key(cur)
+        out.append(c1 == c0 and a1 == a0 + s1 - s0)
+    return out
+
+
 def real_strategy(race: Race, driver_number: int, laps: int | None = None,
                   notes: list[str] | None = None, start: RaceStart | None = None) -> Strategy:
     """The strategy the driver really ran, from the OpenF1 stints.
@@ -386,6 +461,12 @@ def real_strategy(race: Race, driver_number: int, laps: int | None = None,
     stopped: the simulator charges nothing for it. If the new stint is the
     same compound and its tyre age carries on from the old one, the tyres were
     not changed and it is not a stop at all.
+
+    Each stint change is paired with a pit record or pit-out lap by
+    ``match_stops`` (a record is used once). A stint that splits on the same
+    compound with the tyre age carrying on, on a lap under a safety car, VSC or
+    red flag, is a pass through the pit lane, not a stop. Two tyre changes that
+    land on one lap are refused (ValueError), not guessed.
 
     Messy data is handled where the fix is safe, and each fix is appended to
     ``notes`` if given: gaps between stints, a missing tyre age (taken as 0),
@@ -441,9 +522,13 @@ def real_strategy(race: Race, driver_number: int, laps: int | None = None,
     out_laps = {lap["lap_number"] for lap in race.laps_for(driver_number)
                 if lap.get("is_pit_out_lap")}
     red = red_flag_laps(race, driver_number)
+    neutral = neutral_laps(race, driver_number)
     no_pit_data = not race.pit
     used_outs: set[int] = set()
-    same_tyres: set[int] = set()    # red flag in-laps where the stint data splits, same tyres
+    same_tyres: set[int] = set()    # in-laps where the stint data splits, same tyres
+    matched = match_stops([s["lap_start"] for s in stints[1:]], pit_rows, out_laps,
+                          _carries_on(stints))
+    index = 0                       # position in ``stints`` of the stint being read
 
     compounds: list[str] = []
     pit_laps: list[int] = []
@@ -451,6 +536,7 @@ def real_strategy(race: Race, driver_number: int, laps: int | None = None,
     kept_first = first_lap     # the lap the last stint kept in the strategy starts on
     prev = None
     for s in stints:
+        index += 1
         start, end = s["lap_start"], s.get("lap_end")
         compound = str(s.get("compound") or "").strip().upper()
         if compound not in KNOWN_COMPOUNDS:
@@ -485,22 +571,27 @@ def real_strategy(race: Race, driver_number: int, laps: int | None = None,
                                      f"this race); the stop is taken on lap {outs[0] - 1}.")
                     pit = outs[0] - 1
             else:
-                stopped = pit in pit_rows or start in out_laps
-                if not stopped and start in pit_rows and (start + 1) in out_laps:
+                stopped = matched[index - 2] is not None
+                if stopped:
+                    pit = matched[index - 2]
+                if stopped and pit == start:
                     # The stint data starts the new tyre one lap early: the pit
                     # record and the pit-out lap agree the stop was a lap later.
                     notes.append(f"{who}: stint data starts the new tyre on lap {start}, but "
                                  f"the pit stop is on lap {start} (out-lap {start + 1}); the "
                                  f"stop is taken on lap {start}.")
-                    pit, stopped = start, True
+            same_set = compound == compounds[-1] and int(age) == ages[-1] + start - kept_first
+            if same_set and (pit in red or (stopped and pit in neutral)):
+                # A pass through the pit lane: same compound, tyre age carries on.
+                where = (" during the red flag" if pit in red
+                         else " under the safety car / VSC")
+                notes.append(f"{who}: stint split on lap {start}{where}, on the same tyres "
+                             "(same compound, tyre age carries on); a pass through the pit "
+                             "lane, not a stop.")
+                same_tyres.update({pit, start} & pit_rows)
+                prev = s
+                continue
             if pit in red:
-                if compound == compounds[-1] and int(age) == ages[-1] + start - kept_first:
-                    notes.append(f"{who}: stint split on lap {start} during the red flag, on "
-                                 "the same tyres (same compound, tyre age carries on); not a "
-                                 "stop.")
-                    same_tyres.add(pit)
-                    prev = s
-                    continue
                 change = (f"{compounds[-1]} to {compound}" if compound != compounds[-1]
                           else f"to another {compound} set")
                 notes.append(f"{who}: changed {change} during the red flag (in-lap {pit}); a "
@@ -521,6 +612,11 @@ def real_strategy(race: Race, driver_number: int, laps: int | None = None,
         ages.append(int(age))
         prev = s
 
+    for a, b in zip(pit_laps, pit_laps[1:]):
+        if b <= a:
+            raise ValueError(f"{who}: the stint data and pit records put two tyre changes on "
+                             f"lap {b} and cannot be told apart, so the strategy cannot be "
+                             "built")
     for lap in sorted(pit_rows - set(pit_laps)):
         if lap in same_tyres:
             continue

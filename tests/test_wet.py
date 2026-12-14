@@ -22,9 +22,10 @@ from f1sim.wet import (
     NotMeasuredError, Relation, WetModel, WetSimulator, _fit_relation, _stop_kind,
     borrow_green_pit_loss, estimate_wet_pit_loss, filled_on, find_wet_races, fit_wet_model,
     group_of, lazy_borrow, main,
-    neutral_stop_text, shift_switches, shift_table, switch_check, switches, tyre_changes,
-    wet_holdout, wet_replay, wet_tyre_laps,
+    neutral_stop_text, race_stints, shift_switches, shift_table, switch_check, switches,
+    tyre_changes, wet_holdout, wet_replay, wet_tyre_laps, _prepare, race_report,
 )
+from tests.test_redflag import mislabelled_race
 from tests.test_tyres import PIT_LOSS, make_race
 
 LAPS = 30
@@ -573,6 +574,47 @@ class CommandLine(unittest.TestCase):
             with self.subTest(argv=argv):
                 code, _ = self.run_main(argv)
                 self.assertEqual(code, 2)
+
+
+class MislabelledIntersAreRelabelled(unittest.TestCase):
+    """Spa 2025: OpenF1 labels laps 2-12 MEDIUM though the cars are on inters.
+    ``mislabelled_race`` (tests.test_redflag) is that race; the wet tools read
+    the same relabelled stints as the dry ones (``tyres.stints_for``)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.race = mislabelled_race()
+        cls.rows = _prepare(cls.race)
+        cls.model = fit_wet_model(cls.race, rows=cls.rows)
+
+    def test_stints_and_wet_laps(self):
+        self.assertEqual(wet_tyre_laps(self.race.stints), 10)    # OpenF1's lap 1 only
+        self.assertEqual(wet_tyre_laps(race_stints(self.race)), 120)   # 10 cars x laps 1-12
+        self.assertEqual(self.race.stints_for(1)[1]["compound"], "MEDIUM")   # race unchanged
+        self.assertEqual({s["compound"] for s in race_stints(self.race)
+                          if s["lap_start"] == 2 and s["driver_number"] == 1}, {INTER})
+
+    def test_laps_are_inters_not_slicks(self):
+        groups = {r.lap: r.group for r in self.rows if r.driver == 1}
+        self.assertEqual({groups[n] for n in range(1, 13)}, {INTER})
+        self.assertEqual(groups[13], SLICK)
+
+    def test_condition_is_measured_on_inters(self):
+        for n in range(3, 12):
+            self.assertEqual(set(self.model.condition[n]), {INTER}, msg=n)
+            self.assertEqual(self.model.cars[n][INTER], 10)
+
+    def test_replay_runs_instead_of_refusing_every_driver(self):
+        sim = WetSimulator(self.race, self.model, rows=self.rows, borrow=lazy_borrow(self.race))
+        rows, skipped = wet_replay(self.race, sim)
+        self.assertEqual(len(rows), 10)
+        self.assertEqual(skipped, [])
+        self.assertEqual(rows[0].strategy.compounds[0], INTER)
+
+    def test_report_counts_the_relabelled_laps(self):
+        text = race_report(self.race)
+        self.assertIn("120 laps on inters or wets", text)
+        self.assertNotIn("no lap with INTERMEDIATE", text)
 
 
 if __name__ == "__main__":
