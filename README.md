@@ -4,7 +4,7 @@ What if a team had pitted five laps later? Picked hard tyres instead of mediums?
 
 This project replays real Formula 1 races lap by lap and lets you test a different strategy against what actually happened.
 
-> **Status:** early work in progress. Nothing below is built yet; this is the plan.
+> **Status:** early work in progress. The data loader works; the simulator is next.
 
 ## What it will do
 
@@ -35,6 +35,8 @@ All race data comes from [OpenF1](https://openf1.org), a free, open API. Histori
 | OpenF1 endpoint | Used for |
 |---|---|
 | `sessions` | Finding a race |
+| `drivers` | Driver names and teams |
+| `session_result` | Official finishing order |
 | `laps` | Lap times, pit-out laps |
 | `stints` | Tyre compound, first and last lap, tyre age |
 | `pit` | Time lost in the pit lane |
@@ -47,20 +49,50 @@ OpenF1 data is licensed [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/b
 
 ## Getting started
 
-Requires Python 3.10 or newer.
+Requires Python 3.10 or newer. No other packages are needed yet.
 
 ```bash
-git clone <this repo>
+git clone https://github.com/Zohayb15/f1-strategy-sim.git
 cd f1-strategy-sim
+python -m f1sim.data 2024 Monza
 ```
 
-Setup steps will be added as the first pieces are built.
+```
+Monza 2024 (session 9590), 53 laps
+20 drivers, 1009 laps, 50 stints, 30 pit stops, 133 weather readings
+  P1 Charles LECLERC: MEDIUM > HARD
+  P2 Oscar PIASTRI: MEDIUM > HARD > HARD
+  P3 Lando NORRIS: MEDIUM > HARD > HARD
+Safety car / VSC: none
+```
+
+The first load of a race takes about 15 seconds (8 requests, spaced out for the rate limit). After that it reads from `data/` instantly.
+
+In Python:
+
+```python
+from f1sim.data import load_race
+
+race = load_race(2024, "Monza")   # place = location, country or circuit name
+race.laps_for(16)                 # one driver's laps, in order
+race.stints_for(16)               # tyre compounds and the laps they ran
+race.pits_for(16)                 # pit stops and time in the pit lane
+race.safety_car_laps()            # (lap, message) for safety cars and VSCs
+```
+
+Run the tests (offline, no internet needed):
+
+```bash
+python -m unittest
+```
 
 ## Project layout
 
 ```
 f1-strategy-sim/
-├── f1sim/        # the simulator package
+├── f1sim/
+│   └── data.py   # OpenF1 loader: cache, rate limit, retries
+├── tests/        # offline tests
 ├── data/         # local cache of downloaded race data (not committed)
 ├── README.md
 └── LICENSE
