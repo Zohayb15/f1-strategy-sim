@@ -8,7 +8,7 @@ This project replays real Formula 1 races lap by lap and lets you test a differe
 
 ## Status
 
-Built: data loader, tyre model, race simulator, compare, optimizer, safety car risk (with odds measured from every race of 2023-2026), weather and a browser page. The dry tools leave out laps on wet tyres, and laps on dry tyres while rain falls; wet races have their own, rougher model (see [Wet races](#wet-races)). Track temperature is a what-if setting; how much it changes tyre wear is measured across 82 races, with a wide range that includes 0 (see [Weather](#weather)). Tyre wear is a straight line in tyre age, or a curve for a compound where the race's data shows one (see [Tyre wear shape](#tyre-wear-shape)). The tools are a clean-air, one-car model; `f1sim.traffic` races one car through the real field, with dirty air and passing measured from 81 races (see [Traffic](#traffic)).
+Built: data loader, tyre model, race simulator, compare, optimizer, safety car risk (with odds measured from every race of 2023-2026), weather and a browser page. The dry tools leave out laps on wet tyres, and laps on dry tyres while rain falls; wet races have their own, rougher model (see [Wet races](#wet-races)). Track temperature is a what-if setting; how much it changes tyre wear is measured across 82 races, with a wide range that includes 0 (see [Weather](#weather)). Tyre wear is a straight line in tyre age, or a curve for a compound where the race's data shows one (see [Tyre wear shape](#tyre-wear-shape)). The tools are a clean-air, one-car model; `f1sim.traffic` races one car through the real field, with dirty air and passing measured from 82 races (see [Traffic](#traffic)).
 
 ## Quick start
 
@@ -352,37 +352,37 @@ Your stops, where you rejoin (end of the out-lap):
 
 The other cars are "ghosts": they run their real race at their real line-crossing times, with their real stops. Your car follows the driver's real race up to the lap before the two strategies first differ, then runs the tyre model at its free-air pace. It loses the dirty-air time on a lap it starts within 1 s of a car. When it catches a car, it gets by with the measured chance for its pace advantage; otherwise it is held 0.67 s behind. A ghost that catches your car is held the same way and keeps the time it lost. Passes are random, so each strategy is run 200 times (`--runs`, `--seed`), giving a spread of finishing places.
 
-**Measured** with `python -m f1sim.traffic --measure` on 81 dry races of 2023-2026 (10 wet and 2 with no tyre fit left out). The gaps come from the lap start times OpenF1 already gives (the moment each car crosses the line), so nothing more is downloaded. The rules (`RULES` in `f1sim/traffic.py`) were set before any number was looked at. The gap is to the car ahead on the same lap at the start of the lap. Lap times are tyre model residuals, so tyre age, fuel and driver pace are taken out.
+**Measured** with `python -m f1sim.traffic --measure` on 82 dry races of 2023-2026 (10 wet left out, and Spa 2025, which the dry tyre model refuses). The gaps come from the lap start times OpenF1 already gives (the moment each car crosses the line), so nothing more is downloaded. The rules (`RULES` in `f1sim/traffic.py`) were set before any number was looked at. The gap is to the car ahead on the same lap at the start of the lap. Lap times are tyre model residuals, so tyre age, fuel and driver pace are taken out.
 
 | Gap at the start of the lap | Laps | Slower than free air (car ahead at least as fast) |
 |---|---|---|
-| 0-0.5 s | 1,438 | +0.43 s |
-| 0.5-1 s | 5,820 | +0.07 s |
-| 1-1.5 s | 4,327 | +0.02 s |
-| 1.5-3 s | 8,969 | about 0 |
+| 0-0.5 s | 1,495 | +0.44 s |
+| 0.5-1 s | 5,951 | +0.07 s |
+| 1-1.5 s | 4,438 | +0.01 s |
+| 1.5-3 s | 9,126 | about 0 |
 
-- Dirty air: **+0.145 s a lap** started within 1 s (+- 0.029, mean over 81 races). Only laps where the car ahead is predicted to be at least as fast count, so being held up is not mixed in. Free air is a gap of 3 s or more, or leading.
-- A held-up car keeps a median of **0.67 s** behind at the line (7,778 laps).
-- Passing: 2,229 passes in 17,075 chances (a green lap started within 1 s behind a car on the same lap, neither car pitting). The chance a lap is a logistic curve in the free-air pace advantage. Pooled, it is an even chance at **1.80 s/lap** faster; 18 % at 0.5-1 s/lap, 35 % at 1-1.5 s/lap. A circuit with 20 or more passes gets its own level: from 1.17 s/lap (Las Vegas) and 1.35 (Catalunya) to 2.04 (Hungaroring), 2.10 (Zandvoort) and 2.64 (Singapore).
-- The curve is too low at 1.5-2 s/lap (63 % of cars got by; the curve says 48 %) and too high above 2 s/lap (57 % against 69 %; above 3 s/lap, 33 % of 77 against 91 %).
-- Monte Carlo had 9 passes in 963 chances. That is under the 20-pass rule, so it uses the pooled curve, which makes passing there far too easy. Madring (one race, 10 passes) is the same.
+- Dirty air: **+0.146 s a lap** started within 1 s (+- 0.031, mean over 82 races). Only laps where the car ahead is predicted to be at least as fast count, so being held up is not mixed in. Free air is a gap of 3 s or more, or leading.
+- A held-up car keeps a median of **0.66 s** behind at the line (7,900 laps).
+- Passing: 2,299 passes in 17,449 chances (a green lap started within 1 s behind a car on the same lap, neither car pitting). The chance a lap is a logistic curve in the free-air pace advantage. Pooled, it is an even chance at **1.80 s/lap** faster; 18 % at 0.5-1 s/lap, 31 % at 1-1.5 s/lap. A circuit with 20 or more passes gets its own level: from 1.19 s/lap (Las Vegas) and 1.36 (Catalunya) to 2.05 (Hungaroring), 2.12 (Zandvoort) and 2.65 (Singapore).
+- The curve is too low at 1.5-2 s/lap (64 % of cars got by; the curve says 47 %) and too high above 2 s/lap (58 % against 68 %; above 3 s/lap, 31 % of 83 against 91 %).
+- Monte Carlo had 13 passes in 1,007 chances. That is under the 20-pass rule, so it uses the pooled curve, which makes passing there far too easy. Madring (one race, 10 passes) is the same.
 
-**Checked** with `python -m f1sim.traffic 2024 Monza --check`: every classified driver's real strategy, raced through the field. The traffic numbers are measured again without that race (80 races). "Real" is the order at the line among classified cars; the official order differs where a penalty was added. Each car starts from its real crossing. Replay starts at the end of lap 1, with the tyre model fitted on the race. Holdout starts before the first in-lap, with the tyre model refitted without the driver and pace from the first stint, as in the README's holdout. The traffic model's place is its most likely one over 200 runs.
+**Checked** with `python -m f1sim.traffic 2024 Monza --check`: every classified driver's real strategy, raced through the field. The traffic numbers are measured again without that race (81 races). "Real" is the order at the line among classified cars; the official order differs where a penalty was added. Each car starts from its real crossing. Replay starts at the end of lap 1, with the tyre model fitted on the race. Holdout starts before the first in-lap, with the tyre model refitted without the driver and pace from the first stint, as in the README's holdout. The traffic model's place is its most likely one over 200 runs.
 
 | Race | Mode | Exact place, clean / traffic | Within 1 place | Time error, clean / traffic | Mean signed, clean / traffic |
 |---|---|---|---|---|---|
-| Monza 2024 | replay | 15 / 8 of 18 | 17 / 15 | 4.6 / 7.5 s | -4.1 / +2.5 s |
-| Monza 2024 | holdout | 9 / 8 of 17 | 15 / 14 | 9.3 / 9.6 s | -5.6 / +2.5 s |
-| Barcelona 2024 | replay | 12 / 12 of 20 | 17 / 17 | 6.0 / 6.7 s | -5.1 / +4.7 s |
-| Barcelona 2024 | holdout | 11 / 10 of 20 | 16 / 14 | 11.6 / 13.1 s | -0.0 / +1.5 s |
-| Budapest 2024 | replay | 11 / 10 of 19 | 18 / 15 | 5.3 / 8.6 s | -5.1 / -1.3 s |
-| Budapest 2024 | holdout | 5 / 5 of 15 | 9 / 8 | 25.6 / 25.1 s | -0.0 / +3.2 s |
-| Zandvoort 2024 | replay | 15 / 10 of 20 | 18 / 17 | 6.3 / 8.9 s | -6.1 / +7.6 s |
-| Zandvoort 2024 | holdout | 14 / 12 of 20 | 17 / 19 | 11.5 / 13.7 s | -4.2 / +3.9 s |
-| All four | replay | 53 / 40 of 77 | 70 / 64 | | |
-| All four | holdout | 39 / 35 of 72 | 57 / 55 | | |
+| Monza 2024 | replay | 15 / 11 of 18 | 17 / 16 | 4.6 / 6.8 s | -4.1 / +1.4 s |
+| Monza 2024 | holdout | 9 / 9 of 17 | 15 / 14 | 9.3 / 9.1 s | -5.6 / +1.3 s |
+| Barcelona 2024 | replay | 12 / 13 of 20 | 17 / 17 | 6.0 / 6.5 s | -5.1 / +4.5 s |
+| Barcelona 2024 | holdout | 11 / 10 of 20 | 16 / 14 | 11.6 / 13.2 s | -0.0 / +1.6 s |
+| Budapest 2024 | replay | 11 / 11 of 19 | 18 / 15 | 5.3 / 8.4 s | -5.1 / -1.0 s |
+| Budapest 2024 | holdout | 5 / 5 of 15 | 9 / 8 | 25.6 / 25.0 s | -0.0 / +3.1 s |
+| Zandvoort 2024 | replay | 15 / 8 of 20 | 18 / 17 | 6.3 / 9.0 s | -6.1 / +7.7 s |
+| Zandvoort 2024 | holdout | 14 / 11 of 20 | 17 / 18 | 11.5 / 13.7 s | -4.2 / +3.9 s |
+| All four | replay | 53 / 43 of 77 | 70 / 65 | | |
+| All four | holdout | 39 / 35 of 72 | 57 / 54 | | |
 
-Time error is the mean absolute error of the finishing time. On these races the traffic model does **not** place drivers better than the clean-air model, and its time error is larger in 7 of 8 rows. What it does change is the sign of the error. In replay the clean-air model finishes 4 to 6 s too early; with traffic it finishes 1.3 s early at Budapest and 2.5 to 7.6 s late at the other three, so it mostly charges a little too much for traffic. Free-air pace with no traffic at all (also printed by `--check`) places the fewest drivers exactly: 37 of 77 in replay and 29 of 72 in holdout. The output says so, and it is best read as a guide to traffic and rejoin places, not a forecast. Part of the clean-air model's edge in replay is hindsight: its pace is fitted on each driver's own race, traffic included.
+Time error is the mean absolute error of the finishing time. On these races the traffic model does **not** place drivers better than the clean-air model, and its time error is larger in 6 of 8 rows. What it does change is the sign of the error. In replay the clean-air model finishes 4 to 6 s too early; with traffic it finishes 1.0 s early at Budapest and 1.4 to 7.7 s late at the other three, so it mostly charges a little too much for traffic. Free-air pace with no traffic at all (also printed by `--check`) places the fewest drivers exactly: 37 of 77 in replay and 29 of 72 in holdout. The output says so, and it is best read as a guide to traffic and rejoin places, not a forecast. (Re-run after the red flag fix; before it, traffic placed 40 of 77 and 35 of 72 exactly.) Part of the clean-air model's edge in replay is hindsight: its pace is fitted on each driver's own race, traffic included.
 
 Free-air pace and dirty air are means of the residuals. A first run used medians, which made free air look about 0.1 s a lap too fast (lap times are skewed by a few slow laps, and the model's pace is a least-squares mean). That was a mismatch, not a tuning choice, and it was fixed before the table above. With medians the traffic model placed 38 of 77 exactly in replay; the conclusion was the same.
 
@@ -409,7 +409,7 @@ Limits:
 | Safety car odds | Measures how often, how many, how long and where, from 93 races. |
 | Weather | Leaves out rain laps; reports temperatures; a track temperature what-if (your setting) with wear measured across races. |
 | Wet races | Track condition lap by lap per tyre type; when to switch to inters and back. |
-| Traffic | Dirty air and passing measured from 81 races; races one car through the real field. |
+| Traffic | Dirty air and passing measured from 82 races; races one car through the real field. |
 | Web page | One local page to try strategies in the browser. |
 
 The model: lap time = driver pace + compound offset + degradation x tyre age (+ curvature x tyre age^2, for a compound that passes the curve rule) - race progress x lap number, plus a start loss on lap 1 (or on the restart lap, when lap 1 was neutralised) and a measured pit loss per stop.
