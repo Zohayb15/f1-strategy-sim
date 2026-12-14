@@ -43,6 +43,7 @@ from f1sim.sim import (PitLoss, SimResult, Simulator, Strategy, _ascii, _lap_tim
                        _not_classified, _who, completed_laps, find_driver, real_strategy,
                        replay)
 from f1sim.tyres import DRY_COMPOUNDS, MIN_DRIVER_LAPS, TyreModel, fit_tyre_model, neutral_laps
+from f1sim.weather import add_temperature_args, apply_temperature_args
 
 # --------------------------------------------------------------------------
 # Strategy text
@@ -273,6 +274,7 @@ class Report:
     position: Position | None
     notes: list[str] = field(default_factory=list)
     model_warnings: list[str] = field(default_factory=list)
+    weather_adjusted: bool = False   # assumed track temperature change in use
 
     @property
     def delta(self) -> float | None:
@@ -434,7 +436,8 @@ def build_report(race: Race, model: TyreModel, driver: str | int, strategy_text:
     info = race.driver(d) or {}
     return Report(model.race_name, d, who, str(info.get("full_name") or ""), laps,
                   race.total_laps, real_total, real, yours, your_result, comparison, fallback,
-                  replay_median, sim.pit_loss, rows, position, notes, list(model.warnings))
+                  replay_median, sim.pit_loss, rows, position, notes, list(model.warnings),
+                  model.adjusted)
 
 
 # --------------------------------------------------------------------------
@@ -494,6 +497,9 @@ def model_vs_reality(rep: Report) -> str | None:
     if neutral:
         text += (f"; {green:+.2f} s of it on green laps, the rest on {neutral} safety car / VSC "
                  "laps, which the simulation does not have")
+    if rep.weather_adjusted:
+        text += ("; the simulation has the assumed weather and the real race did not, so this "
+                 "is not a check of the model")
     return text + "."
 
 
@@ -1028,6 +1034,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--summary", action="store_true", help="leave out the lap-by-lap table")
     parser.add_argument("--html", metavar="PATH", help="also write a page with charts here")
     parser.add_argument("--force", action="store_true", help="let --html overwrite a file")
+    add_temperature_args(parser)
     try:
         args = parser.parse_args(sys.argv[1:] if argv is None else argv)
     except SystemExit as stop:
@@ -1038,7 +1045,9 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     try:
         race = load_race(args.year, args.place)
-        model = fit_tyre_model(race)
+        model, weather_notes = apply_temperature_args(race, fit_tyre_model(race), args)
+        for line in weather_notes:
+            print(_ascii(line) + "\n")
         rep = build_report(race, model, args.driver, " ".join(args.strategy))
         print(format_report(rep, summary=args.summary))
         if args.html:

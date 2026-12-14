@@ -282,7 +282,11 @@ def estimate_pit_loss(race: Race, model: TyreModel, exclude_drivers=()) -> PitLo
     or out-lap ran under a safety car / VSC / red flag or was the restart lap
     (``tyres.neutral_laps``), stops on lap 1, stops whose in- or out-lap has no
     time, and stops onto or off an unfitted compound.
+
+    Always measured against the model as fitted (``model.unadjusted()``), so an
+    assumed temperature change does not move the pit loss.
     """
+    model = model.unadjusted()
     held = set(exclude_drivers)
     ins: list[float] = []
     outs: list[float] = []
@@ -329,8 +333,10 @@ def estimate_start_loss(race: Race, model: TyreModel, exclude_drivers=()) -> Sta
     """Median over drivers of real lap 1 minus model lap 1.
 
     Leaves out drivers with no lap 1 time, who pitted on lap 1, whose lap 1 was
-    neutralised, or who started on an unfitted compound.
+    neutralised, or who started on an unfitted compound. Measured against the
+    model as fitted (``model.unadjusted()``).
     """
+    model = model.unadjusted()
     if 1 in sc_laps(race):
         raise ValueError(f"{race.name}: lap 1 ran under a safety car / VSC / red flag; "
                          "no standing-start loss can be measured")

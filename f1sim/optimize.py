@@ -59,6 +59,7 @@ from f1sim.sim import (Simulator, Strategy, _ascii, _by_position, _not_classifie
                        completed_laps, find_driver, real_strategy)
 from f1sim.tyres import (DRY_COMPOUNDS, MIN_DRIVER_LAPS, TyreModel, clean_laps, fit_tyre_model,
                          neutral_laps)
+from f1sim.weather import add_temperature_args, apply_temperature_args
 
 MAX_STOPS = 3          # the most stops the search allows (runtime grows ~ laps^stops)
 TIE = 1e-6             # seconds; totals closer than this count as equal
@@ -1151,6 +1152,7 @@ def main(argv: list[str] | None = None) -> int:
                         help="list every strategy, not the best of each compound order")
     parser.add_argument("--window", type=_seconds, default=1.0,
                         help="seconds for the pit-lap ranges (default 1)")
+    add_temperature_args(parser)
     try:
         args = parser.parse_args(sys.argv[1:] if argv is None else argv)
     except SystemExit as stop:
@@ -1158,7 +1160,9 @@ def main(argv: list[str] | None = None) -> int:
     limits = Limits(max_stops=args.max_stops, min_stint=args.min_stint, stretch=args.stretch)
     try:
         race = load_race(args.year, args.place)
-        model = fit_tyre_model(race)
+        model, weather_notes = apply_temperature_args(race, fit_tyre_model(race), args)
+        for line in weather_notes:
+            print(_ascii(line) + "\n")
         sim = Simulator(race, model)
         if args.driver is None:
             print(format_field_check(field_check(race, model, limits, sim), sim))

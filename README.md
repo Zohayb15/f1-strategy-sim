@@ -6,7 +6,7 @@ This project replays real Formula 1 races lap by lap and lets you test a differe
 
 ## Status
 
-Built: data loader, tyre model, race simulator, compare, optimizer, safety car risk and a browser page. Not built: weather adjustment (track temperature, rain). Wet races are not modelled: wet-tyre laps are left out. It is a clean-air, one-car model.
+Built: data loader, tyre model, race simulator, compare, optimizer, safety car risk, weather and a browser page. Wet races are not modelled: laps on wet tyres, and laps on dry tyres while rain falls, are left out. Track temperature is a what-if setting you choose, because the race data cannot measure it (see [Weather](#weather)). It is a clean-air, one-car model.
 
 ## Quick start
 
@@ -99,13 +99,34 @@ MEDIUM 21 HARD                 best         4479.6  4581.9    +0.0   +0.0   +0.0
 ...
 ```
 
+**Weather**: track and air temperature, rain, and a check of whether temperature can be fitted (it cannot; see [Weather](#weather)).
+
+```bash
+python -m f1sim.weather 2024 Monza
+```
+
+To try a hotter or cooler track, add `--track-temp` and `--wear-per-10c` to `compare`, `optimize` or `risk`. Both are needed: `--wear-per-10c` is your own assumption of how much faster tyres wear per 10 C, and it is 0 unless you set it.
+
+```bash
+python -m f1sim.optimize 2024 Monza LEC --track-temp +10 --wear-per-10c 100
+```
+
+```
+ASSUMED weather: track +10 C vs the real race (which ran 43.5-51.7 C); wear +100 % per 10 C (your assumption, not measured), so every degradation rate x2.00. ...
+   1  MEDIUM 21 HARD                      1    4512.05    0.00      -  21
+...
+   3  MEDIUM 18 HARD 35 HARD              2    4512.21    0.16    2.7* 15-21, 32-39
+```
+
+With tyres wearing twice as fast, a two-stop comes within 0.16 s of the one-stop.
+
 **Make the browser page**: one HTML file to try strategies, no internet needed.
 
 ```bash
 python -m f1sim.web 2024 Monza --html monza.html
 ```
 
-**Run the tests** (195, offline):
+**Run the tests** (217, offline):
 
 ```bash
 python -m unittest
@@ -134,6 +155,22 @@ Limits:
 - Safety car chances, lengths and the reaction rule are assumptions. The lap and stop costs are measured from three races (thin evidence); the VSC stop cost rests on six stops at one race.
 - SOFT was not fitted at Monza or Spielberg 2024 (too few clean laps).
 - Monza 2024 fits MEDIUM slower than HARD when new, which the tool flags.
+- Track temperature is not measured from the data; the `--track-temp` setting rests on your own `--wear-per-10c` guess. The browser page and `sim` do not take it.
+
+## Weather
+
+Rain: OpenF1 reports rain once a minute. A lap on dry tyres with rain falling during it (or within 30 s) is left out of the tyre model, and the tool warns. Laps on a track still drying after the rain are kept and can look slow.
+
+Track temperature: `python -m f1sim.weather` refits the tyre model with two more terms, lap time per C and extra wear per C, and reports them without using them. On four races the answers disagree, some in the wrong direction:
+
+| Race | Track temp | Temp vs lap number | Lap time per C hotter | Fit error without / with |
+|---|---|---|---|---|
+| Monza 2024 | 44-51 C | -0.95 | +0.03 +- 0.04 s | 0.552 / 0.551 s |
+| Spielberg 2024 | 44-49 C | -0.76 | +0.00 +- 0.02 s | 0.449 / 0.441 s |
+| Jeddah 2024 | 30-32 C | -0.91 | -0.32 +- 0.13 s | 0.566 / 0.560 s |
+| Singapore 2023 | 35-37 C | -0.97 | +0.90 +- 0.16 s | 0.918 / 0.879 s |
+
+"Temp vs lap number" is their correlation: the track cools almost steadily through each race, so temperature moves with fuel burning off and the track gaining grip, and lap times cannot tell them apart. A hotter track making cars 0.32 s faster per degree, or 0.9 s slower, is not believable. So the model leaves temperature out, and `--track-temp` with `--wear-per-10c` lets you test your own assumption instead. It scales every compound's wear by `1 + wear / 100 x change / 10`; pace on new tyres, pit loss and start loss stay as measured.
 
 ## How it works
 
@@ -145,6 +182,7 @@ Limits:
 | Compare | Your strategy against the real one, with a +- range. |
 | Optimizer | Ranks every strategy within limits and explains the best. |
 | Safety car risk | Runs a race many times with random safety cars and VSCs. |
+| Weather | Leaves out rain laps; reports temperatures; an assumed temperature what-if. |
 | Web page | One local page to try strategies in the browser. |
 
 The model: lap time = driver pace + compound offset + degradation x tyre age - race progress x lap number, plus a start loss on lap 1 and a measured pit loss per stop.
@@ -205,6 +243,7 @@ f1-strategy-sim/
 │   ├── compare.py   # your strategy vs the real one
 │   ├── optimize.py  # best strategy, field check
 │   ├── risk.py      # safety car risk
+│   ├── weather.py   # rain, temperatures, temperature what-if
 │   └── web.py       # browser page
 ├── tests/           # offline tests
 ├── data/            # local race cache (not committed)

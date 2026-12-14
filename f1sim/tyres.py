@@ -67,6 +67,7 @@ SAFETY_CAR = "safety car / VSC (and restart lap)"
 PIT_IN = "pit in lap"
 PIT_OUT = "pit out lap"
 DUPLICATE = "duplicate lap row"
+RAIN = "rain falling during the lap (dry tyres)"
 STINT_PROBLEM = "no stint, or stints overlap"
 NOT_DRY = "wet, intermediate or unknown compound"
 SLOW = f"slow lap (> {SLOW_LAP_FACTOR - 1:.0%} over driver's median)"
@@ -75,7 +76,7 @@ FEW_COMPOUND = f"compound with < {MIN_COMPOUND_LAPS} clean laps"
 FEW_DRIVER = f"driver with < {MIN_DRIVER_LAPS} clean laps"
 OUTLIER = f"residual outlier (> {OUTLIER_MADS:g} MADs)"
 REASONS = (AFTER_FINISH, LAP_ONE, NO_TIME, RED_FLAG, SAFETY_CAR, PIT_IN, PIT_OUT,
-           DUPLICATE, STINT_PROBLEM, NOT_DRY, SLOW, HELD_OUT, FEW_COMPOUND, FEW_DRIVER,
+           DUPLICATE, STINT_PROBLEM, NOT_DRY, RAIN, SLOW, HELD_OUT, FEW_COMPOUND, FEW_DRIVER,
            OUTLIER)
 
 
@@ -263,6 +264,8 @@ def clean_laps(race: Race) -> tuple[list[dict], dict[str, int]]:
 
     red_laps = lap_set(lambda k: k == "RED")
     sc_set = lap_set(lambda k: k != "RED")
+    from f1sim.weather import rain_laps  # weather imports this module
+    rain = rain_laps(race)
 
     candidates: list[dict] = []
     drivers = sorted({lap["driver_number"] for lap in race.laps
@@ -337,6 +340,9 @@ def clean_laps(race: Race) -> tuple[list[dict], dict[str, int]]:
             compound = str(stint.get("compound") or "").upper()
             if compound not in DRY_COMPOUNDS:
                 excluded[NOT_DRY] += 1
+                continue
+            if (driver, n) in rain:
+                excluded[RAIN] += 1
                 continue
             candidates.append({
                 "driver_number": driver,
@@ -505,6 +511,20 @@ class TyreModel:
     laps_total: int
     excluded: dict[str, int]
     warnings: list[str] = field(default_factory=list)
+    # Set only on a copy made by f1sim.weather.adjust_for_temperature: an
+    # ASSUMED change of track temperature and how much it changes wear.
+    track_temp_delta: float = 0.0          # deg C vs the real race
+    wear_pct_per_10c: float = 0.0          # % more degradation per 10 deg C hotter
+    base: "TyreModel | None" = field(default=None, repr=False)  # the fitted model
+
+    @property
+    def adjusted(self) -> bool:
+        return self.base is not None
+
+    def unadjusted(self) -> "TyreModel":
+        """The model as fitted from the race, before any assumed adjustment.
+        Anything measured against real laps (pit loss, start loss) uses this."""
+        return self.base if self.base is not None else self
 
     @property
     def offset(self) -> dict[str, float]:
@@ -580,6 +600,10 @@ def fit_tyre_model(race: Race, exclude_drivers=()) -> TyreModel:
         excluded[HELD_OUT] += len(rows) - len(kept)
         rows = kept
     warnings = list(_neutral_periods(race)[1])
+    if excluded[RAIN]:
+        warnings.append(f"Rain fell during {excluded[RAIN]} lap(s) on dry tyres; they are left "
+                        "out. Laps on a track still drying after the rain are kept and may look "
+                        "slow.")
     before: dict[str, list[dict]] = {}
     for r in rows:
         before.setdefault(r["compound"], []).append(r)

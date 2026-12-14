@@ -66,6 +66,7 @@ from f1sim.sim import (Simulator, Strategy, _ascii, _not_classified, _who, compl
                        find_driver, real_strategy, replay)
 from f1sim.tyres import (MIN_DRIVER_LAPS, TyreModel, _median, _neutral_periods, _parse_time,
                          fit_tyre_model)
+from f1sim.weather import add_temperature_args, apply_temperature_args
 
 DEFAULT_RUNS = 1000
 DEFAULT_SEED = 1
@@ -1301,6 +1302,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--stretch", type=_whole(0), default=0,
                         help="laps allowed past each compound's stint cap, for the optimizer and "
                              "the reaction rule (default 0)")
+    add_temperature_args(parser)
     try:
         args = parser.parse_args(sys.argv[1:] if argv is None else argv)
     except SystemExit as stop:
@@ -1347,6 +1349,13 @@ def main(argv: list[str] | None = None) -> int:
         if driver not in model.driver_pace:
             raise ValueError(f"{who} has no fitted pace in the {model.race_name} tyre model (it "
                              f"needs at least {MIN_DRIVER_LAPS} clean laps from a driver).")
+        # The assumed weather applies to the runs only; --measure and --check
+        # above compare the fitted model with the real race.
+        model, weather_notes = apply_temperature_args(race, model, args)
+        for line in weather_notes:
+            print(_ascii(line) + "\n")
+        if model.adjusted:
+            sim = Simulator(race, model, pit_loss=sim.pit_loss, start_loss=sim.start_loss)
         strategies, names, notes = candidates(sim, driver, laps, limits, args.strategies)
         res = run_risk(sim, driver, strategies, config, args.runs, args.seed, laps, names,
                        caps=stint_caps(race, model, limits))
