@@ -62,6 +62,7 @@ Command line:
     python -m f1sim.wet 2024 Silverstone HAM --inters -2 --slicks +1
     python -m f1sim.wet 2024 Silverstone HAM --strategy "M 24 I 38 S"
     python -m f1sim.wet 2024 Silverstone HAM --slicks -2 --allow-filled
+    python -m f1sim.wet 2024 Silverstone --html silverstone.html   # page (f1sim.web_wet)
 """
 
 from __future__ import annotations
@@ -1450,12 +1451,16 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--allow-filled", action="store_true",
                         help="allow filled (not measured) conditions on laps where the tyre "
                              "differs from the real race; the answer can be off by many seconds")
+    parser.add_argument("--html", metavar="PATH",
+                        help="write one web page to try switch laps for every driver of the "
+                             "race (no driver or what-if options; choose them on the page)")
+    parser.add_argument("--force", action="store_true", help="let --html overwrite a file")
     args = parser.parse_args(sys.argv[1:] if argv is None else argv)
 
     try:
         if args.find:
             if args.year is not None or args.place or args.driver or args.inters \
-                    or args.slicks or args.strategy or args.allow_filled:
+                    or args.slicks or args.strategy or args.allow_filled or args.html:
                 print("--find lists every wet race; it takes no year, place, driver or "
                       "other option.")
                 return 2
@@ -1472,13 +1477,29 @@ def main(argv: list[str] | None = None) -> int:
         if args.strategy and (args.inters or args.slicks):
             print("Give either --strategy or --inters/--slicks, not both.")
             return 2
+        if args.force and not args.html:
+            print("--force goes with --html.")
+            return 2
+        if args.html:
+            if args.driver or args.inters or args.slicks or args.strategy or args.allow_filled:
+                print("--html writes one page for every driver of the race; it takes no "
+                      "driver, --inters, --slicks, --strategy or --allow-filled (choose them "
+                      "on the page).")
+                return 2
+            from pathlib import Path
+            if Path(args.html).exists() and not args.force:
+                print(f"{_ascii(args.html)} already exists; add --force to overwrite it.")
+                return 1
         race = load_race(args.year, args.place)
+        if args.html:
+            from f1sim.web_wet import write_wet_page
+            return write_wet_page(race, args.html, force=args.force)
         if args.driver is None:
             print(race_report(race, args.allow_filled))
         else:
             print(driver_report(race, find_driver(race, args.driver), args.inters,
                                 args.slicks, args.strategy, args.allow_filled))
-    except (LookupError, OpenF1Error, ValueError) as error:
+    except (LookupError, OpenF1Error, ValueError, OSError) as error:
         print(_ascii(str(error)))
         return 1
     return 0
