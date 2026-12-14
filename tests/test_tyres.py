@@ -268,6 +268,28 @@ class SafetyCars(unittest.TestCase):
         _, excluded = clean_laps(race)
         self.assertEqual(excluded[RED_FLAG], 2 * 3)
 
+    def test_red_flag_ends_at_session_restart(self):
+        # Suzuka 2024: no green flag after the red, only "SESSION STARTED".
+        rc = [
+            {"category": "Flag", "flag": "RED", "scope": "Track", "lap_number": 25,
+             "message": "RED FLAG"},
+            {"category": "SessionStatus", "flag": None, "scope": None, "lap_number": 25,
+             "message": "SESSION ABORTED"},
+            {"category": "Flag", "flag": "CLEAR", "scope": "Track", "lap_number": 26,
+             "message": "TRACK CLEAR"},
+            {"category": "SessionStatus", "flag": None, "scope": None, "lap_number": 26,
+             "message": "SESSION STARTED"},
+        ]
+        race = make_race(self.plans(), race_control=rc)
+        self.assertEqual(sc_laps(race), {25, 26})
+        _, excluded = clean_laps(race)
+        self.assertEqual(excluded[RED_FLAG], 2 * 3)
+
+    def test_session_started_without_a_red_flag_changes_nothing(self):
+        rc = [{"category": "SessionStatus", "lap_number": 1, "message": "SESSION STARTED"}]
+        race = make_race(self.plans(), race_control=rc)
+        self.assertEqual(sc_laps(race), set())
+
     def test_sc_that_never_ends_runs_to_the_flag(self):
         rc = [{"category": "SafetyCar", "lap_number": 37, "message": "SAFETY CAR DEPLOYED"}]
         race = make_race(self.plans(), race_control=rc)

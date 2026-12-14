@@ -156,8 +156,11 @@ def _neutral_periods(race: Race) -> tuple[list[_Period], list[str]]:
                 warnings.append("Red flag without a lap number ignored.")
                 continue
             open_.setdefault("RED", (lap, when))
-        elif category == "Flag" and flag == "GREEN" and "RED" in open_ \
-                and m.get("scope") in (None, "Track"):
+        elif "RED" in open_ and (
+                (category == "Flag" and flag == "GREEN" and m.get("scope") in (None, "Track"))
+                # A restart after a red flag can come with no green flag message,
+                # only "SESSION STARTED" (Suzuka 2024, red flag on lap 1).
+                or (category == "SessionStatus" and ("STARTED" in text or "RESUMED" in text))):
             close("RED", lap if lap is not None else open_["RED"][0], when)
 
     for kind in list(open_):  # never ended: neutralised to the flag
