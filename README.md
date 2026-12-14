@@ -6,18 +6,36 @@ What if a team had pitted five laps later? Picked hard tyres instead of mediums?
 
 This project replays real Formula 1 races lap by lap and lets you test a different tyre and pit strategy against what really happened.
 
-## Status
+## Try it
 
-Built: data loader, tyre model, race simulator, compare, optimizer, safety car risk (with odds measured from every race of 2023-2026), weather and a browser page. The dry tools leave out laps on wet tyres, and laps on dry tyres while rain falls; wet races have their own, rougher model (see [Wet races](#wet-races)). Track temperature is a what-if setting; how much it changes tyre wear is measured across 82 races, with a wide range that includes 0 (see [Weather](#weather)). Tyre wear is a straight line in tyre age; a curve can be tried, but it is off by default because it did not help (see [Tyre wear shape](#tyre-wear-shape)). The tools are a clean-air, one-car model; `f1sim.traffic` races one car through the real field, with dirty air and passing measured from 82 races (see [Traffic](#traffic)).
-
-## Quick start
-
-Python 3.10 or newer; standard library only, nothing to install. The offline tests run on Python 3.10 to 3.13 (Linux) and 3.13 (Windows) at every push.
+Python 3.10 or newer, standard library only: nothing to install.
 
 ```bash
 git clone https://github.com/Zohayb15/f1-strategy-sim.git
 cd f1-strategy-sim
+python -m f1sim.compare 2024 Monza LEC "M 20 H" --summary   # Leclerc pitting on lap 20 instead of 15
+python -m f1sim.optimize 2024 Monza LEC                      # the best 1 to 3 stop strategies
+python -m f1sim.web 2024 Monza --html monza.html             # a page to try strategies in the browser
 ```
+
+The first run of a race downloads about 8 small files from [OpenF1](https://openf1.org) (about 15 seconds); later runs use a local cache. Any race from 2023 on works: `python -m f1sim.compare 2025 Suzuka NOR "M 25 H"` (Norris stopping 4 laps later than he did).
+
+## What it can answer
+
+| Question | Command | How far to trust it |
+|---|---|---|
+| What if this driver had pitted on another lap, or used other tyres? | `compare` | On the dry races checked, it predicts a driver left out of the fit to within 0.23 to 0.47 s a lap on average. A few seconds' difference over a race is inside its error, and it says so. |
+| What was the best strategy? | `optimize` | Same model; it is hindsight, fitted on the race itself. |
+| How likely is a safety car to wreck a strategy? | `risk` | Safety car and VSC odds are measured from 93 races; too few per circuit to tell tracks apart. |
+| What if the track were hotter? | `compare --track-temp +10` | Wear +18.9 % per 10 C, measured across 82 races, but the range includes 0. |
+| When should a driver have switched to intermediates, or back to slicks? | `wet` | Rougher: 0.39 to 0.91 s a lap (1.94 at Melbourne 2025), and it refuses laps it has no data for. |
+| Where would the driver rejoin after a stop, and could they pass? | `traffic` | Dirty air and passing are measured from 82 races, but checked on four races it places drivers worse than the plain model (41 against 53 of 77 exactly right). |
+
+Every tool is one car against the clock except `traffic`. The numbers come from the same race, so they are hindsight. Each section below says how the accuracy was checked.
+
+## Walkthrough: Leclerc at Monza 2024
+
+The offline tests run on Python 3.10 to 3.13 (Linux) and 3.13 (Windows) at every push.
 
 The examples follow Charles Leclerc (LEC) at Monza 2024. The first load of a race downloads about 8 small files from OpenF1 with a pause between each (about 15 seconds); later runs use the local cache. `python -m f1sim.<tool> -h` lists a tool's options (`data`, `tyres` and `sim` print a short usage line).
 
@@ -376,7 +394,7 @@ Limits:
 | Piece | What it does |
 |---|---|
 | Data loader | Downloads one race from OpenF1 and caches it. |
-| Tyre model | Fits each compound's pace and wear from real lap times; wear curves only where the data shows it. |
+| Tyre model | Fits each compound's pace and wear from real lap times; a straight line in tyre age (a curve with `--curve`). |
 | Race simulator | Rebuilds a race from a strategy; replay and holdout checks. |
 | Compare | Your strategy against the real one, with a +- range. |
 | Optimizer | Ranks every strategy within limits and explains the best. |
@@ -387,7 +405,7 @@ Limits:
 | Traffic | Dirty air and passing measured from 82 races; races one car through the real field. |
 | Web page | One local page to try strategies in the browser. |
 
-The model: lap time = driver pace + compound offset + degradation x tyre age (+ curvature x tyre age^2, for a compound that passes the curve rule) - race progress x lap number, plus a start loss on lap 1 (or on the restart lap, when lap 1 was neutralised) and a measured pit loss per stop.
+The model: lap time = driver pace + compound offset + degradation x tyre age (+ curvature x tyre age^2, only with `--curve`) - race progress x lap number, plus a start loss on lap 1 (or on the restart lap, when lap 1 was neutralised) and a measured pit loss per stop.
 
 ## Use it from Python
 
