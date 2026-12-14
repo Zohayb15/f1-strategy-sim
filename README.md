@@ -8,7 +8,7 @@ This project replays real Formula 1 races lap by lap and lets you test a differe
 
 ## Status
 
-Built: data loader, tyre model, race simulator, compare, optimizer, safety car risk (with odds measured from every race of 2023-2026), weather and a browser page. Wet races are not modelled: laps on wet tyres, and laps on dry tyres while rain falls, are left out. Track temperature is a what-if setting you choose, because the race data cannot measure it (see [Weather](#weather)). It is a clean-air, one-car model.
+Built: data loader, tyre model, race simulator, compare, optimizer, safety car risk (with odds measured from every race of 2023-2026), weather and a browser page. Wet races are not modelled: laps on wet tyres, and laps on dry tyres while rain falls, are left out. Track temperature is a what-if setting; how much it changes tyre wear is measured across 79 races, with a wide range (see [Weather](#weather)). It is a clean-air, one-car model.
 
 ## Quick start
 
@@ -125,26 +125,26 @@ VSC: in 43 of 93 races (46%); 60 in all, 0.65 per race
 
 One safety car in five starts on lap 1, so starts follow the measured spread rather than being even. The simulator cannot neutralise the standing start, so those run from lap 2. `--code` prints the block stored in `f1sim/history.py`; paste it over the old one to update.
 
-**Weather**: track and air temperature, rain, and a check of whether temperature can be fitted (it cannot; see [Weather](#weather)).
+**Weather**: track and air temperature, rain, and a check of whether temperature can be fitted inside one race (it cannot; see [Weather](#weather)).
 
 ```bash
 python -m f1sim.weather 2024 Monza
 ```
 
-To try a hotter or cooler track, add `--track-temp` and `--wear-per-10c` to `compare`, `optimize` or `risk`. Both are needed: `--wear-per-10c` is your own assumption of how much faster tyres wear per 10 C, and it is 0 unless you set it.
+To try a hotter or cooler track, add `--track-temp` to `compare`, `optimize` or `risk`. Tyre wear then changes by +25.6 % per 10 C, measured across races (see [Weather](#weather)); `--wear-per-10c` sets your own value, and `--wear-per-10c 0` turns it off.
 
 ```bash
-python -m f1sim.optimize 2024 Monza LEC --track-temp +10 --wear-per-10c 100
+python -m f1sim.optimize 2024 Monza LEC --track-temp +10
 ```
 
 ```
-ASSUMED weather: track +10 C vs the real race (which ran 43.5-51.7 C); wear +100 % per 10 C (your assumption, not measured), so every degradation rate x2.00. ...
-   1  MEDIUM 21 HARD                      1    4512.05    0.00      -  21
+ASSUMED weather: track +10 C vs the real race (which ran 43.5-51.7 C); wear +25.6 % per 10 C (measured (79 races, 2023-2026), +-9.9 %, 95 % range +6 to +45 %), so every degradation rate x1.26. ...
+   1  MEDIUM 21 HARD                      1    4487.93    0.00      -  20-21
 ...
-   3  MEDIUM 18 HARD 35 HARD              2    4512.21    0.16    2.7* 15-21, 32-39
+   3  MEDIUM 17 HARD 35 HARD              2    4497.21    9.29    1.8  12-21, 31-39
 ```
 
-With tyres wearing twice as fast, a two-stop comes within 0.16 s of the one-stop.
+10 C hotter costs the best one-stop 8.3 s; the two-stop stays 9.3 s behind. With `--wear-per-10c 100` (wear twice as fast) the two-stop comes within 0.16 s.
 
 **Make the browser page**: one HTML file to try strategies, no internet needed. It has the same weather what-if as the commands (a temperature change and your own wear guess, both 0 by default).
 
@@ -152,7 +152,7 @@ With tyres wearing twice as fast, a two-stop comes within 0.16 s of the one-stop
 python -m f1sim.web 2024 Monza --html monza.html
 ```
 
-**Run the tests** (246, offline):
+**Run the tests** (262, offline):
 
 ```bash
 python -m unittest
@@ -191,13 +191,13 @@ Limits:
 - SOFT was not fitted at Monza or Spielberg 2024 (too few clean laps).
 - Monza 2024 fits MEDIUM slower than HARD when new, which the tool flags.
 - A race with lap 1 under a red flag, safety car or VSC can be fitted but not simulated. Drivers who ran intermediates or wets cannot be simulated.
-- Track temperature is not measured from the data; the `--track-temp` setting rests on your own `--wear-per-10c` guess. The `sim` command does not take it.
+- Track temperature: its effect on wear is measured across races, not inside one (+26 % per 10 C, 95 % range +6 to +45 %; only +19 % without 2026), and pace on new tyres is assumed not to change. The `sim` command does not take it.
 
 ## Weather
 
 Rain: OpenF1 reports rain once a minute. A lap on dry tyres with rain falling during it (or within 30 s) is left out of the tyre model, and the tool warns. Laps on a track still drying after the rain are kept and can look slow.
 
-Track temperature: `python -m f1sim.weather` refits the tyre model with two more terms, lap time per C and extra wear per C, and reports them without using them. On four races the answers disagree, some in the wrong direction:
+Track temperature, inside one race: `python -m f1sim.weather 2024 Monza` refits the tyre model with two more terms, lap time per C and extra wear per C, and reports them without using them. On four races the answers disagree, some in the wrong direction:
 
 | Race | Track temp | Temp vs lap number | Lap time per C hotter | Fit error without / with |
 |---|---|---|---|---|
@@ -206,7 +206,27 @@ Track temperature: `python -m f1sim.weather` refits the tyre model with two more
 | Jeddah 2024 | 30-32 C | -0.91 | -0.32 +- 0.13 s | 0.566 / 0.560 s |
 | Singapore 2023 | 35-37 C | -0.97 | +0.90 +- 0.16 s | 0.918 / 0.879 s |
 
-"Temp vs lap number" is their correlation: the track cools almost steadily through each race, so temperature moves with fuel burning off and the track gaining grip, and lap times cannot tell them apart. A hotter track making cars 0.32 s faster per degree, or 0.9 s slower, is not believable. So the model leaves temperature out, and `--track-temp` with `--wear-per-10c` lets you test your own assumption instead. It scales every compound's wear by `1 + wear / 100 x change / 10`; pace on new tyres, pit loss and start loss stay as measured.
+"Temp vs lap number" is their correlation: the track cools almost steadily through each race, so temperature moves with fuel burning off and the track gaining grip, and lap times cannot tell them apart.
+
+Track temperature, across races: the same circuit ran at different temperatures in different years (Montreal: 30 C in 2023, 50 C in 2025, 18 C in 2026). `python -m f1sim.weather --across` fits the tyre model on every race of 2023-2026, then fits each compound's degradation = circuit effect + year effect + compound effect + beta x the race's mean track temperature, weighted by 1 / stderr^2. The first run downloads every race (about 650 requests, 20 minutes); later runs use the cache.
+
+79 races are used. 14 are left out: 10 wet (more than 10 % of laps on wet tyres or in rain), and 4 the tyre model cannot fit (Melbourne 2023, Sao Paulo 2023, Spa 2025, Monza 2026). 23 circuits were raced in more than one year; only they tell beta anything. Every variant comes out positive:
+
+| Variant | Per 10 C hotter | 95 % range |
+|---|---|---|
+| s/lap: circuit + year + compound | +0.013 s/lap | +0.006 to +0.020 |
+| s/lap: no year effect | +0.011 s/lap | +0.005 to +0.018 |
+| s/lap: circuit x compound + year | +0.013 s/lap | +0.004 to +0.022 |
+| s/lap: unweighted | +0.013 s/lap | +0.003 to +0.024 |
+| s/lap: races with a fitted fuel term only | +0.012 s/lap | +0.005 to +0.019 |
+| s/lap: without 2026 (new cars) | +0.009 s/lap | +0.000 to +0.017 |
+| % of wear: circuit x compound + year | **+26 %** | +6 to +45 % |
+| % of wear: no year effect | +24 % | +4 to +43 % |
+| % of wear: without 2026 | +19 % | +0.5 to +38 % |
+
+Leaving out one circuit at a time keeps the % figure between +20 % and +32 %; leaving out one year, between +19 % (no 2026) and +26 %. A hotter track wearing tyres faster is the expected direction, and the size holds across variants, so +25.6 % per 10 C (95 % range +6 to +45 %) is now the default of `--wear-per-10c`. `--track-temp` still defaults to 0, so nothing changes unless you ask. It scales every compound's wear by `1 + wear / 100 x change / 10`; pace on new tyres, pit loss and start loss stay as measured.
+
+How far to trust it: the range is wide, and without 2026 the lower end only just clears zero. The races scatter about three times more than their own standard errors say (chi-square per degree of freedom about 10), so the +- is widened to match, or clustered by circuit if that is larger. SOFT, MEDIUM and HARD are different Pirelli compounds at different circuits and years; cars change every year (2026 most); circuits get resurfaced; and each race's degradation depends on its fuel term. Year effects and circuit x compound effects soak up some of this, but not all. OpenF1 sometimes reports a track temperature of 0.0 (a missing reading); those are ignored.
 
 ## How it works
 
