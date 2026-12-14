@@ -39,6 +39,7 @@ from f1sim.optimize import Limits, optimize, stint_caps
 from f1sim.sim import (Simulator, Strategy, _ascii, _by_position, _lap_times, _not_classified,
                        _who, completed_laps, real_strategy)
 from f1sim.tyres import DRY_COMPOUNDS, MIN_DRIVER_LAPS, TyreModel, fit_tyre_model, neutral_laps
+from f1sim.weather import TEMP_DELTA_LIMIT, WEAR_PCT_LIMIT, summarize
 
 EDIT_STOPS = 3           # the page offers 0 to 3 stops (more if the real strategy had more)
 CHECK_TOLERANCE = 0.001  # seconds; the page's self-check allows this much difference
@@ -90,6 +91,7 @@ def build_page_data(race: Race, model: TyreModel, sim: Simulator | None = None,
     real strategy, the optimizer's best (``limits``) and a seeded random
     sample. No lap-by-lap race data is embedded.
     """
+    model = model.unadjusted()   # the page applies its own weather setting
     sim = sim or Simulator(race, model)
     caps = stint_caps(race, model, limits)
     compounds = [c for c in DRY_COMPOUNDS if c in model.compounds] + \
@@ -169,7 +171,14 @@ def build_page_data(race: Race, model: TyreModel, sim: Simulator | None = None,
         "minStint": limits.min_stint, "maxStops": EDIT_STOPS, "bestMaxStops": limits.max_stops,
         "tolerance": CHECK_TOLERANCE, "drivers": drivers, "skipped": skipped,
         "warnings": list(model.warnings),
+        "weather": _weather_data(race),
     }
+
+
+def _weather_data(race: Race) -> dict:
+    s = summarize(race)
+    return {"trackMin": s.track_min, "trackMax": s.track_max, "rainLaps": s.rain_laps,
+            "tempLimit": TEMP_DELTA_LIMIT, "wearLimit": WEAR_PCT_LIMIT}
 
 
 def embed_json(value) -> str:
@@ -202,8 +211,8 @@ button:disabled { opacity: 0.5; cursor: default; }
 input[type=number] { width: 5.5em; }
 input[type=range] { flex: 1 1 180px; min-width: 140px; padding: 0; border: 0;
   accent-color: var(--s2); min-height: 32px; }
-fieldset.stint { border: 1px solid var(--grid); border-radius: 8px; margin: 8px 0;
-  padding: 4px 12px 10px; }
+fieldset.stint, fieldset.weather { border: 1px solid var(--grid); border-radius: 8px;
+  margin: 8px 0; padding: 4px 12px 10px; }
 .stop { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px;
   margin: 4px 0 4px 14px; }
 .verdict { font-size: 1.25rem; }
@@ -240,7 +249,7 @@ _JS = r"""
     I: "INTERMEDIATE", INTER: "INTERMEDIATE", INTERMEDIATE: "INTERMEDIATE", W: "WET", WET: "WET"};
   var SHORT = {SOFT: "S", MEDIUM: "M", HARD: "H", INTERMEDIATE: "I", WET: "W"};
   var narrowQuery = window.matchMedia("(max-width: 600px)");
-  var state = {drv: null, comps: [], pits: []};
+  var state = {drv: null, comps: [], pits: [], temp: 0, wear: 0};
   var inputs = {comp: [], num: [], range: [], legend: []};
   var lastHash = null;
   var lastRun = null;
@@ -303,7 +312,7 @@ _JS = r"""
     return out;
   }
 
-  function simulate(drv, comps, pits, ages, laps) {
+  function simulate(drv, comps, pits, ages, laps, wear) {
     var bad = problems(drv, comps, pits);
     if (bad.length) throw new Error(bad[0]);
     var inLoss = {}, outLoss = {};
@@ -317,7 +326,7 @@ _JS = r"""
     var lasts = pits.concat([laps]);
     for (var s = 0; s < comps.length; s++) {
       var fit = D.model[comps[s]];
-      var base = pace + fit[0], deg = fit[1];
+      var base = pace + fit[0], deg = wear === undefined ? fit[1] : fit[1] * wear;
       var stintTime = 0.0;
       for (var n = firsts[s]; n <= lasts[s]; n++) {
         var age = ages[s] + n - firsts[s];
@@ -342,6 +351,32 @@ _JS = r"""
     var ages = comps.map(function () { return 0; });
     if (drv.real[0][0] === comps[0] && drv.real[2][0]) ages[0] = drv.real[2][0];
     return ages;
+  }
+
+  // ---- weather what-if (f1sim.weather.wear_factor): your own assumption
+  function weatherProblems() {
+    var W = D.weather, out = [];
+    if (typeof state.temp !== "number" || !isFinite(state.temp)) out.push("Track temperature change: enter a number.");
+    else if (Math.abs(state.temp) > W.tempLimit) out.push("Track temperature change must be within " + W.tempLimit + " C either way.");
+    if (typeof state.wear !== "number" || !isFinite(state.wear)) out.push("Wear change: enter a number.");
+    else if (Math.abs(state.wear) > W.wearLimit) out.push("Wear change must be within " + W.wearLimit + " % either way.");
+    if (!out.length && wearFactor() < 0) out.push("That temperature and wear change scale wear by " +
+      wearFactor().toFixed(2) + ": below 0, tyres would gain grip with age.");
+    return out;
+  }
+  function wearFactor() { return 1 + state.wear / 100 * state.temp / 10; }
+  function weatherActive() { return state.temp !== 0 && state.wear !== 0; }
+  function weatherText() {
+    if (state.temp === 0 && state.wear === 0) return "";
+    if (!weatherActive()) return "No effect yet: set both a temperature change and a wear change.";
+    return "ASSUMED weather: track " + signed(state.temp, 0) + " C vs the real race, wear " +
+      signed(state.wear, 0) + " % per 10 C, so every compound wears x" + wearFactor().toFixed(2) +
+      ". Pace on new tyres, pit loss and start loss are unchanged. The model's best above was " +
+      "found at the real temperature, so another strategy may now be faster.";
+  }
+  function readNumber(id) {
+    var v = $(id).value;
+    return v === "" ? NaN : Number(v);
   }
 
   // ---- self-check against the Python totals embedded in the page
@@ -448,12 +483,20 @@ _JS = r"""
       try { parsed = parseStrategy(h.s, drv); }
       catch (e) { linkMessage("The strategy in the link could not be read: " + e.message + " Showing the real strategy."); }
     }
+    setWeather(has(h, "t") ? Number(h.t) : 0, has(h, "w") ? Number(h.w) : 0);
     loadDriver(drv, parsed);
     return true;
+  }
+  function setWeather(temp, wear) {
+    state.temp = isFinite(temp) ? temp : 0;
+    state.wear = isFinite(wear) ? wear : 0;
+    $("temp").value = String(state.temp);
+    $("wear").value = String(state.wear);
   }
   function writeHash() {
     var h = "#driver=" + encodeURIComponent(state.drv.code) + "&s=" +
       encodeURIComponent(shortText(state.comps, state.pits));
+    if (state.temp !== 0 || state.wear !== 0) h += "&t=" + state.temp + "&w=" + state.wear;
     if (h === window.location.hash) return;
     lastHash = h;
     try { window.history.replaceState(null, "", h); }
@@ -630,11 +673,12 @@ _JS = r"""
   function update() {
     var drv = state.drv, comps = state.comps.slice(), pits = state.pits.slice();
     inputs.legend.forEach(function (span, k) { span.textContent = stintLaps(k); });
-    var bad = problems(drv, comps, pits);
+    $("weather-line").textContent = weatherText();
+    var bad = problems(drv, comps, pits).concat(weatherProblems());
     var inv = $("invalid"), out = $("output");
     clear(inv);
     if (bad.length) {
-      inv.appendChild(el("p", null, "No result: fix the strategy first."));
+      inv.appendChild(el("p", null, "No result: fix the problem below first."));
       var ul = el("ul");
       bad.forEach(function (b) { ul.appendChild(el("li", null, b)); });
       inv.appendChild(ul);
@@ -648,8 +692,9 @@ _JS = r"""
     writeHash();
 
     var ages = yourAges(drv, comps);
-    var mine = simulate(drv, comps, pits, ages, drv.laps);
-    var real = simulate(drv, drv.real[0], drv.real[1], drv.real[2], drv.laps);
+    var wear = weatherActive() ? wearFactor() : undefined;
+    var mine = simulate(drv, comps, pits, ages, drv.laps, wear);
+    var real = simulate(drv, drv.real[0], drv.real[1], drv.real[2], drv.laps, wear);
     var delta = mine.total - real.total;
     var same = sameList(comps, drv.real[0]) && sameList(pits, drv.real[1]) && sameList(ages, drv.real[2]);
     var verdict;
@@ -658,7 +703,8 @@ _JS = r"""
     else verdict = Math.abs(delta).toFixed(1) + " s " + (delta > 0 ? "slower" : "faster") + " than the real strategy.";
     $("verdict").textContent = verdict;
     $("verdict-sub").textContent = "Yours minus the real strategy, both simulated for " +
-      drv.code + " over " + drv.laps + " laps. A few seconds either way is inside the model's error.";
+      drv.code + " over " + drv.laps + " laps. A few seconds either way is inside the model's error." +
+      (wear === undefined ? "" : " Both use the assumed weather (wear x" + wear.toFixed(2) + ").");
 
     var nums = $("numbers");
     clear(nums);
@@ -677,7 +723,9 @@ _JS = r"""
     });
     $("vs-real").textContent = drv.realTotal === null ? "No real race time: a real lap time is missing." :
       "Model vs reality for " + drv.code + ": the real strategy simulated minus the real race = " +
-      signed(real.total - drv.realTotal, 2) + " s.";
+      signed(real.total - drv.realTotal, 2) + " s" + (wear === undefined ? "." :
+      "; the simulation has the assumed weather and the real race did not, so this is not a " +
+      "check of the model.");
 
     var warn = $("warnings");
     clear(warn);
@@ -796,6 +844,8 @@ _JS = r"""
     }
   });
   $("stops").addEventListener("change", function () { setStops(parseInt($("stops").value, 10)); });
+  $("temp").addEventListener("input", function () { state.temp = readNumber("temp"); update(); });
+  $("wear").addEventListener("input", function () { state.wear = readNumber("wear"); update(); });
   $("reset").addEventListener("click", function () {
     linkMessage("");
     setStrategy(state.drv.real[0], state.drv.real[1]);
@@ -874,6 +924,7 @@ def render_page(data: dict) -> str:
              "<p class=\"note\">A pit lap is the in-lap, the lap that ends in the pit lane. "
              f"Caps from the optimizer: {_esc(caps)} (the oldest tyre age on a clean lap at "
              f"this race, plus one); its shortest stint is {data['minStint']} laps.</p>\n"
+             f"{_weather_html(data['weather'])}"
              "</section>\n")
     p.append("<section aria-labelledby=\"h-result\">\n<h2 id=\"h-result\">Result</h2>\n"
              "<div id=\"invalid\" class=\"error\" role=\"alert\" hidden></div>\n"
@@ -925,6 +976,26 @@ def render_page(data: dict) -> str:
     p.append(f"<script type=\"application/json\" id=\"f1-data\">{embed_json(data)}</script>\n")
     p.append(f"<script>{js}</script>\n</body>\n</html>\n")
     return "".join(p)
+
+
+def _weather_html(w: dict) -> str:
+    if w["trackMin"] is not None:
+        ran = f"The real race ran at {w['trackMin']:.1f}-{w['trackMax']:.1f} C track temperature"
+        ran += (f"; rain fell during {w['rainLaps']} driver laps, which the tyre model leaves "
+                "out. " if w["rainLaps"] else ". ")
+    else:
+        ran = "This race has no track temperature readings. "
+    return ("<fieldset class=\"weather\"><legend>Weather what-if (assumed)</legend>\n"
+            f"<p class=\"note\">{_esc(ran)}The race data cannot measure how track temperature "
+            "changes tyre wear, so you choose it. At 0, the default, nothing changes.</p>\n"
+            "<div class=\"field\"><label for=\"temp\">Track temperature change, C</label>"
+            f"<input type=\"number\" id=\"temp\" value=\"0\" step=\"1\" "
+            f"min=\"{-w['tempLimit']:g}\" max=\"{w['tempLimit']:g}\"></div>\n"
+            "<div class=\"field\"><label for=\"wear\">Wear change per 10 C hotter, % (your "
+            f"guess)</label><input type=\"number\" id=\"wear\" value=\"0\" step=\"5\" "
+            f"min=\"{-w['wearLimit']:g}\" max=\"{w['wearLimit']:g}\"></div>\n"
+            "<p id=\"weather-line\" class=\"note\" aria-live=\"polite\"></p>\n"
+            "</fieldset>\n")
 
 
 def write_page(page: str, path: str | Path, force: bool = False) -> Path:

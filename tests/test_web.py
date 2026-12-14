@@ -54,6 +54,18 @@ class PageData(unittest.TestCase):
         cls.sim = Simulator(cls.race, cls.model)
         cls.data = build_page_data(cls.race, cls.model, cls.sim)
 
+    def test_page_ignores_an_adjusted_model(self):
+        from f1sim.weather import adjust_for_temperature
+        hot = adjust_for_temperature(self.model, 10, 50)
+        data = build_page_data(self.race, hot)
+        self.assertEqual(data["model"], self.data["model"])
+        self.assertEqual(data["drivers"][0]["checks"], self.data["drivers"][0]["checks"])
+
+    def test_weather_summary(self):
+        w = self.data["weather"]
+        self.assertIsNone(w["trackMin"])
+        self.assertEqual((w["tempLimit"], w["wearLimit"]), (30.0, 100.0))
+
     def test_drivers_and_left_out(self):
         codes = [d["code"] for d in self.data["drivers"]]
         self.assertEqual(codes, [f"D{n:02d}" for n in range(1, 11)])
@@ -65,7 +77,9 @@ class PageData(unittest.TestCase):
         self.assertEqual(set(self.data), {
             "race", "raceLaps", "compounds", "model", "fuel", "start", "pit", "caps",
             "minStint", "maxStops", "bestMaxStops", "tolerance", "drivers", "skipped",
-            "warnings"})
+            "warnings", "weather"})
+        self.assertEqual(set(self.data["weather"]), {"trackMin", "trackMax", "rainLaps",
+                                                     "tempLimit", "wearLimit"})
         for d in self.data["drivers"]:
             self.assertEqual(set(d), {"n", "code", "name", "pos", "laps", "pace", "real",
                                       "realTotal", "best", "notes", "checks"})
@@ -158,6 +172,14 @@ class Page(unittest.TestCase):
             self.assertIn(part, page)
         for label in ('<label for="driver">', '<label for="stops">'):
             self.assertIn(label, page)
+
+    def test_weather_inputs(self):
+        page = self.page
+        for part in ('<label for="temp">', 'id="temp" value="0"', 'min="-30" max="30"',
+                     '<label for="wear">', 'id="wear" value="0"', 'min="-100" max="100"',
+                     'id="weather-line"', "Weather what-if (assumed)", "you choose it",
+                     "no track temperature readings"):     # the test race has no weather
+            self.assertIn(part, page)
 
     def test_nothing_external(self):
         low = self.page.lower()

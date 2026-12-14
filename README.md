@@ -120,13 +120,13 @@ ASSUMED weather: track +10 C vs the real race (which ran 43.5-51.7 C); wear +100
 
 With tyres wearing twice as fast, a two-stop comes within 0.16 s of the one-stop.
 
-**Make the browser page**: one HTML file to try strategies, no internet needed.
+**Make the browser page**: one HTML file to try strategies, no internet needed. It has the same weather what-if as the commands (a temperature change and your own wear guess, both 0 by default).
 
 ```bash
 python -m f1sim.web 2024 Monza --html monza.html
 ```
 
-**Run the tests** (217, offline):
+**Run the tests** (220, offline):
 
 ```bash
 python -m unittest
@@ -155,7 +155,7 @@ Limits:
 - Safety car chances, lengths and the reaction rule are assumptions. The lap and stop costs are measured from three races (thin evidence); the VSC stop cost rests on six stops at one race.
 - SOFT was not fitted at Monza or Spielberg 2024 (too few clean laps).
 - Monza 2024 fits MEDIUM slower than HARD when new, which the tool flags.
-- Track temperature is not measured from the data; the `--track-temp` setting rests on your own `--wear-per-10c` guess. The browser page and `sim` do not take it.
+- Track temperature is not measured from the data; the `--track-temp` setting rests on your own `--wear-per-10c` guess. The `sim` command does not take it.
 
 ## Weather
 
