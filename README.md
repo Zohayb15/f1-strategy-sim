@@ -4,7 +4,7 @@ What if a team had pitted five laps later? Picked hard tyres instead of mediums?
 
 This project replays real Formula 1 races lap by lap and lets you test a different strategy against what actually happened.
 
-> **Status:** early work in progress. The data loader, the tyre model, the race simulator, the compare command and the optimizer work; safety cars are next.
+> **Status:** early work in progress. The data loader, the tyre model, the race simulator, the compare command, the optimizer and the safety car risk runs work.
 
 ## What it will do
 
@@ -13,9 +13,9 @@ This project replays real Formula 1 races lap by lap and lets you test a differe
 3. **Simulate.** Each lap gets slower as the tyres wear, and each pit stop costs time. The simulator adds it all up.
 4. **Compare.** See how much time your strategy gains or loses against the real one, with a lap-by-lap chart.
 5. **Find the best strategy.** Search every sensible strategy and explain why the winner wins.
+6. **Weigh the risk.** Run the race 1,000 times with random safety cars and VSCs and compare the odds of each strategy, not just one result.
 
 Later:
-- **Safety cars and risk.** Run each race 1,000 times with random safety cars and compare the odds of each strategy, not just one result.
 - **Weather.** Use track temperature and rain to adjust tyre wear.
 - **Web page.** Try strategies in the browser.
 
@@ -28,6 +28,7 @@ Later:
 | Race simulator | Rebuilds a race from a strategy: lap times, pit losses, total time. |
 | Compare | Simulates your strategy and the real one for a driver, and gives the difference with a +- range. |
 | Optimizer | Tries every strategy inside stated limits (1 to 3 stops, two dry compounds, stint lengths the race supports), ranks them exactly and explains why the best wins. |
+| Safety car risk | Runs a race many times with random safety cars and VSCs (assumed odds; lap and stop costs measured from real ones) and compares strategies by how often each is fastest. |
 
 ## Data
 
@@ -188,7 +189,7 @@ result = sim.simulate(16, Strategy(["MEDIUM", "HARD"], pit_laps=[20]))
 result.total_time                          # seconds; result.laps has every lap
 ```
 
-A pit lap is the in-lap, the lap that ends in the pit lane. `simulate` also takes `laps` (lapped drivers run fewer), `lap_factor` and `lap_extra` (slow chosen laps) and `pit_loss_override` (cheaper stops), for a safety-car model to use later.
+A pit lap is the in-lap, the lap that ends in the pit lane. `simulate` also takes `laps` (lapped drivers run fewer), `lap_factor` and `lap_extra` (slow chosen laps) and `pit_loss_override` (cheaper stops); the safety car risk runs use them.
 
 ### Compare a strategy
 
@@ -317,6 +318,97 @@ result.best_by_family[0].pit_ranges            # in-laps within 1 s of that orde
 breakdown(sim, 16, result.best.strategy, real_strategy(race, 16))  # pit, wear, pace
 ```
 
+### Safety car risk
+
+Run one driver's race 1,000 times with random safety cars and VSCs; every strategy gets the same races. The default strategies are the real one, the optimizer's best, and its best for each other number of stops. Add your own in quotes, e.g. `"M 20 H"`.
+
+```bash
+python -m f1sim.risk 2024 Monza LEC
+```
+
+```
+Safety car risk: LEC Charles LECLERC (#16), Monza 2024, 53 laps
+...
+1,000 runs, seed 1 (--runs, --seed); every strategy runs the same races.
+
+Inputs (assumed = a guess, change it with its flag; measured = from race data, see --measure):
+  Safety car chance per race  50%             assumed    --sc-chance
+  VSC chance per race         40%             assumed    --vsc-chance
+  Safety car length           3-5 laps        assumed    --sc-laps
+  VSC length                  1-2 laps        assumed    --vsc-laps
+  Laps a period can cover     2 to 51         assumed    --first-lap, --green-finish
+  Safety car lap              x1.52           measured   --sc-factor
+  Restart lap after it        x1.03           measured   --restart-factor
+  VSC lap                     x1.29           measured   --vsc-factor
+  Stop under a safety car     0.59 = 15.3 s   measured   --sc-stop
+  Stop under a VSC            1.00 = 26.0 s   measured   --vsc-stop
+  Green-flag stop             26.00 s         measured   this race, median of 29 stops
+...
+Reaction rule (assumed; --no-react switches it off): when a safety car or VSC starts on lap s,
+a driver whose next planned stop is due on laps s+1 to s+10 (--react-window) pits on lap s
+instead, but only if (1) the current tyres have done at least 5 laps (--react-min-stint), (2)
+no stint grows past its compound's cap (MEDIUM 21, HARD 43 laps; --stretch), and (3) the model
+says the moved plan is faster in that run, so a reaction never costs time (on a tie the plan
+stays). Later stops stay put.
+
+Runs: 290 with a safety car only, 212 with a VSC only, 207 with both, 291 with neither.
+
+Gap = strategy minus the clean-air best (MEDIUM 21 HARD) in the same run; + = slower.
+Strategy                       Role        Clean s  Mean s Gap P10    P50    P90   Wins   +-
+MEDIUM 15 HARD                 real         4483.9  4586.2    +2.8   +4.2   +5.1   4.5%  0.7
+MEDIUM 21 HARD                 best         4479.6  4581.9    +0.0   +0.0   +0.0  95.5%  0.7
+MEDIUM 15 HARD 34 HARD         best 2-stop  4492.0  4593.9    +5.0  +12.3  +15.5   0.1%  0.1
+MEDIUM 10 HARD 24 HARD 38 HARD best 3-stop  4511.2  4612.8   +23.0  +31.6  +35.2   0.0%  0.0
+...
+Head to head against the real strategy (MEDIUM 15 HARD):
+  MEDIUM 21 HARD                  faster in  95% of runs, tied in 2%; mean gap -4.3 s
+  MEDIUM 15 HARD 34 HARD          faster in   4% of runs; mean gap +7.6 s
+  MEDIUM 10 HARD 24 HARD 38 HARD  faster in   0% of runs; mean gap +26.6 s
+
+Where the odds come from: win share and mean gap to the clean-air best, by kind of run:
+                                   No SC or VSC (291)       VSC only (212)     Safety car (497)
+MEDIUM 15 HARD                          0%     +4.2 s        0%     +4.2 s        9%     +4.5 s
+MEDIUM 21 HARD                        100%     +0.0 s      100%     +0.0 s       91%     +0.0 s
+MEDIUM 15 HARD 34 HARD                  0%    +12.3 s        0%    +12.7 s        0%    +11.5 s
+MEDIUM 10 HARD 24 HARD 38 HARD          0%    +31.6 s        0%    +32.1 s        0%    +30.0 s
+
+MEDIUM 21 HARD is fastest in 95% of runs (+- 0.7 points): 100% of the runs with no safety car
+or VSC and 94% of the runs with one.
+MEDIUM 15 HARD is fastest on its own in 4% of runs, only when a safety car starts on laps 11-14
+(the middle 80% of those runs); it ties for fastest in 2% more (the same pit laps after the
+reaction rule).
+...
+1,000 runs x 4 strategies in 0.05 s.
+```
+
+A safety car slows its laps whatever the tyre, slows the next lap a little, and makes a stop with its in-lap under it cheaper. A VSC does the same without the slow restart lap. `--no-react` turns the reaction rule off; at Monza the best one-stop wins 95.5% of runs either way.
+
+Measured with `--measure` on the three races on disk that had one:
+
+| Measured | Jeddah 2024, SC laps 7-9 | Singapore 2023, SC laps 20-22, VSC laps 44-45 | Spielberg 2024, VSC lap 66 (46 s) | Default |
+|---|---|---|---|---|
+| Safety car lap, x clean lap | 1.60 (4 cars that stayed out) | 1.45 (3 cars) | - | 1.52 |
+| Restart lap, x clean lap | 1.028 (18 cars) | 1.027 (18 cars) | - | 1.03 |
+| VSC lap, x clean lap | - | 1.32 (11 cars) | 1.26 (18 cars) | 1.29 |
+| Stop under a safety car | 12.8 s, 0.60 of the 21.4 s green stop (14 stops) | 17.5 s, 0.58 of 30.2 s (15 stops) | - | 0.59 |
+| Stop under a VSC | - | 31.5 s, 1.04 of 30.2 s (6 stops) | no stop under it | 1.0 |
+
+Lap factors cover every lap race control counts, the deploy lap included: the first full lap behind the safety car was 58-84% slower than a clean lap, the deploy lap 20-38%. A stop's cost is its in-lap plus out-lap against cars not stopping on those laps. The green stops behind the fractions rest on only 5 and 4 stops, and the VSC stop on 6 stops at one race, so treat them as rough.
+
+`python -m f1sim.risk 2024 Jeddah --check` replays each classified driver's real strategy with Jeddah's real safety car (laps 7-9). The mean absolute error falls from 162.8 s to 20.5 s over 18 drivers, all of it the model running fast. This is partly in-sample: with Jeddah's own numbers it is 6.5 s, with Singapore's 40.9 s, so the safety car factor depends on the track. Singapore 2023 falls from 185.7 s to 16.8 s, Spielberg 2024 (VSC) from 23.8 s to 9.1 s.
+
+Limits: the chances, lengths and start laps of safety cars and VSCs, and the reaction rule, are assumed, not measured, and they set the odds; change them with the flags. It is one car against the clock: no bunching behind a safety car, track position, red flags, double stacking, lower tyre wear on slow laps or rain. The measured costs rest on three races.
+
+```python
+from f1sim.risk import RiskConfig, run_risk, measure_neutral
+
+res = run_risk(sim, 16, [real_strategy(race, 16), Strategy(["MEDIUM", "HARD"], [21])],
+               RiskConfig(sc_chance=0.3), runs=1000, seed=1)
+res.win_shares()             # share of runs each strategy is fastest (ties shared)
+res.head_to_head(1, 0)       # (share faster, share tied, mean gap in s)
+measure_neutral(race, model, sim)   # safety car and VSC costs at a race that had them
+```
+
 Run the tests (offline, no internet needed):
 
 ```bash
@@ -332,7 +424,8 @@ f1-strategy-sim/
 │   ├── tyres.py  # tyre model: clean laps, fit pace and wear per compound
 │   ├── sim.py    # race simulator: strategies, pit and start loss, replay and holdout checks
 │   ├── compare.py  # your strategy vs the real one: text, +- range, HTML charts
-│   └── optimize.py # best strategy search, why it wins, field check
+│   ├── optimize.py # best strategy search, why it wins, field check
+│   └── risk.py     # safety car risk: Monte Carlo runs, SC/VSC measurement, check
 ├── tests/        # offline tests
 ├── data/         # local cache of downloaded race data (not committed)
 ├── README.md
