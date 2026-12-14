@@ -39,7 +39,8 @@ from f1sim.optimize import Limits, optimize, stint_caps
 from f1sim.sim import (Simulator, Strategy, _ascii, _by_position, span_lap_times, _not_classified,
                        _who, completed_laps, real_strategy)
 from f1sim.tyres import DRY_COMPOUNDS, MIN_DRIVER_LAPS, TyreModel, fit_tyre_model, neutral_laps
-from f1sim.weather import TEMP_DELTA_LIMIT, WEAR_PCT_LIMIT, summarize
+from f1sim.weather import (MEASURED_WEAR_PCT, MEASURED_WEAR_RACES, MEASURED_WEAR_STDERR,
+                           MEASURED_WEAR_YEARS, TEMP_DELTA_LIMIT, WEAR_PCT_LIMIT, Z95, summarize)
 
 EDIT_STOPS = 3           # the page offers 0 to 3 stops (more if the real strategy had more)
 CHECK_TOLERANCE = 0.001  # seconds; the page's self-check allows this much difference
@@ -167,8 +168,9 @@ def build_page_data(race: Race, model: TyreModel, sim: Simulator | None = None,
     pl = sim.pit_loss
     return {
         "race": model.race_name, "raceLaps": race.total_laps, "compounds": compounds,
-        "model": {c: [model.compounds[c].offset, model.compounds[c].deg_per_lap]
-                  for c in compounds},
+        # [offset, degradation, curvature (0 for a straight line)] per compound
+        "model": {c: [model.compounds[c].offset, model.compounds[c].deg_per_lap,
+                      model.compounds[c].deg2] for c in compounds},
         "fuel": model.fuel_per_lap, "start": sim.start_loss.seconds,
         "startLap": start.lap, "startCause": start.cause, "startKind": start.kind,
         "pit": {"inLap": pl.in_lap, "outLap": pl.out_lap, "total": pl.total,
@@ -184,7 +186,9 @@ def build_page_data(race: Race, model: TyreModel, sim: Simulator | None = None,
 def _weather_data(race: Race) -> dict:
     s = summarize(race)
     return {"trackMin": s.track_min, "trackMax": s.track_max, "rainLaps": s.rain_laps,
-            "tempLimit": TEMP_DELTA_LIMIT, "wearLimit": WEAR_PCT_LIMIT}
+            "tempLimit": TEMP_DELTA_LIMIT, "wearLimit": WEAR_PCT_LIMIT,
+            "wearDefault": MEASURED_WEAR_PCT, "wearStderr": MEASURED_WEAR_STDERR,
+            "wearRaces": MEASURED_WEAR_RACES, "wearYears": MEASURED_WEAR_YEARS}
 
 
 def embed_json(value) -> str:
@@ -255,7 +259,8 @@ _JS = r"""
     I: "INTERMEDIATE", INTER: "INTERMEDIATE", INTERMEDIATE: "INTERMEDIATE", W: "WET", WET: "WET"};
   var SHORT = {SOFT: "S", MEDIUM: "M", HARD: "H", INTERMEDIATE: "I", WET: "W"};
   var narrowQuery = window.matchMedia("(max-width: 600px)");
-  var state = {drv: null, comps: [], pits: [], temp: 0, wear: 0};
+  var WEAR_DEFAULT = D.weather.wearDefault;   // measured across races (f1sim.weather)
+  var state = {drv: null, comps: [], pits: [], temp: 0, wear: WEAR_DEFAULT};
   var inputs = {comp: [], num: [], range: [], legend: []};
   var lastHash = null;
   var lastRun = null;
@@ -335,10 +340,11 @@ _JS = r"""
     for (var s = 0; s < comps.length; s++) {
       var fit = D.model[comps[s]];
       var base = pace + fit[0], deg = wear === undefined ? fit[1] : fit[1] * wear;
+      var deg2 = wear === undefined ? fit[2] : fit[2] * wear;   // both wear terms scale
       var stintTime = 0.0;
       for (var n = firsts[s]; n <= lasts[s]; n++) {
         var age = ages[s] + n - firsts[s];
-        var t = base + deg * age - fuel * n;
+        var t = base + deg * age + deg2 * age * age - fuel * n;
         var kinds = [];
         if (n === D.startLap) { t += start; kinds.push(D.startLap === 1 ? "start" : "restart"); }
         if (has(outLoss, n)) { t += outLoss[n]; kinds.push("out"); }
@@ -361,7 +367,8 @@ _JS = r"""
     return ages;
   }
 
-  // ---- weather what-if (f1sim.weather.wear_factor): your own assumption
+  // ---- weather what-if (f1sim.weather.wear_factor): the temperature change is
+  // yours; the wear rate is measured unless you change it
   function weatherProblems() {
     var W = D.weather, out = [];
     if (typeof state.temp !== "number" || !isFinite(state.temp)) out.push("Track temperature change: enter a number.");
@@ -374,13 +381,28 @@ _JS = r"""
   }
   function wearFactor() { return 1 + state.wear / 100 * state.temp / 10; }
   function weatherActive() { return state.temp !== 0 && state.wear !== 0; }
+  function wearSource() {
+    return state.wear === WEAR_DEFAULT ? "measured across " + D.weather.wearRaces + " races" :
+      "set by you, not measured";
+  }
   function weatherText() {
-    if (state.temp === 0 && state.wear === 0) return "";
-    if (!weatherActive()) return "No effect yet: set both a temperature change and a wear change.";
-    return "ASSUMED weather: track " + signed(state.temp, 0) + " C vs the real race, wear " +
-      signed(state.wear, 0) + " % per 10 C, so every compound wears x" + wearFactor().toFixed(2) +
-      ". Pace on new tyres, pit loss and start loss are unchanged. The model's best above was " +
-      "found at the real temperature, so another strategy may now be faster.";
+    if (state.temp === 0) return state.wear === WEAR_DEFAULT ? "" :
+      "No effect while the track temperature change is 0.";
+    if (state.wear === 0) return "No effect: the wear change is 0.";
+    return "Weather what-if, your setting: track " + signed(state.temp, 0) + " C vs the real " +
+      "race. Tyre wear " + signed(state.wear, state.wear % 1 === 0 ? 0 : 1) + " % per 10 C, " + wearSource() + "; so " +
+      "all tyre wear x" + wearFactor().toFixed(2) + ". Pace on new tyres, pit loss and start " +
+      "loss are unchanged. The model's best above was found at the real temperature, so " +
+      "another strategy may now be faster." + downhillText();
+  }
+  function downhillText() {
+    var f = wearFactor(), out = "";
+    D.compounds.forEach(function (c) {
+      if (D.model[c][1] < 0) out += " " + c + "'s fitted wear starts downhill (new tyres " +
+        "gaining time), so scaling its wear by x" + f.toFixed(2) + " makes its early laps " +
+        (f > 1 ? "faster" : "slower") + "; read " + c + " results under this what-if with care.";
+    });
+    return out;
   }
   function readNumber(id) {
     var v = $(id).value;
@@ -491,20 +513,20 @@ _JS = r"""
       try { parsed = parseStrategy(h.s, drv); }
       catch (e) { linkMessage("The strategy in the link could not be read: " + e.message + " Showing the real strategy."); }
     }
-    setWeather(has(h, "t") ? Number(h.t) : 0, has(h, "w") ? Number(h.w) : 0);
+    setWeather(has(h, "t") ? Number(h.t) : 0, has(h, "w") ? Number(h.w) : WEAR_DEFAULT);
     loadDriver(drv, parsed);
     return true;
   }
   function setWeather(temp, wear) {
     state.temp = isFinite(temp) ? temp : 0;
-    state.wear = isFinite(wear) ? wear : 0;
+    state.wear = isFinite(wear) ? wear : WEAR_DEFAULT;
     $("temp").value = String(state.temp);
     $("wear").value = String(state.wear);
   }
   function writeHash() {
     var h = "#driver=" + encodeURIComponent(state.drv.code) + "&s=" +
       encodeURIComponent(shortText(state.comps, state.pits));
-    if (state.temp !== 0 || state.wear !== 0) h += "&t=" + state.temp + "&w=" + state.wear;
+    if (state.temp !== 0 || state.wear !== WEAR_DEFAULT) h += "&t=" + state.temp + "&w=" + state.wear;
     if (h === window.location.hash) return;
     lastHash = h;
     try { window.history.replaceState(null, "", h); }
@@ -712,7 +734,7 @@ _JS = r"""
     $("verdict").textContent = verdict;
     $("verdict-sub").textContent = "Yours minus the real strategy, both simulated for " +
       drv.code + " over " + drv.laps + " laps. A few seconds either way is inside the model's error." +
-      (wear === undefined ? "" : " Both use the assumed weather (wear x" + wear.toFixed(2) + ").");
+      (wear === undefined ? "" : " Both use your track temperature what-if (wear x" + wear.toFixed(2) + ").");
 
     var nums = $("numbers");
     clear(nums);
@@ -732,7 +754,7 @@ _JS = r"""
     $("vs-real").textContent = drv.realTotal === null ? "No real race time: a real lap time is missing." :
       "Model vs reality for " + drv.code + ": the real strategy simulated minus the real race = " +
       signed(real.total - drv.realTotal, 2) + " s" + (wear === undefined ? "." :
-      "; the simulation has the assumed weather and the real race did not, so this is not a " +
+      "; the simulation has your track temperature what-if and the real race did not, so this is not a " +
       "check of the model.");
 
     var warn = $("warnings");
@@ -1002,15 +1024,22 @@ def _weather_html(w: dict) -> str:
                 "out. " if w["rainLaps"] else ". ")
     else:
         ran = "This race has no track temperature readings. "
-    return ("<fieldset class=\"weather\"><legend>Weather what-if (assumed)</legend>\n"
-            f"<p class=\"note\">{_esc(ran)}The race data cannot measure how track temperature "
-            "changes tyre wear, so you choose it. At 0, the default, nothing changes.</p>\n"
-            "<div class=\"field\"><label for=\"temp\">Track temperature change, C</label>"
+    lo = w["wearDefault"] - Z95 * w["wearStderr"]
+    hi = w["wearDefault"] + Z95 * w["wearStderr"]
+    measured = (f"Tyre wear per 10 C hotter is measured across {w['wearRaces']} races "
+                f"({w['wearYears']}): {w['wearDefault']:+g} %, 95 % range {lo:+.0f} to "
+                f"{hi:+.0f} %. You can change it.")
+    return ("<fieldset class=\"weather\"><legend>Weather what-if</legend>\n"
+            f"<p class=\"note\">{_esc(ran)}The track temperature change is your setting; at "
+            f"0, the default, nothing changes. {_esc(measured)}</p>\n"
+            "<div class=\"field\"><label for=\"temp\">Track temperature change, C (your "
+            "setting)</label>"
             f"<input type=\"number\" id=\"temp\" value=\"0\" step=\"1\" "
             f"min=\"{-w['tempLimit']:g}\" max=\"{w['tempLimit']:g}\"></div>\n"
-            "<div class=\"field\"><label for=\"wear\">Wear change per 10 C hotter, % (your "
-            f"guess)</label><input type=\"number\" id=\"wear\" value=\"0\" step=\"5\" "
-            f"min=\"{-w['wearLimit']:g}\" max=\"{w['wearLimit']:g}\"></div>\n"
+            "<div class=\"field\"><label for=\"wear\">Wear change per 10 C hotter, % "
+            "(measured; change it if you like)</label>"
+            f"<input type=\"number\" id=\"wear\" value=\"{w['wearDefault']:g}\" "
+            f"step=\"any\" min=\"{-w['wearLimit']:g}\" max=\"{w['wearLimit']:g}\"></div>\n"
             "<p id=\"weather-line\" class=\"note\" aria-live=\"polite\"></p>\n"
             "</fieldset>\n")
 

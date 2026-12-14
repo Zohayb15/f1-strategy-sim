@@ -1,4 +1,4 @@
-"""Weather: rain laps, track temperature, and an assumed temperature setting.
+"""Weather: rain laps, track temperature, and a temperature what-if.
 
 What this module does:
 
@@ -15,7 +15,8 @@ What this module does:
   ACROSS races instead, from the same circuits raced at different temperatures
   in different years. The result is ``MEASURED_WEAR_PCT``.
 * ``adjust_for_temperature``: a what-if. You choose a track temperature change
-  (default 0: nothing changes); every degradation rate is scaled by
+  (default 0: nothing changes); every compound's wear (the straight-line rate
+  and, where the model has one, the curvature) is scaled by
   ``1 + wear_pct / 100 * delta / 10``, with wear_pct the measured value unless
   you set your own. Pace on new tyres is not changed.
 
@@ -243,7 +244,8 @@ def _clean_laps_with_temp(race: Race, model) -> list[dict]:
 def temperature_check(race: Race, model) -> TemperatureCheck | None:
     """Refit the tyre model's formula on its clean laps with two more terms,
     ``pace_per_c * (T - mean T)`` and ``wear_per_c * (T - mean T) * tyre_age``,
-    where T is the track temperature at the middle of the lap. None if the race
+    where T is the track temperature at the middle of the lap. A compound
+    whose wear the model curves gets its tyre_age^2 term here too. None if the race
     has no temperature readings or the fit cannot be made.
 
     The progress term is always fitted here (not the tyre model's assumed one),
@@ -267,6 +269,9 @@ def temperature_check(race: Race, model) -> TemperatureCheck | None:
             if c != ref:
                 cols[("offset", c)] = lambda r, c=c: 1.0 if r["compound"] == c else 0.0
             cols[("deg", c)] = lambda r, c=c: float(r["tyre_age"]) if r["compound"] == c else 0.0
+            if model.compounds[c].curved:
+                cols[("deg2", c)] = (lambda r, c=c: r["tyre_age"] ** 2 / 100.0
+                                     if r["compound"] == c else 0.0)
         cols["progress"] = lambda r: -float(r["lap_number"])
         return cols
 
@@ -295,18 +300,19 @@ def temperature_check(race: Race, model) -> TemperatureCheck | None:
 
 
 # --------------------------------------------------------------------------
-# Assumed temperature setting
+# Temperature what-if
 # --------------------------------------------------------------------------
 
 def wear_factor(track_temp_delta: float, wear_pct_per_10c: float) -> float:
-    """Multiplier on every degradation rate."""
+    """Multiplier on every compound's wear (both wear terms)."""
     return 1.0 + wear_pct_per_10c / 100.0 * track_temp_delta / 10.0
 
 
 def adjust_for_temperature(model, track_temp_delta: float, wear_pct_per_10c: float):
-    """A copy of ``model`` with every compound's degradation scaled by
-    ``wear_factor``. Adjusting an adjusted model starts again from the fitted
-    one. Returns the fitted model itself when the factor is 1.
+    """A copy of ``model`` with every compound's wear scaled by ``wear_factor``:
+    the straight-line rate and the curvature, with their standard errors.
+    Adjusting an adjusted model starts again from the fitted one. Returns the
+    fitted model itself when the factor is 1.
     Raises ValueError if the factor would be below 0 (tyres gaining grip with age).
     """
     fitted = model.unadjusted()
@@ -324,21 +330,30 @@ def adjust_for_temperature(model, track_temp_delta: float, wear_pct_per_10c: flo
         return fitted
     compounds = {
         c: dataclasses.replace(f, deg_per_lap=f.deg_per_lap * factor,
-                               deg_stderr=f.deg_stderr * factor)
+                               deg_stderr=f.deg_stderr * factor,
+                               deg2=f.deg2 * factor, deg2_stderr=f.deg2_stderr * factor)
         for c, f in fitted.compounds.items()
     }
-    note = (f"ASSUMED weather: track {track_temp_delta:+g} C vs the real race, wear "
-            f"{wear_pct_per_10c:+g} % per 10 C ({wear_source(wear_pct_per_10c)}), so every "
-            f"degradation rate x{factor:.2f}.")
+    note = what_if_text(track_temp_delta, wear_pct_per_10c)
+    extra = [downhill_text(c, factor) for c, f in fitted.compounds.items() if f.deg_per_lap < 0]
     return dataclasses.replace(fitted, compounds=compounds, track_temp_delta=track_temp_delta,
                                wear_pct_per_10c=wear_pct_per_10c, base=fitted,
-                               warnings=fitted.warnings + [note])
+                               warnings=fitted.warnings + [note] + extra)
+
+
+def downhill_text(compound: str, factor: float) -> str:
+    """Warning for a compound whose fitted wear starts downhill: scaling it
+    makes that compound gain time when wear goes up."""
+    way = "faster" if factor > 1 else "slower"
+    return (f"{compound}'s fitted wear starts downhill (new tyres gaining time), so scaling "
+            f"its wear by x{factor:.2f} makes its early laps {way}; read {compound} results "
+            f"under this what-if with care.")
 
 
 def measured_wear_label() -> str:
     lo = MEASURED_WEAR_PCT - Z95 * MEASURED_WEAR_STDERR
     hi = MEASURED_WEAR_PCT + Z95 * MEASURED_WEAR_STDERR
-    return (f"measured ({MEASURED_WEAR_RACES} races, {MEASURED_WEAR_YEARS}), "
+    return (f"measured across {MEASURED_WEAR_RACES} races ({MEASURED_WEAR_YEARS}), "
             f"+-{MEASURED_WEAR_STDERR:g} %, 95 % range {lo:+.0f} to {hi:+.0f} %")
 
 
@@ -346,7 +361,18 @@ def wear_source(wear_pct_per_10c: float) -> str:
     """Where a wear setting comes from, for printing."""
     if wear_pct_per_10c == MEASURED_WEAR_PCT:
         return measured_wear_label()
-    return "your setting, not measured"
+    return "set by you, not measured"
+
+
+def what_if_text(track_temp_delta: float, wear_pct_per_10c: float, real: str | None = None) -> str:
+    """One line about a temperature what-if: the change is the user's setting;
+    the wear rate is measured, or set by the user. ``real``: the real race's
+    track temperatures, e.g. "43.5-51.7 C"."""
+    ran = f" (which ran {real})" if real else ""
+    return (f"Weather what-if, your setting: track {track_temp_delta:+g} C vs the real "
+            f"race{ran}. Tyre wear {wear_pct_per_10c:+g} % per 10 C, "
+            f"{wear_source(wear_pct_per_10c)}; so all tyre wear x"
+            f"{wear_factor(track_temp_delta, wear_pct_per_10c):.2f}.")
 
 
 def add_temperature_args(parser: argparse.ArgumentParser) -> None:
@@ -378,10 +404,8 @@ def apply_temperature_args(race: Race, model, args) -> tuple[object, list[str]]:
     s = summarize(race)
     real = (f"{s.track_min:.1f}-{s.track_max:.1f} C" if s.track_min is not None
             else "unknown")
-    lines.append(f"ASSUMED weather: track {delta:+g} C vs the real race (which ran {real}); "
-                 f"wear {pct:+g} % per 10 C ({wear_source(pct)}), so every "
-                 f"degradation rate x{wear_factor(delta, pct):.2f}. Pace on new tyres, pit loss "
-                 "and start loss are unchanged.")
+    lines.append(what_if_text(delta, pct, real) + " Pace on new tyres, pit loss and start "
+                 "loss are unchanged.")
     return adjusted, lines
 
 
@@ -450,7 +474,9 @@ def study_race(race: Race) -> tuple[RaceRecord | None, str | None]:
         return None, (f"wet: {wet} of {timed} laps on wet tyres or in rain "
                       f"(limit {WET_SHARE_LIMIT:.0%})")
     try:
-        model = fit_tyre_model(race)
+        # Straight-line wear for every compound: MEASURED_WEAR_PCT was measured
+        # on straight-line degradation rates, one comparable number per race.
+        model = fit_tyre_model(race, curvature=False)
     except ValueError as error:
         text = str(error)
         return None, f"tyre model failed: {text.split(': ', 1)[-1]}"

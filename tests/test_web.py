@@ -65,6 +65,9 @@ class PageData(unittest.TestCase):
         w = self.data["weather"]
         self.assertIsNone(w["trackMin"])
         self.assertEqual((w["tempLimit"], w["wearLimit"]), (30.0, 100.0))
+        from f1sim.weather import MEASURED_WEAR_PCT, MEASURED_WEAR_RACES, MEASURED_WEAR_STDERR
+        self.assertEqual((w["wearDefault"], w["wearStderr"], w["wearRaces"]),
+                         (MEASURED_WEAR_PCT, MEASURED_WEAR_STDERR, MEASURED_WEAR_RACES))
 
     def test_drivers_and_left_out(self):
         codes = [d["code"] for d in self.data["drivers"]]
@@ -79,7 +82,8 @@ class PageData(unittest.TestCase):
             "startCause", "startKind", "pit", "caps", "minStint", "maxStops", "bestMaxStops",
             "tolerance", "drivers", "skipped", "warnings", "weather"})
         self.assertEqual(set(self.data["weather"]), {"trackMin", "trackMax", "rainLaps",
-                                                     "tempLimit", "wearLimit"})
+                                                     "tempLimit", "wearLimit", "wearDefault",
+                                                     "wearStderr", "wearRaces", "wearYears"})
         for d in self.data["drivers"]:
             self.assertEqual(set(d), {"n", "code", "name", "pos", "laps", "pace", "real",
                                       "realTotal", "best", "notes", "checks"})
@@ -89,9 +93,10 @@ class PageData(unittest.TestCase):
 
     def test_model_numbers(self):
         m, d = self.model, self.data
-        for c, (offset, deg) in d["model"].items():
+        for c, (offset, deg, deg2) in d["model"].items():
             self.assertEqual(offset, m.compounds[c].offset)
             self.assertEqual(deg, m.compounds[c].deg_per_lap)
+            self.assertEqual(deg2, m.compounds[c].deg2)
         self.assertEqual(d["fuel"], m.fuel_per_lap)
         self.assertEqual(d["start"], self.sim.start_loss.seconds)
         self.assertEqual(d["pit"]["inLap"], self.sim.pit_loss.in_lap)
@@ -174,12 +179,17 @@ class Page(unittest.TestCase):
             self.assertIn(label, page)
 
     def test_weather_inputs(self):
+        from f1sim.weather import MEASURED_WEAR_PCT, MEASURED_WEAR_RACES
         page = self.page
         for part in ('<label for="temp">', 'id="temp" value="0"', 'min="-30" max="30"',
-                     '<label for="wear">', 'id="wear" value="0"', 'min="-100" max="100"',
-                     'id="weather-line"', "Weather what-if (assumed)", "you choose it",
-                     "no track temperature readings"):     # the test race has no weather
+                     '<label for="wear">', f'id="wear" value="{MEASURED_WEAR_PCT:g}"',
+                     'min="-100" max="100"', 'id="weather-line"', "Weather what-if",
+                     "The track temperature change is your setting",
+                     f"measured across {MEASURED_WEAR_RACES} races", "95 % range",
+                     "You can change it", "no track temperature readings"):  # no weather here
             self.assertIn(part, page)
+        for gone in ("(assumed)", "you choose it", "cannot measure", "your guess", "ASSUMED"):
+            self.assertNotIn(gone, page)
 
     def test_nothing_external(self):
         low = self.page.lower()

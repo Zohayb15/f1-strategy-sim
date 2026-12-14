@@ -183,7 +183,11 @@ def compare_strategies(sim: Simulator, driver_number: int, base: Strategy, other
     either strategy uses (``deg_stderr``), the pace offset of every such
     compound except the reference (``offset_stderr``) and the pit loss per
     stop (``PitLoss.total_stderr``). The larger of the up and down changes of
-    each are added in quadrature. Correlations between the fitted numbers are
+    each are added in quadrature. For a compound with curved wear, its rate
+    and curvature are one input: the delta is a straight line in each, so its
+    change is sqrt(a^2 + b^2 + 2 r a b), with a and b the changes for one
+    standard error of each and r their fitted correlation
+    (``deg_deg2_corr``). Other correlations between the fitted numbers are
     ignored. Inputs both strategies share equally (driver pace, race progress,
     start loss) cancel and add nothing. Raises ValueError like ``simulate``.
     About 2 + 4 x (inputs) simulations, a few milliseconds.
@@ -211,8 +215,22 @@ def compare_strategies(sim: Simulator, driver_number: int, base: Strategy, other
             def deg(step, c=c, fit=fit):
                 f = replace(fit, deg_per_lap=fit.deg_per_lap + step)
                 return replace(model, compounds={**model.compounds, c: f}), sim.pit_loss
-            sens.append(Sensitivity(f"{c} degradation", f"{fit.deg_stderr:.3f} s/lap",
-                                    moved(deg, fit.deg_stderr)))
+            if fit.curved and fit.deg2_stderr > 0:
+                def deg2(step, c=c, fit=fit):
+                    f = replace(fit, deg2=fit.deg2 + step)
+                    return replace(model, compounds={**model.compounds, c: f}), sim.pit_loss
+                # Signed changes for one stderr up (the delta is linear in each).
+                up_deg = delta_with(*deg(fit.deg_stderr)) - delta
+                up_deg2 = delta_with(*deg2(fit.deg2_stderr)) - delta
+                r = fit.deg_deg2_corr
+                change = math.sqrt(max(up_deg ** 2 + up_deg2 ** 2 + 2 * r * up_deg * up_deg2,
+                                       0.0))
+                sens.append(Sensitivity(f"{c} degradation (curved)",
+                                        f"{fit.deg_stderr:.3f} s/lap, {fit.deg2_stderr:.5f} "
+                                        f"s/lap^2, r {r:+.2f}", change))
+            else:
+                sens.append(Sensitivity(f"{c} degradation", f"{fit.deg_stderr:.3f} s/lap",
+                                        moved(deg, fit.deg_stderr)))
         if c != model.reference and fit.offset_stderr > 0:
             def off(step, c=c, fit=fit):
                 f = replace(fit, offset=fit.offset + step)
@@ -280,7 +298,7 @@ class Report:
     position: Position | None
     notes: list[str] = field(default_factory=list)
     model_warnings: list[str] = field(default_factory=list)
-    weather_adjusted: bool = False   # assumed track temperature change in use
+    weather_adjusted: bool = False   # the user's track temperature what-if is in use
     first_lap: int = 1               # totals run from this lap (the restart lap if lap 1
                                      # was neutralised)
 
@@ -525,8 +543,8 @@ def model_vs_reality(rep: Report) -> str | None:
         text += (f"; {green:+.2f} s of it on green laps, the rest on {neutral} safety car / VSC "
                  "laps, which the simulation does not have")
     if rep.weather_adjusted:
-        text += ("; the simulation has the assumed weather and the real race did not, so this "
-                 "is not a check of the model")
+        text += ("; the simulation has your track temperature what-if and the real race did "
+                 "not, so this is not a check of the model")
     return text + "."
 
 
@@ -615,10 +633,12 @@ def format_report(rep: Report, summary: bool = False) -> str:
     if c is not None and rep.real != rep.yours:
         lines += [""] + _wrap("The +- moves each uncertain input by one standard error, one at "
                               "a time, and adds the changes in quadrature:")
+        name_w = max([22] + [len(s.name) for s in c.sensitivity])
+        step_w = max([18] + [len(s.step) for s in c.sensitivity])
         for s in c.sensitivity:
             extra = ("  (same number of stops)" if s.name == "Pit loss"
                      and len(rep.real.pit_laps) == len(rep.yours.pit_laps) else "")
-            lines.append(f"  {s.name:<22} +- {s.step:<18} {s.change:5.2f} s{extra}")
+            lines.append(f"  {s.name:<{name_w}} +- {s.step:<{step_w}} {s.change:5.2f} s{extra}")
         lines += _wrap("Driver pace, race progress and start loss are the same in both, so "
                        "they cancel. " + NOT_COVERED)
     if rep.notes:

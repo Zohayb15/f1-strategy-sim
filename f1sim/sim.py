@@ -1,7 +1,8 @@
 """Rebuild one driver's race from a tyre strategy, and check it against reality.
 
 Each lap is the tyre model's clean-air lap time for that driver, compound,
-tyre age and lap number. On top of that:
+tyre age and lap number (``TyreModel.lap_time``: wear is a straight line in
+tyre age, or a curve for a compound that passed ``tyres.CURVE_RULE``). On top of that:
 
     lap 1      + start loss  (race-wide median of real lap 1 minus model lap 1)
     in-lap     + in-lap pit loss   (race-wide median over green-flag stops)
@@ -706,10 +707,10 @@ class Simulator:
         total_time = 0.0
         for compound, first, last, age0 in strategy.stints(n_laps, first_lap):
             fit = model.compounds[compound]
-            base, deg = pace + fit.offset, fit.deg_per_lap
+            base, deg, deg2 = pace + fit.offset, fit.deg_per_lap, fit.deg2
             for n in range(first, last + 1):
                 age = age0 + n - first
-                t = base + deg * age - fuel * n
+                t = base + deg * age + deg2 * age * age - fuel * n
                 if lap_factor:
                     t *= lap_factor.get(n, 1.0)
                 kinds = []
@@ -997,7 +998,8 @@ class Holdout:
         return out
 
 
-def holdout(race: Race, min_first_stint_laps: int = MIN_FIRST_STINT_LAPS) -> Holdout:
+def holdout(race: Race, min_first_stint_laps: int = MIN_FIRST_STINT_LAPS,
+            curvature: bool = True) -> Holdout:
     """Predict each driver's race after their first stint, from a model that
     never saw their laps.
 
@@ -1007,6 +1009,8 @@ def holdout(race: Race, min_first_stint_laps: int = MIN_FIRST_STINT_LAPS) -> Hol
     lap time minus the model's tyre and progress terms), re-measure the pit
     and start losses from the other drivers, then predict from their first
     in-lap to the flag and compare with their real time over the same laps.
+    ``curvature=False`` fits every compound as a straight line (see
+    ``tyres.CURVE_RULE``).
     """
     began = time.perf_counter()
     clean, _ = clean_laps(race)
@@ -1025,7 +1029,7 @@ def holdout(race: Race, min_first_stint_laps: int = MIN_FIRST_STINT_LAPS) -> Hol
             if not strategy.pit_laps:
                 raise ValueError("no pit stop, so nothing after the first stint")
             first = strategy.pit_laps[0]
-            model = fit_tyre_model(race, exclude_drivers={d})
+            model = fit_tyre_model(race, exclude_drivers={d}, curvature=curvature)
             own = [row for row in clean if row["driver_number"] == d
                    and row["lap_number"] < first and row["compound"] in model.compounds]
             if len(own) < min_first_stint_laps:
@@ -1033,7 +1037,7 @@ def holdout(race: Race, min_first_stint_laps: int = MIN_FIRST_STINT_LAPS) -> Hol
                                  f"{min_first_stint_laps}")
             pace = _median([
                 row["lap_duration"] - model.compounds[row["compound"]].offset
-                - model.compounds[row["compound"]].deg_per_lap * row["tyre_age"]
+                - model.compounds[row["compound"]].wear(row["tyre_age"])
                 + model.fuel_per_lap * row["lap_number"] for row in own])
             model = replace(model, driver_pace={**model.driver_pace, d: pace})
             sim = Simulator(race, model, exclude_drivers={d}, start=start)
@@ -1105,9 +1109,13 @@ def _start_lines(race: Race, sim: Simulator) -> list[str]:
 def _race_report(race: Race, model: TyreModel) -> str:
     sim = Simulator(race, model)
     pl, sl = sim.pit_loss, sim.start_loss
+    curved = [c for c, f in model.compounds.items() if f.curved]
     lines = [f"Race simulator: {model.race_name}, {model.total_laps} laps",
              f"Tyre model: {', '.join(model.compounds)} fitted; race progress "
-             f"{model.fuel_per_lap:.3f} s/lap ({model.fuel_source})",
+             f"{model.fuel_per_lap:.3f} s/lap ({model.fuel_source}); wear "
+             + (f"curved for {', '.join(curved)}, a straight line for the rest"
+                if curved else "a straight line for every compound")
+             + " (python -m f1sim.tyres says why)",
              ""]
     lines += _start_lines(race, sim)
     excluded = "; ".join(f"{n} {reason}" for reason, n in pl.excluded.items())

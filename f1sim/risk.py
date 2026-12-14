@@ -1634,7 +1634,7 @@ def main(argv: list[str] | None = None) -> int:
         if driver not in model.driver_pace:
             raise ValueError(f"{who} has no fitted pace in the {model.race_name} tyre model (it "
                              f"needs at least {MIN_DRIVER_LAPS} clean laps from a driver).")
-        # The assumed weather applies to the runs only; --measure and --check
+        # The temperature what-if applies to the runs only; --measure and --check
         # above compare the fitted model with the real race.
         model, weather_notes = apply_temperature_args(race, model, args)
         for line in weather_notes:

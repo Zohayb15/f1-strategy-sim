@@ -8,7 +8,7 @@ This project replays real Formula 1 races lap by lap and lets you test a differe
 
 ## Status
 
-Built: data loader, tyre model, race simulator, compare, optimizer, safety car risk (with odds measured from every race of 2023-2026), weather and a browser page. Wet races are not modelled: laps on wet tyres, and laps on dry tyres while rain falls, are left out. Track temperature is a what-if setting; how much it changes tyre wear is measured across 79 races, with a wide range (see [Weather](#weather)). It is a clean-air, one-car model.
+Built: data loader, tyre model, race simulator, compare, optimizer, safety car risk (with odds measured from every race of 2023-2026), weather and a browser page. Wet races are not modelled: laps on wet tyres, and laps on dry tyres while rain falls, are left out. Track temperature is a what-if setting; how much it changes tyre wear is measured across 79 races, with a wide range (see [Weather](#weather)). Tyre wear is a straight line in tyre age, or a curve for a compound where the race's data shows one (see [Tyre wear shape](#tyre-wear-shape)). It is a clean-air, one-car model.
 
 ## Quick start
 
@@ -41,9 +41,13 @@ python -m f1sim.tyres 2024 Monza
 ```
 
 ```
-Compound  Laps  Stints  Pace vs MEDIUM new  Degradation s/lap
-MEDIUM     236      19  reference           +0.037 +- 0.013
-HARD       666      29  -0.352 +- 0.109     +0.050 +- 0.005
+Compound  Laps  Stints  Pace vs MEDIUM new  Degradation s/lap  Curvature s/lap^2
+MEDIUM     236      19  reference           +0.037 +- 0.013   none (straight)
+HARD       666      29  -0.352 +- 0.109     +0.050 +- 0.005   none (straight)
+
+Wear shape: lap time rises by degradation x age + curvature x age^2.
+  MEDIUM: straight line: too few old tyres to test a curve (18 clean laps at age >= 15 from 5 driver(s); needs 30 from 3)
+  HARD: straight line: curvature under 3 standard errors above 0; data said -0.00008 +- 0.00040
 ...
   - MEDIUM is slower than HARD when new by 0.35 s: unexpected.
 ```
@@ -138,7 +142,7 @@ python -m f1sim.optimize 2024 Monza LEC --track-temp +10
 ```
 
 ```
-ASSUMED weather: track +10 C vs the real race (which ran 43.5-51.7 C); wear +25.6 % per 10 C (measured (79 races, 2023-2026), +-9.9 %, 95 % range +6 to +45 %), so every degradation rate x1.26. ...
+Weather what-if, your setting: track +10 C vs the real race (which ran 43.5-51.7 C). Tyre wear +25.6 % per 10 C, measured across 79 races (2023-2026), +-9.9 %, 95 % range +6 to +45 %; so all tyre wear x1.26. ...
    1  MEDIUM 21 HARD                      1    4487.93    0.00      -  20-21
 ...
    3  MEDIUM 17 HARD 35 HARD              2    4497.21    9.29    1.8  12-21, 31-39
@@ -146,13 +150,13 @@ ASSUMED weather: track +10 C vs the real race (which ran 43.5-51.7 C); wear +25.
 
 10 C hotter costs the best one-stop 8.3 s; the two-stop stays 9.3 s behind. With `--wear-per-10c 100` (wear twice as fast) the two-stop comes within 0.16 s.
 
-**Make the browser page**: one HTML file to try strategies, no internet needed. It has the same weather what-if as the commands (a temperature change and your own wear guess, both 0 by default).
+**Make the browser page**: one HTML file to try strategies, no internet needed. It has the same weather what-if as the commands: a track temperature change (your setting, 0 by default, so nothing changes) and the wear per 10 C (the measured +25.6 % by default, which you can change).
 
 ```bash
 python -m f1sim.web 2024 Monza --html monza.html
 ```
 
-**Run the tests** (286, offline):
+**Run the tests** (302, offline; one runs the page's JavaScript and is skipped without `node`):
 
 ```bash
 python -m unittest
@@ -167,7 +171,7 @@ Simulated minus real race time, mean absolute error over each race's drivers:
 | Monza 2024 | 5.7 s (3.0 s) | 0.25 s |
 | Spielberg 2024 | 23.8 s (20.6 s); 9.5 s on green laps | 0.44 s; 0.23 s on green laps |
 | Sakhir 2024 | 11.9 s (3.4 s) | 0.38 s |
-| Barcelona 2024 | 6.0 s (4.1 s) | 0.23 s |
+| Barcelona 2024 | 6.0 s (4.1 s) | 0.22 s |
 | Budapest 2024 | 6.1 s (4.2 s) | 0.47 s |
 | Zandvoort 2024 | 6.6 s (3.8 s) | 0.24 s |
 | Suzuka 2024, from the restart on lap 3 | 6.9 s (3.3 s) | 0.38 s |
@@ -187,7 +191,7 @@ Result: mean absolute error of simulated minus real race time (green laps leave 
 Limits:
 
 - No traffic, overtaking or track position: one car against the clock, so it usually comes out fast.
-- Tyre wear is a straight line; stints are capped at the oldest tyre age seen.
+- Tyre wear is a straight line in tyre age unless a compound passes the curve rule (14 of 198 compound fits did, across 77 dry races); stints are capped at the oldest tyre age seen, so no curve or line runs past the data. A sudden "cliff" is not modelled.
 - The numbers come from the same race: hindsight.
 - Small differences are inside the model's error. The tools say "too close to call" when the +- includes zero.
 - Safety car and VSC chances, counts, lengths and start laps are measured from 93 races (2023-2026). Per circuit that is only 3 or 4 races, too few to tell tracks apart, so `--odds track` gives every circuit the all-races rate for now. Safety cars and VSCs are drawn independently (22 of the 93 races had both; independent draws give about 20). Periods with a red flag inside, or with a missing message, are counted, but their length is not used. Some 2026 race control logs miss messages (Monza 2026 has a safety car with no end message). The reaction rule is an assumption. The lap and stop costs are measured from three races (thin evidence); the VSC stop cost rests on six stops at one race.
@@ -227,25 +231,72 @@ Track temperature, across races: the same circuit ran at different temperatures 
 | % of wear: no year effect | +24 % | +4 to +43 % |
 | % of wear: without 2026 | +19 % | +0.5 to +38 % |
 
-Leaving out one circuit at a time keeps the % figure between +20 % and +32 %; leaving out one year, between +19 % (no 2026) and +26 %. A hotter track wearing tyres faster is the expected direction, and the size holds across variants, so +25.6 % per 10 C (95 % range +6 to +45 %) is now the default of `--wear-per-10c`. `--track-temp` still defaults to 0, so nothing changes unless you ask. It scales every compound's wear by `1 + wear / 100 x change / 10`; pace on new tyres, pit loss and start loss stay as measured.
+Leaving out one circuit at a time keeps the % figure between +20 % and +32 %; leaving out one year, between +19 % (no 2026) and +26 %. A hotter track wearing tyres faster is the expected direction, and the size holds across variants, so +25.6 % per 10 C (95 % range +6 to +45 %) is now the default of `--wear-per-10c`. `--track-temp` still defaults to 0, so nothing changes unless you ask. It scales every compound's wear by `1 + wear / 100 x change / 10` (both terms, for a curved compound); pace on new tyres, pit loss and start loss stay as measured. The across-races fit uses each race's straight-line degradation rates (no curves), so the +25.6 % stays one comparable number per race.
 
 How far to trust it: the range is wide, and without 2026 the lower end only just clears zero. The races scatter about three times more than their own standard errors say (chi-square per degree of freedom about 10), so the +- is widened to match, or clustered by circuit if that is larger. SOFT, MEDIUM and HARD are different Pirelli compounds at different circuits and years; cars change every year (2026 most); circuits get resurfaced; and each race's degradation depends on its fuel term. Year effects and circuit x compound effects soak up some of this, but not all. OpenF1 sometimes reports a track temperature of 0.0 (a missing reading); those are ignored.
+
+## Tyre wear shape
+
+Real tyres often lose more time per lap as they age. The tyre model can add a curvature term, curvature x tyre age^2, to each compound's straight line. It is kept for a compound only if all of these hold, a rule set before any result was looked at (`CURVE_RULE` in `f1sim/tyres.py`):
+
+- at least 30 clean laps at tyre age 15 or more, from at least 3 drivers;
+- the curvature is more than 3 standard errors above 0 (the larger of the classic and the cluster-robust one, by driver);
+- it lowers the error on drivers left out of the fit (5-fold cross-validation by driver);
+- when the race progress term is fitted, it still passes its own rule with the curve in.
+
+Otherwise the compound stays a straight line, and `python -m f1sim.tyres` says why. Only a quadratic was tried.
+
+Checked on every cached dry race of 2023-2026 with a holdout (93 races; 10 wet left out, and 6 where the tyre model or the holdout cannot run; 77 used): holdout error per lap with the straight line for every compound, then with the rule.
+
+| | Straight line | With the rule |
+|---|---|---|
+| Mean over 77 races, all laps | 4.061 s/lap | 4.058 s/lap |
+| Mean over 77 races, green laps | 0.3661 s/lap | 0.3657 s/lap |
+| Races better / worse / same, all laps | | 11 / 9 / 57 |
+| Races better / worse / same, green laps | | 9 / 11 / 57 |
+
+The rule kept a curve for 14 of 198 compound fits (SOFT 3 of 51, MEDIUM 6 of 75, HARD 5 of 72) in 11 races. In those 11 the green-lap holdout improved in 8 and worsened in 3 (mean -0.009 s/lap). The other 9 races that changed have no curve in their full-race model; a curve appeared there only in some holdout refits, with one driver left out, and those mostly got worse (Budapest 2023 +0.024 s/lap, Las Vegas 2024 +0.019 s/lap). Overall the gain is small: -0.0004 s/lap on green laps, inside the race-to-race noise (standard error 0.0009). It is used because the overall holdout error went down, the condition set before the check; most races keep the straight line.
+
+| Race | Curved in the full fit | Green holdout s/lap, straight | With the rule | Change |
+|---|---|---|---|---|
+| Monte Carlo 2026 | SOFT, MEDIUM | 0.846 | 0.810 | -0.035 |
+| Marina Bay 2025 | MEDIUM | 0.586 | 0.553 | -0.033 |
+| Lusail 2024 | MEDIUM | 0.515 | 0.499 | -0.016 |
+| Las Vegas 2023 | HARD | 0.404 | 0.391 | -0.013 |
+| Spielberg 2026 | HARD | 0.296 | 0.283 | -0.013 |
+| Montreal 2026 | SOFT, MEDIUM | 0.436 | 0.432 | -0.004 |
+| Suzuka 2025 | HARD | 0.163 | 0.161 | -0.002 |
+| Monza 2025 | MEDIUM | 0.634 | 0.634 | -0.000 |
+| Madrid 2026 | HARD | 0.710 | 0.714 | +0.004 |
+| Baku 2026 | SOFT | 0.375 | 0.379 | +0.004 |
+| Marina Bay 2023 | MEDIUM, HARD | 0.573 | 0.580 | +0.007 |
+| Budapest 2023 | none | 0.321 | 0.345 | +0.024 |
+| Las Vegas 2024 | none | 0.473 | 0.492 | +0.019 |
+| Austin 2023 | none | 0.262 | 0.277 | +0.015 |
+| Zandvoort 2025 | none | 0.385 | 0.396 | +0.011 |
+| Montreal 2023 | none | 0.399 | 0.402 | +0.002 |
+| Austin 2025 | none | 0.200 | 0.203 | +0.002 |
+| Monza 2023 | none | 0.177 | 0.179 | +0.002 |
+| Marina Bay 2024 | none | 0.345 | 0.347 | +0.001 |
+| Barcelona 2024 | none | 0.227 | 0.224 | -0.002 |
+
+The other 57 races are unchanged. A curved compound's rate and curvature move together (their estimates are strongly negatively correlated), so `compare` treats them as one input and uses the fitted correlation for its +-. Reproduce one race with `python -m f1sim.sim 2025 "Marina Bay"`; `fit_tyre_model(race, curvature=False)` and `holdout(race, curvature=False)` give the straight line.
 
 ## How it works
 
 | Piece | What it does |
 |---|---|
 | Data loader | Downloads one race from OpenF1 and caches it. |
-| Tyre model | Fits each compound's pace and wear from real lap times. |
+| Tyre model | Fits each compound's pace and wear from real lap times; wear curves only where the data shows it. |
 | Race simulator | Rebuilds a race from a strategy; replay and holdout checks. |
 | Compare | Your strategy against the real one, with a +- range. |
 | Optimizer | Ranks every strategy within limits and explains the best. |
 | Safety car risk | Runs a race many times with random safety cars and VSCs. |
 | Safety car odds | Measures how often, how many, how long and where, from 93 races. |
-| Weather | Leaves out rain laps; reports temperatures; an assumed temperature what-if. |
+| Weather | Leaves out rain laps; reports temperatures; a track temperature what-if (your setting) with wear measured across races. |
 | Web page | One local page to try strategies in the browser. |
 
-The model: lap time = driver pace + compound offset + degradation x tyre age - race progress x lap number, plus a start loss on lap 1 (or on the restart lap, when lap 1 was neutralised) and a measured pit loss per stop.
+The model: lap time = driver pace + compound offset + degradation x tyre age (+ curvature x tyre age^2, for a compound that passes the curve rule) - race progress x lap number, plus a start loss on lap 1 (or on the restart lap, when lap 1 was neutralised) and a measured pit loss per stop.
 
 ## Use it from Python
 

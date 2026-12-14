@@ -10,15 +10,20 @@ The search space, for one driver over the laps they completed:
     every stint at least ``min_stint`` laps long, and no longer than that
     compound's cap: the oldest tyre age the compound really reached on a clean
     lap at this race, plus one lap (a new set's Nth lap is at tyre age N - 1),
-    plus ``stretch`` laps if asked. The tyre model is a straight line, so it has
-    no evidence past that age, and without a cap it would run one set for 50 laps.
+    plus ``stretch`` laps if asked. The tyre model (a straight line, or a gentle
+    curve where the data shows one) has no evidence past that age, and without
+    a cap it would run one set for 50 laps.
 
 Every candidate is costed exactly, with no sampling and no pruning by time.
 For a strategy on new tyres the simulator's total is a closed form:
 
     total = sum over laps n of (pace - fuel * n)  +  start loss
           + stops * (in-lap loss + out-lap loss)
-          + sum over stints of  L * offset[c] + deg[c] * (L * age0 + L * (L - 1) / 2)
+          + sum over stints of  L * offset[c] + deg[c] * (sum of the L ages)
+                                + deg2[c] * (sum of the L squared ages)
+
+with the stint's ages age0 .. age0 + L - 1 (sums in ``_age_sums``); deg2 is 0
+for a compound whose wear is a straight line.
 
 The first line is the same for every strategy of one driver, so the ranking
 only depends on the pit stops and the stints. ``strategy_time`` gives that
@@ -250,9 +255,19 @@ def limit_problems(strategy: Strategy, laps: int, caps: Mapping[str, StintCap | 
 # Exact totals
 # --------------------------------------------------------------------------
 
-def _stint_cost(offset: float, deg: float, length: int, age0: int = 0) -> float:
-    """Sum over one stint of offset + deg * tyre age."""
-    return length * offset + deg * (length * age0 + length * (length - 1) / 2)
+def _age_sums(length: int, age0: int = 0) -> tuple[int, int]:
+    """(sum of ages, sum of squared ages) over ages age0 .. age0 + length - 1."""
+    def squares(n: int) -> int:          # 0^2 + 1^2 + ... + n^2; 0 for n < 0
+        return n * (n + 1) * (2 * n + 1) // 6 if n > 0 else 0
+    return (length * age0 + length * (length - 1) // 2,
+            squares(age0 + length - 1) - squares(age0 - 1))
+
+
+def _stint_cost(offset: float, deg: float, length: int, age0: int = 0,
+                deg2: float = 0.0) -> float:
+    """Sum over one stint of offset + deg * tyre age + deg2 * tyre age^2."""
+    ages, squares = _age_sums(length, age0)
+    return length * offset + deg * ages + deg2 * squares
 
 
 def _constant(sim: Simulator, driver_number: int, laps: int) -> float:
@@ -289,7 +304,7 @@ def strategy_time(sim: Simulator, driver_number: int, strategy: Strategy,
         if c not in model.compounds:
             raise ValueError(f"{c} was not fitted for {model.race_name}")
         fit = model.compounds[c]
-        total += _stint_cost(fit.offset, fit.deg_per_lap, last - first + 1, age0)
+        total += _stint_cost(fit.offset, fit.deg_per_lap, last - first + 1, age0, fit.deg2)
     return total
 
 
@@ -298,7 +313,7 @@ class Breakdown:
     """``a`` minus ``b`` in seconds, split exactly into three parts.
 
     pit  = (stops of a - stops of b) x pit loss per stop
-    wear = sum over laps of degradation x tyre age, a minus b
+    wear = sum over laps of the tyre's wear at its age, a minus b
     pace = sum over laps of compound offset, a minus b
     pit + wear + pace = total; driver pace, race progress and start loss are
     the same for both, so they cancel.
@@ -330,7 +345,8 @@ def breakdown(sim: Simulator, driver_number: int, a: Strategy, b: Strategy,
                 raise ValueError(f"{c} was not fitted for {model.race_name}")
             fit = model.compounds[c]
             length = last - first + 1
-            wear += fit.deg_per_lap * (length * age0 + length * (length - 1) / 2)
+            ages, squares = _age_sums(length, age0)
+            wear += fit.deg_per_lap * ages + fit.deg2 * squares
             pace += length * fit.offset
             per[c] = per.get(c, 0) + length
         parts.append((len(s.pit_laps), wear, pace, per))
@@ -418,7 +434,8 @@ def _search(model: TyreModel, stop_cost: float, laps: int, compounds: Sequence[s
     for c in compounds:
         fit = model.compounds[c]
         top = min(cap[c], laps)
-        costs[c] = [_stint_cost(fit.offset, fit.deg_per_lap, n) for n in range(top + 1)]
+        costs[c] = [_stint_cost(fit.offset, fit.deg_per_lap, n, 0, fit.deg2)
+                    for n in range(top + 1)]
     by_stops: dict[int, int] = {}
     entries: list[tuple] = []
     families: list[tuple] = []
@@ -653,8 +670,8 @@ IGNORES = [
     "undercut and overcut against rivals, and team orders;",
     "how many sets of each compound the driver really had left (every stint here is a "
     "new set, the first one included);",
-    "tyre 'cliff' behaviour: wear is a straight line, which is why stints are capped at "
-    "the oldest age seen;",
+    "tyre 'cliff' behaviour: wear is a straight line, or a gentle curve where the data "
+    "shows one, so stints are capped at the oldest age seen;",
     "hindsight: the tyre numbers and the pit loss come from this same race, which no "
     "team had before the start.",
 ]
@@ -831,7 +848,7 @@ def format_driver_report(rep: DriverReport, top: int = 10, show_all: bool = Fals
     lines.append("one standard error); * = too close to call against the best.")
     ties = [f for f in res.best_by_family[1:top] if abs(f.best.total_time - best.total_time) <= TIE]
     if ties or any(abs(e.total_time - best.total_time) <= TIE for e in res.entries[1:2]):
-        lines += _wrap("'=' marks an exact tie. With new tyres and straight-line wear, the order "
+        lines += _wrap("'=' marks an exact tie. With new tyres and wear set by tyre age, the order "
                        "of the stints does not change the total, so the same stints in another "
                        "order tie.")
 
@@ -901,7 +918,7 @@ def format_driver_report(rep: DriverReport, top: int = 10, show_all: bool = Fals
         head = f"  {'':<34}" + "".join(f"{name:>16}" for name, _ in columns)
         lines.append(head)
         rows = [("Pit stops (stops x pit loss)", "pit"),
-                ("Tyre wear (deg x tyre age, all laps)", "wear"),
+                ("Tyre wear (by tyre age, all laps)", "wear"),
                 ("Compound pace (offset, all laps)", "pace"), ("Total", "total")]
         for label, attr in rows:
             lines.append(f"  {label:<34}" + "".join(f"{_signed(getattr(bd, attr)):>16}"

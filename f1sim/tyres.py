@@ -5,6 +5,7 @@ The model, fitted by least squares on clean laps (pure Python):
     lap_time = driver_pace[driver]
              + offset[compound]                 # 0 for the reference compound
              + deg_per_lap[compound] * tyre_age
+             + deg2[compound] * tyre_age^2      # 0 unless the data shows a curve
              - fuel_per_lap * lap_number
 
 ``fuel_per_lap`` is a "race progress" term: the car gets lighter as fuel burns
@@ -13,6 +14,12 @@ holds both. Inside one stint tyre age and lap number rise together, so the
 term is only pinned down by the jump in pace after a pit stop. When the data
 does not pin it down (see ``FUEL_RULE``), the model uses an assumed fuel
 effect instead and says so in ``fuel_source``.
+
+Wear is a straight line in tyre age unless a compound passes ``CURVE_RULE``
+(enough laps on old tyres, a curvature more than 3 standard errors above 0,
+and a lower error on drivers left out of the fit); then it also gets the
+``deg2`` term, so its wear per lap grows as the tyre ages. Each compound's
+``curve_note`` says why it is curved or straight.
 
 Usage:
     from f1sim.data import load_race
@@ -51,6 +58,24 @@ FUEL_RULE = (
     f"fitted term kept only if it is > {FUEL_MIN_T:g} standard errors above 0, "
     f"its standard error is <= {FUEL_MAX_STDERR} s/lap and it is <= {FUEL_MAX} s/lap"
 )
+
+# Curved wear: a compound may add deg2 x tyre_age^2 to its straight line. The
+# curve is kept only if all of these hold; otherwise the compound stays a
+# straight line. Chosen before looking at any race.
+CURVE_OLD_AGE = 15          # laps: a tyre this old or older is "old"
+CURVE_MIN_OLD_LAPS = 30     # clean laps on old tyres of that compound, at least
+CURVE_MIN_OLD_DRIVERS = 3   # drivers those old-tyre laps come from, at least
+CURVE_MIN_T = 3.0           # curvature > 3 standard errors above 0 (the larger of
+                            # the classic and the cluster-robust one)
+CURVE_FOLDS = 5             # cross-validation by driver: the curve must lower the
+                            # error on drivers left out of the fit
+CURVE_RULE = (
+    f"curve kept only if the compound has >= {CURVE_MIN_OLD_LAPS} clean laps at tyre age "
+    f">= {CURVE_OLD_AGE} from >= {CURVE_MIN_OLD_DRIVERS} drivers, the curvature is > "
+    f"{CURVE_MIN_T:g} standard errors above 0, and it lowers the error on drivers left out "
+    f"of the fit ({CURVE_FOLDS}-fold, by driver)"
+)
+_CURVE_SCALE = 100.0        # the fit uses (age / 10)^2 to keep the numbers well scaled
 
 SLOW_LAP_FACTOR = 1.05   # coarse filter: laps > 5% slower than the driver's median
 OUTLIER_MADS = 3.5       # residual filter: |residual - median| > 3.5 robust SDs
@@ -424,14 +449,19 @@ class _Fit:
     stderr: dict            # name -> max(OLS, cluster-robust) standard error
     residuals: list[float]
     ssr: float
+    corr: dict = field(default_factory=dict)   # compound -> correlation of deg and deg2
 
 
-def _ols(rows: list[dict], ref: str, fuel_fixed: float | None) -> _Fit:
+
+def _ols(rows: list[dict], ref: str, fuel_fixed: float | None, curved=()) -> _Fit:
+    """Least squares of the tyre model. ``curved``: compounds that also get a
+    curvature term, ("deg2", c), fitted on (age / 10)^2 (see ``_CURVE_SCALE``)."""
     drivers = sorted({r["driver_number"] for r in rows})
     compounds = [c for c in DRY_COMPOUNDS if any(r["compound"] == c for r in rows)]
     names: list = [("driver", d) for d in drivers]
     names += [("offset", c) for c in compounds if c != ref]
     names += [("deg", c) for c in compounds]
+    names += [("deg2", c) for c in compounds if c in curved]
     if fuel_fixed is None:
         names.append("fuel")
     index = {name: i for i, name in enumerate(names)}
@@ -442,6 +472,8 @@ def _ols(rows: list[dict], ref: str, fuel_fixed: float | None) -> _Fit:
         if r["compound"] != ref:
             x.append((index[("offset", r["compound"])], 1.0))
         x.append((index[("deg", r["compound"])], float(r["tyre_age"])))
+        if r["compound"] in curved:
+            x.append((index[("deg2", r["compound"])], r["tyre_age"] ** 2 / _CURVE_SCALE))
         if fuel_fixed is None:
             x.append((index["fuel"], -float(r["lap_number"])))
         return x
@@ -496,7 +528,16 @@ def _ols(rows: list[dict], ref: str, fuel_fixed: float | None) -> _Fit:
         row = inv[i]
         robust = c * sum(row[a] * sum(meat[a][b] * row[b] for b in range(k)) for a in range(k))
         stderr[name] = math.sqrt(max(classic, robust, 0.0))
-    return _Fit(params, stderr, residuals, ssr)
+    # Correlation of each curved compound's rate and curvature (from the
+    # classic covariance): the two move together, so the uncertainty of a
+    # stint's wear must use it (f1sim.compare).
+    corr = {}
+    for c in compounds:
+        if ("deg2", c) in index:
+            i, j = index[("deg", c)], index[("deg2", c)]
+            den = math.sqrt(max(inv[i][i] * inv[j][j], 0.0))
+            corr[c] = inv[i][j] / den if den > 0 else 0.0
+    return _Fit(params, stderr, residuals, ssr, corr)
 
 
 # --------------------------------------------------------------------------
@@ -510,10 +551,27 @@ class CompoundFit:
     compound: str
     offset: float          # s vs the reference compound, both new (age 0)
     offset_stderr: float
-    deg_per_lap: float     # s lost per lap of tyre age
+    deg_per_lap: float     # s lost per lap of tyre age (the straight-line part)
     deg_stderr: float
     laps_used: int
     stints_used: int
+    # Curvature: s per lap per (tyre age)^2, 0 when the compound is a straight
+    # line. ``curve_fitted`` is what the data said when it was tried, even if
+    # not kept (None: not tried); ``curve_note`` says why it is or is not used.
+    deg2: float = 0.0
+    deg2_stderr: float = 0.0
+    deg_deg2_corr: float = 0.0     # correlation of the two estimates
+    curve_fitted: float | None = None
+    curve_fitted_stderr: float | None = None
+    curve_note: str = ""
+
+    @property
+    def curved(self) -> bool:
+        return self.deg2 != 0.0
+
+    def wear(self, tyre_age: float) -> float:
+        """Seconds lost to tyre age: deg x age + deg2 x age^2."""
+        return self.deg_per_lap * tyre_age + self.deg2 * tyre_age * tyre_age
 
 
 @dataclass
@@ -536,8 +594,8 @@ class TyreModel:
     laps_total: int
     excluded: dict[str, int]
     warnings: list[str] = field(default_factory=list)
-    # Set only on a copy made by f1sim.weather.adjust_for_temperature: an
-    # ASSUMED change of track temperature and how much it changes wear.
+    # Set only on a copy made by f1sim.weather.adjust_for_temperature: the
+    # user's track temperature what-if and how much it changes wear.
     track_temp_delta: float = 0.0          # deg C vs the real race
     wear_pct_per_10c: float = 0.0          # % more degradation per 10 deg C hotter
     base: "TyreModel | None" = field(default=None, repr=False)  # the fitted model
@@ -573,7 +631,8 @@ class TyreModel:
             raise KeyError(f"{compound} was not fitted for {self.race_name} (fitted: {fitted})")
         fit = self.compounds[compound]
         return (self.driver_pace[driver_number] + fit.offset
-                + fit.deg_per_lap * tyre_age - self.fuel_per_lap * lap_number)
+                + fit.deg_per_lap * tyre_age + fit.deg2 * tyre_age * tyre_age
+                - self.fuel_per_lap * lap_number)
 
 
 def _usable(rows: list[dict], excluded: dict[str, int]) -> list[dict]:
@@ -611,12 +670,134 @@ def assumed_fuel_per_lap(total_laps: int) -> float:
     return FUEL_SECONDS_PER_KG * FUEL_KG_PER_RACE / max(total_laps, 1)
 
 
-def fit_tyre_model(race: Race, exclude_drivers=()) -> TyreModel:
+def _old_laps(rows: list[dict], compound: str) -> tuple[int, int]:
+    """(clean laps, drivers) on ``compound`` at tyre age >= CURVE_OLD_AGE."""
+    old = [r for r in rows if r["compound"] == compound and r["tyre_age"] >= CURVE_OLD_AGE]
+    return len(old), len({r["driver_number"] for r in old})
+
+
+def _cv_error(rows: list[dict], ref: str, fuel_fixed: float | None, curved) -> float | None:
+    """Mean squared error on drivers left out of the fit, CURVE_FOLDS folds by
+    driver (driver k of the sorted list goes to fold k mod CURVE_FOLDS).
+
+    A left-out driver's pace is the mean of their laps minus the rest of the
+    model, so the error measures the shape the model gives their laps: tyre
+    age, compound and race progress. None if a fold cannot be fitted. Rows
+    whose compound the training drivers did not run are left out.
+    """
+    drivers = sorted({r["driver_number"] for r in rows})
+    if len(drivers) < CURVE_FOLDS:
+        return None
+    fold_of = {d: i % CURVE_FOLDS for i, d in enumerate(drivers)}
+    sse, n = 0.0, 0
+    for fold in range(CURVE_FOLDS):
+        train = [r for r in rows if fold_of[r["driver_number"]] != fold]
+        test = [r for r in rows if fold_of[r["driver_number"]] == fold]
+        try:
+            fit = _ols(train, ref, fuel_fixed, curved)
+        except ValueError:
+            return None
+        p = fit.params
+        fuel = p["fuel"] if fuel_fixed is None else fuel_fixed
+        by_driver: dict[int, list[float]] = {}
+        for r in test:
+            c = r["compound"]
+            if ("deg", c) not in p:
+                continue
+            shape = (p.get(("offset", c), 0.0) + p[("deg", c)] * r["tyre_age"]
+                     + p.get(("deg2", c), 0.0) * r["tyre_age"] ** 2 / _CURVE_SCALE
+                     - fuel * r["lap_number"])
+            by_driver.setdefault(r["driver_number"], []).append(r["lap_duration"] - shape)
+        for left in by_driver.values():
+            mean = sum(left) / len(left)
+            sse += sum((e - mean) ** 2 for e in left)
+            n += len(left)
+    return sse / n if n else None
+
+
+def _choose_curves(rows: list[dict], ref: str, fuel_fixed: float | None,
+                   linear: _Fit) -> tuple[_Fit, dict[str, tuple]]:
+    """Apply ``CURVE_RULE``. Returns (final fit, per compound (curvature
+    fitted or None, its stderr or None, note)). Curvatures are in s per
+    (age)^2."""
+    compounds = [c for c in DRY_COMPOUNDS if any(r["compound"] == c for r in rows)]
+    info: dict[str, tuple] = {}
+    eligible = []
+    for c in compounds:
+        laps, drivers = _old_laps(rows, c)
+        if laps < CURVE_MIN_OLD_LAPS or drivers < CURVE_MIN_OLD_DRIVERS:
+            info[c] = (None, None, f"too few old tyres to test a curve ({laps} clean laps at age "
+                                   f">= {CURVE_OLD_AGE} from {drivers} driver(s); needs "
+                                   f"{CURVE_MIN_OLD_LAPS} from {CURVE_MIN_OLD_DRIVERS})")
+        else:
+            eligible.append(c)
+    if not eligible:
+        return linear, info
+    try:
+        tried = _ols(rows, ref, fuel_fixed, set(eligible))
+    except ValueError:
+        for c in eligible:
+            info[c] = (None, None, "a curve cannot be separated from the rest of the model")
+        return linear, info
+
+    def said(fit: _Fit, c: str) -> tuple[float, float]:
+        return fit.params[("deg2", c)] / _CURVE_SCALE, fit.stderr[("deg2", c)] / _CURVE_SCALE
+
+    candidates = []
+    for c in eligible:
+        v, se = said(tried, c)
+        if se > 0 and v / se > CURVE_MIN_T:
+            candidates.append(c)
+            info[c] = (v, se, "")
+        else:
+            info[c] = (v, se, f"curvature under {CURVE_MIN_T:g} standard errors above 0")
+    base_cv = _cv_error(rows, ref, fuel_fixed, ()) if candidates else None
+    kept = []
+    for c in candidates:
+        cv = _cv_error(rows, ref, fuel_fixed, {c})
+        if base_cv is None or cv is None:
+            info[c] = info[c][:2] + ("the cross-validation could not be run",)
+        elif cv < base_cv:
+            kept.append(c)
+            info[c] = info[c][:2] + (f"kept: error on left-out drivers {math.sqrt(base_cv):.3f} "
+                                     f"s -> {math.sqrt(cv):.3f} s",)
+        else:
+            info[c] = info[c][:2] + (f"does not lower the error on left-out drivers "
+                                     f"({math.sqrt(base_cv):.3f} s -> {math.sqrt(cv):.3f} s)",)
+    while kept:
+        final = _ols(rows, ref, fuel_fixed, set(kept))   # a subset of ``tried``: identifiable
+        weak = [c for c in kept if not (said(final, c)[1] > 0
+                                        and said(final, c)[0] / said(final, c)[1] > CURVE_MIN_T)]
+        if fuel_fixed is None and not _fuel_ok(final.params["fuel"], final.stderr["fuel"]):
+            for c in kept:
+                info[c] = info[c][:2] + ("with it the race progress term is no longer "
+                                         "identified",)
+            return linear, info
+        if not weak:
+            for c in kept:
+                v, se = said(final, c)
+                info[c] = (v, se, info[c][2])
+            return final, info
+        for c in weak:
+            kept.remove(c)
+            info[c] = said(final, c) + (f"curvature under {CURVE_MIN_T:g} standard errors above "
+                                        "0 once the other curves are in",)
+    return linear, info
+
+
+def _fuel_ok(value: float, stderr: float) -> bool:
+    """``FUEL_RULE``."""
+    return stderr > 0 and value / stderr > FUEL_MIN_T and stderr <= FUEL_MAX_STDERR \
+        and value <= FUEL_MAX
+
+
+def fit_tyre_model(race: Race, exclude_drivers=(), curvature: bool = True) -> TyreModel:
     """Fit the tyre model for one race. Raises ValueError if nothing can be fitted.
 
     ``exclude_drivers``: driver numbers whose laps are left out of the fit (for
     a holdout test). Their clean laps are counted under ``HELD_OUT`` and they
-    get no ``driver_pace``.
+    get no ``driver_pace``. ``curvature=False``: every compound a straight
+    line, without trying ``CURVE_RULE``.
     """
     rows, excluded = clean_laps(race)
     held = set(exclude_drivers)
@@ -667,8 +848,7 @@ def fit_tyre_model(race: Race, exclude_drivers=()) -> TyreModel:
         fuel_fitted, fuel_se = free.params["fuel"], free.stderr["fuel"]
     except ValueError:
         free = None
-    if free is not None and fuel_se > 0 and fuel_fitted / fuel_se > FUEL_MIN_T \
-            and fuel_se <= FUEL_MAX_STDERR and fuel_fitted <= FUEL_MAX:
+    if free is not None and _fuel_ok(fuel_fitted, fuel_se):
         fit, fuel, source = free, fuel_fitted, "fitted"
     else:
         fit, fuel, source = _ols(rows, ref, assumed), assumed, "assumed"
@@ -679,11 +859,23 @@ def fit_tyre_model(race: Race, exclude_drivers=()) -> TyreModel:
             f"({FUEL_SECONDS_PER_KG} s/kg x {FUEL_KG_PER_RACE:g} kg / {total_laps} laps). "
             "Degradation rates depend on this assumption.")
 
+    # Curved wear, only where the data identifies it (CURVE_RULE).
+    curves: dict[str, tuple] = {}
+    if curvature:
+        fit, curves = _choose_curves(rows, ref, None if source == "fitted" else fuel, fit)
+        if source == "fitted":
+            fuel = fuel_fitted = fit.params["fuel"]
+            fuel_se = fit.stderr["fuel"]
+    else:
+        curves = {c: (None, None, "straight line: curvature turned off")
+                  for c in DRY_COMPOUNDS}
+
     compounds: dict[str, CompoundFit] = {}
     for c in DRY_COMPOUNDS:
         rs = [r for r in rows if r["compound"] == c]
         if not rs:
             continue
+        tried, tried_se, note = curves.get(c, (None, None, ""))
         compounds[c] = CompoundFit(
             compound=c,
             offset=fit.params.get(("offset", c), 0.0),
@@ -692,6 +884,12 @@ def fit_tyre_model(race: Race, exclude_drivers=()) -> TyreModel:
             deg_stderr=fit.stderr[("deg", c)],
             laps_used=len(rs),
             stints_used=_stints(rs),
+            deg2=fit.params.get(("deg2", c), 0.0) / _CURVE_SCALE,
+            deg2_stderr=fit.stderr.get(("deg2", c), 0.0) / _CURVE_SCALE,
+            deg_deg2_corr=fit.corr.get(c, 0.0),
+            curve_fitted=tried,
+            curve_fitted_stderr=tried_se,
+            curve_note=note,
         )
     driver_pace = {k[1]: v for k, v in fit.params.items()
                    if isinstance(k, tuple) and k[0] == "driver"}
@@ -708,7 +906,12 @@ def fit_tyre_model(race: Race, exclude_drivers=()) -> TyreModel:
 
     # Plain-English flags for anything implausible.
     for c, f in compounds.items():
-        if f.deg_per_lap < 0:
+        if f.curved and f.deg_per_lap < 0:
+            warnings.append(f"{c} wear is curved and starts downhill ({f.deg_per_lap:+.3f} s/lap "
+                            f"at age 0, bending up by {f.deg2:+.5f} s per age^2): the model has "
+                            f"new {c} tyres gaining time for their first "
+                            f"{-f.deg_per_lap / f.deg2 / 2:.0f} laps.")
+        elif f.deg_per_lap < 0:
             warnings.append(f"{c} degradation is negative ({f.deg_per_lap:+.3f} s/lap): "
                             "implausible; wear is hidden by fuel/track gains, traffic or tyre "
                             "management.")
@@ -760,13 +963,27 @@ def _report(model: TyreModel) -> str:
              f"RMSE {model.rmse:.3f} s   R^2 {model.r_squared:.3f} "
              f"(within driver {model.r_squared_within:.3f})",
              "",
-             f"Compound  Laps  Stints  Pace vs {model.reference} new  Degradation s/lap",
+             f"Compound  Laps  Stints  Pace vs {model.reference} new  Degradation s/lap  "
+             "Curvature s/lap^2",
              ]
     for f in model.compounds.values():
         pace = "reference" if f.compound == model.reference else \
             f"{f.offset:+.3f} +- {f.offset_stderr:.3f}"
+        curve = f"{f.deg2:+.5f} +- {f.deg2_stderr:.5f}" if f.curved else "none (straight)"
         lines.append(f"{f.compound:<8}  {f.laps_used:>4}  {f.stints_used:>6}  "
-                     f"{pace:<18}  {f.deg_per_lap:+.3f} +- {f.deg_stderr:.3f}")
+                     f"{pace:<18}  {f.deg_per_lap:+.3f} +- {f.deg_stderr:.3f}   {curve}")
+    lines.append("")
+    lines.append("Wear shape: lap time rises by degradation x age + curvature x age^2.")
+    for f in model.compounds.values():
+        said = ("" if f.curve_fitted is None or f.curved else
+                f"; data said {f.curve_fitted:+.5f} +- {f.curve_fitted_stderr:.5f}")
+        if f.curved:
+            lines.append(f"  {f.compound}: curved, {f.deg2:+.5f} +- {f.deg2_stderr:.5f} s/lap^2 "
+                         f"({f.curve_note}); at age 20 it adds {f.deg2 * 400:+.2f} s to the "
+                         "straight line")
+        else:
+            lines.append(f"  {f.compound}: straight line: {f.curve_note or 'not tried'}{said}")
+    lines.append(f"  Rule: {CURVE_RULE}.")
     lines.append("")
     fuel_only = assumed_fuel_per_lap(model.total_laps)
     if model.fuel_source == "fitted":

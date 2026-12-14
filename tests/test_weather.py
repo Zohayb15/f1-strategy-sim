@@ -1,6 +1,7 @@
 """Offline tests for f1sim.weather and the rain filter in f1sim.tyres."""
 
 import argparse
+import dataclasses
 import io
 import random
 import unittest
@@ -138,8 +139,8 @@ class AdjustTests(unittest.TestCase):
             self.assertAlmostEqual(hot.compounds[c].offset, f.offset)
         self.assertEqual(hot.driver_pace, self.model.driver_pace)
         self.assertEqual(hot.fuel_per_lap, self.model.fuel_per_lap)
-        self.assertTrue(any(w.startswith("ASSUMED weather") for w in hot.warnings))
-        self.assertFalse(any(w.startswith("ASSUMED") for w in self.model.warnings))
+        self.assertTrue(any(w.startswith("Weather what-if, your setting") for w in hot.warnings))
+        self.assertFalse(any(w.startswith("Weather what-if") for w in self.model.warnings))
 
     def test_readjusting_starts_from_the_fitted_model(self):
         twice = adjust_for_temperature(adjust_for_temperature(self.model, 10, 50), 10, 20)
@@ -147,6 +148,19 @@ class AdjustTests(unittest.TestCase):
         c = self.model.reference
         self.assertAlmostEqual(twice.compounds[c].deg_per_lap,
                                self.model.compounds[c].deg_per_lap * 1.2)
+
+    def test_warns_when_wear_starts_downhill(self):
+        hot = adjust_for_temperature(self.model, 10, 50)
+        self.assertFalse(any("starts downhill" in w for w in hot.warnings))
+        c = self.model.reference
+        f = self.model.compounds[c]
+        downhill = dataclasses.replace(self.model, compounds={
+            **self.model.compounds, c: dataclasses.replace(f, deg_per_lap=-abs(f.deg_per_lap))})
+        hot = adjust_for_temperature(downhill, 10, 50)
+        self.assertEqual([w for w in hot.warnings if "starts downhill" in w],
+                         [f"{c}'s fitted wear starts downhill (new tyres gaining time), so scaling "
+                          f"its wear by x1.50 makes its early laps faster; read {c} results "
+                          f"under this what-if with care."])
 
     def test_no_change_returns_fitted_model(self):
         self.assertIs(adjust_for_temperature(self.model, 0, 50), self.model)
@@ -197,6 +211,9 @@ class ArgsTests(unittest.TestCase):
         self.assertTrue(model.adjusted)
         self.assertEqual(model.wear_pct_per_10c, MEASURED_WEAR_PCT)
         self.assertIn("measured", lines[0])
+        self.assertIn("your setting: track +10 C", lines[0])
+        self.assertNotIn("ASSUMED", lines[0])
+        self.assertNotIn("set by you", lines[0])
         c = self.model.reference
         self.assertAlmostEqual(model.compounds[c].deg_per_lap,
                                self.model.compounds[c].deg_per_lap * wear_factor(10, MEASURED_WEAR_PCT))
@@ -214,19 +231,20 @@ class ArgsTests(unittest.TestCase):
     def test_measured_default_is_labelled(self):
         self.assertIn("measured", measured_wear_label())
         self.assertIn("95 % range", measured_wear_label())
-        self.assertIn("not measured", wear_source(MEASURED_WEAR_PCT + 1))
+        self.assertIn("set by you, not measured", wear_source(MEASURED_WEAR_PCT + 1))
 
     def test_wear_alone_has_no_effect(self):
         model, lines = self.run_args("--wear-per-10c", "20")
         self.assertIs(model, self.model)
         self.assertIn("no effect", lines[0])
 
-    def test_both_flags_adjust_and_say_assumed(self):
+    def test_both_flags_adjust_and_say_who_set_them(self):
         model, lines = self.run_args("--track-temp", "-5", "--wear-per-10c", "20")
         self.assertTrue(model.adjusted)
-        self.assertIn("ASSUMED", lines[0])
+        self.assertIn("your setting: track -5 C", lines[0])
         self.assertIn("x0.90", lines[0])
-        self.assertIn("not measured", lines[0])
+        self.assertIn("set by you, not measured", lines[0])
+        self.assertNotIn("ASSUMED", lines[0])
 
 
 def across_points(beta=0.004, relative=None, noise=0.002, seed=3, fuel=lambda c, y: "fitted"):

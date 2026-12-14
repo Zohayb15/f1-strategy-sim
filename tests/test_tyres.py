@@ -30,7 +30,8 @@ def make_race(plans, total_laps=40, noise=0.1, seed=1, truth=TRUTH,
               race_control=(), edit=None):
     """Build a Race. ``plans`` maps driver -> (base pace, [(compound, laps, age)]).
 
-    Lap times follow the model exactly, plus Gaussian noise. ``edit(driver,
+    Lap times follow the model exactly, plus Gaussian noise; ``truth`` may
+    add "deg2" (compound -> s per age^2) for curved wear. ``edit(driver,
     lap, duration)`` may return a changed duration (None removes the time).
     """
     rng = random.Random(seed)
@@ -54,6 +55,7 @@ def make_race(plans, total_laps=40, noise=0.1, seed=1, truth=TRUTH,
                 t = pace - truth["fuel"] * n + rng.gauss(0.0, noise)
                 if compound in truth["offset"]:
                     t += truth["offset"][compound] + truth["deg"][compound] * age
+                    t += truth.get("deg2", {}).get(compound, 0.0) * age * age
                 if n == 1:
                     t += 5.0
                 last_stint = number == len(plan)
