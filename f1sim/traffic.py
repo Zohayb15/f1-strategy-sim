@@ -17,11 +17,19 @@ Measure (``measure_race``, ``fit_params``), from real races:
                 by before the line? The chance is fitted against how much
                 faster it was in free air (a logistic curve), pooled over
                 all races, with a per-circuit shift where the circuit has
-                ``MIN_CIRCUIT_PASSES`` passes or more.
+                ``MIN_CIRCUIT_PASSES`` passes or more. Optional terms
+                (``PASS_FEATURES``): the tyre-age gap and a start closer
+                than ``DRS_SPLIT``.
+    blue flags  the time a car loses on a lap started just behind a car a
+                lap down, and the time the lapped car loses letting it by.
+    covers      how much more often a car directly ahead of or behind a car
+                that pits makes its own next stop within ``COVER_WINDOW``
+                laps than cars with no close stop (same tyre age).
 
-All rules here were set before any result was looked at. Gaps come from the
-lap start times in OpenF1's ``laps`` (the moment each car crosses the line),
-so nothing else is downloaded.
+All rules here were set before any result was looked at (``RULES``, and
+``RULES_V2`` for the later three). Gaps come from the lap start times in
+OpenF1's ``laps`` (the moment each car crosses the line), so nothing else is
+downloaded.
 
 Simulate (``GhostField``): the other cars run their real race, lap by lap,
 at their real line-crossing times and real stops ("ghosts"). Your car runs a
@@ -29,8 +37,11 @@ strategy from the tyre model at its free-air pace, loses the dirty-air time
 when it starts a lap close behind a car, and when it catches a car it gets by
 with the measured chance, else it is held ``follow_gap`` behind it. A ghost
 that catches your car is held the same way, and keeps the time it lost.
-Passes are random, so the race is run many times (``runs``) and the result
-is a spread of finishing positions.
+With ``blue_flags``, lapping or being lapped costs the measured time. With
+``covers``, on a stop of yours the driver did not really make, the ghost
+directly ahead or behind may bring its next stop forward to the next lap.
+Passes and covers are random, so the race is run many times (``runs``) and
+the result is a spread of finishing positions.
 
 Usage:
     from f1sim.traffic import what_if
@@ -46,6 +57,7 @@ Command line:
 from __future__ import annotations
 
 import argparse
+import bisect
 import math
 import random
 import sys
@@ -72,6 +84,15 @@ MIN_CIRCUIT_PASSES = 20    # passes a circuit needs for its own passing shift
 SIM_RUNS = 200             # races run per strategy (passes are random)
 GAP_BINS = (0.0, 0.5, 1.0, 1.5, 2.0, 3.0, 5.0)   # for the report only
 
+# Added later (traffic v2), each set before its numbers were looked at:
+DRS_SPLIT = 0.5            # s: a pass chance started closer than this is "close" (pass feature)
+PASS_FEATURES_ALL = ("age", "close")   # candidate pass-chance terms beyond the pace gap
+BLUE_GAP = 1.0             # s: a car a lap down (or up) this close on track at the line
+MIN_RACE_BLUE_LAPS = 5     # blue-flag laps a race needs to count in the blue-flag figures
+COVER_GAP = 3.0            # s: a car this close directly ahead/behind on track may cover a stop
+COVER_WINDOW = 2           # a cover: the rival's next in-lap is 1 to this many laps later
+COVER_AGE_EDGES = (10, 20)  # rival tyre-age bins: 0-9, 10-19, 20+ laps
+
 RULES = (
     f"free air: the lap starts >= {FREE_AIR_GAP:g} s behind the car ahead on the same lap "
     f"(or leading); dirty air: < {DIRTY_AIR_GAP:g} s, with the car ahead predicted at least "
@@ -80,6 +101,25 @@ RULES = (
     f"counts for dirty air with >= {MIN_RACE_FOLLOW_LAPS} dirty-air laps; a circuit gets its "
     f"own passing shift with >= {MIN_CIRCUIT_PASSES} passes"
 )
+
+RULES_V2 = (
+    f"pass terms: tyre-age gap (leader's age minus follower's, laps) and a close start "
+    f"(< {DRS_SPLIT:g} s), each kept only if it lowers the leave-one-race-out log loss of the "
+    f"pass chances; blue flags: a clean lap started < {BLUE_GAP:g} s behind a car a lap down "
+    f"(leader) or < {BLUE_GAP:g} s ahead of a car a lap up that gets by in the lap (lapped), "
+    f"with the same-lap car ahead >= {FREE_AIR_GAP:g} s away, minus the race's other free-air "
+    f"laps; a race counts with >= {MIN_RACE_BLUE_LAPS} such laps; covers: a car directly "
+    f"ahead or behind on track, same lap, < {COVER_GAP:g} s, at the start of another car's "
+    f"green in-lap, not pitting itself, with a later stop: did its next in-lap come within "
+    f"{COVER_WINDOW} laps? Against the same for laps with no close car pitting, by its tyre "
+    f"age ({', '.join(map(str, COVER_AGE_EDGES))}); kept only if that lowers the "
+    f"leave-one-race-out log loss"
+)
+
+# Switches (defaults set from the measured results; see the README, Traffic).
+COVERS_DEFAULT = True
+BLUE_FLAGS_DEFAULT = False      # measured, but it made --check place fewer drivers
+PASS_FEATURES: tuple[str, ...] = ("age", "close")
 
 
 def _mean(values: Sequence[float]) -> float:
@@ -248,6 +288,22 @@ class Encounter:
     gap: float          # s at the start of the lap
     advantage: float    # s: leader's free-air lap minus follower's (positive: follower faster)
     passed: bool        # follower crossed the line first at the end of the lap
+    age_diff: float = 0.0   # laps: leader's tyre age minus follower's (positive: follower fresher)
+
+    def features(self, names: Sequence[str]) -> list[float]:
+        """[1, advantage, then each named pass term] for the logistic fit."""
+        extra = {"age": self.age_diff, "close": 1.0 if self.gap < DRS_SPLIT else 0.0}
+        return [1.0, self.advantage] + [extra[n] for n in names]
+
+
+@dataclass
+class CoverRow:
+    """A racing lap of a car that still has a stop to make (see ``measure_race``)."""
+    side: str           # "ahead": the car directly behind it pitted this lap; "behind": the
+                        # car directly ahead did; "none": neither close neighbour pitted
+    age: int            # its tyre age on this lap
+    gap: float | None   # s to the car that pitted, at the start of the lap
+    covered: bool       # its next in-lap came within COVER_WINDOW laps
 
 
 @dataclass
@@ -260,6 +316,15 @@ class RaceMeasure:
                                                    # car ahead predicted at least as fast)
     held_gaps: list[float]          # end-of-lap gaps of cars held up (see ``measure_race``)
     encounters: list[Encounter]
+    blue_leader: list[float] = field(default_factory=list)   # lapping: residual minus free air
+    blue_lapped: list[float] = field(default_factory=list)   # being lapped: the same
+    covers: list[CoverRow] = field(default_factory=list)
+
+    def blue(self, kind: str) -> tuple[float, int] | None:
+        """(mean blue-flag loss, laps) for "leader" or "lapped", or None with
+        fewer than ``MIN_RACE_BLUE_LAPS`` laps."""
+        xs = self.blue_leader if kind == "leader" else self.blue_lapped
+        return (_mean(xs), len(xs)) if len(xs) >= MIN_RACE_BLUE_LAPS else None
 
     def dirty_air(self) -> tuple[float, int, int] | None:
         """(mean residual of dirty-air laps minus mean of free-air laps,
@@ -305,11 +370,100 @@ def measure_race(race: Race, model: TyreModel | None = None) -> RaceMeasure:
             if mine is None or theirs is None:
                 continue
             passed = f.cross[d][n] < f.cross[a][n]
-            encounters.append(Encounter(d, a, n, g, theirs - mine, passed))
+            ages = f.tyres[d].get(n), f.tyres[a].get(n)
+            age_diff = float(ages[1][1] - ages[0][1]) if ages[0] and ages[1] else 0.0
+            encounters.append(Encounter(d, a, n, g, theirs - mine, passed, age_diff))
             if not passed and theirs > mine and g < DIRTY_AIR_GAP:
                 held.append(f.cross[d][n] - f.cross[a][n])
+    leader, lapped = _measure_blue(f)
     return RaceMeasure(race.name, int(race.session.get("year") or 0), _circuit(race.session),
-                       laps, held, encounters)
+                       laps, held, encounters, leader, lapped, _measure_covers(f))
+
+
+def _measure_blue(f: Field) -> tuple[list[float], list[float]]:
+    """Blue flags: residuals of clean laps started < ``BLUE_GAP`` behind a car
+    a lap down (the leader's laps), and of clean laps started < ``BLUE_GAP``
+    ahead of a car a lap up that crosses the line first at the end of the lap
+    (the lapped car's laps), each minus the race's other free-air laps. The
+    same-lap car ahead must be ``FREE_AIR_GAP`` or more away (or none), so
+    dirty air is not mixed in; the other car must be racing on its lap."""
+    crossings = sorted((t, d, n) for d, ends in f.cross.items() for n, t in ends.items())
+    times = [c[0] for c in crossings]
+    leader: dict[tuple[int, int], float] = {}
+    lapped: dict[tuple[int, int], float] = {}
+    for (d, n), r in f.residual.items():
+        t = f.cross[d].get(n - 1)
+        if t is None:
+            continue
+        gap = f.gap_ahead(d, n)
+        if gap is not None and gap[1] < FREE_AIR_GAP:
+            continue
+        i = bisect.bisect_left(times, t)
+        # The crossing just before: the car directly ahead on track.
+        for j in range(i - 1, -1, -1):
+            t2, d2, n2 = crossings[j]
+            if t - t2 >= BLUE_GAP:
+                break
+            if d2 != d and n2 == n - 2 and f.racing(d2, n - 1):
+                leader[(d, n)] = r
+                break
+        # The crossing just after: a car a lap up, starting its lap n + 1.
+        for j in range(i + 1, len(crossings)):
+            t2, d2, n2 = crossings[j]
+            if t2 - t >= BLUE_GAP:
+                break
+            if d2 != d and n2 == n and f.racing(d2, n + 1) and n + 1 in f.cross[d2] \
+                    and n in f.cross[d] and f.cross[d2][n + 1] < f.cross[d][n]:
+                lapped[(d, n)] = r
+                break
+    free = [r for (d, n), r in f.residual.items()
+            if (d, n) not in leader and (d, n) not in lapped
+            and ((g := f.gap_ahead(d, n)) is None or g[1] >= FREE_AIR_GAP)]
+    if not free:
+        return [], []
+    level = _mean(free)
+    return [r - level for r in leader.values()], [r - level for r in lapped.values()]
+
+
+def _cover_bin(age: int) -> int:
+    return sum(age >= e for e in COVER_AGE_EDGES)
+
+
+def _measure_covers(f: Field) -> list[CoverRow]:
+    """One row per racing lap n of a car that has a later in-lap, with laps
+    n to n + ``COVER_WINDOW`` all green for it: did its next in-lap come
+    within ``COVER_WINDOW`` laps, and did the car directly behind ("ahead")
+    or directly ahead ("behind") on the same lap, < ``COVER_GAP`` away at the
+    start of lap n, make a green stop on lap n? Laps where both did are left out."""
+    behind_of: dict[tuple[int, int], tuple[int, float]] = {}
+    for d in f.drivers:
+        for n in f.cross[d]:
+            gap = f.gap_ahead(d, n)
+            if gap is not None:
+                behind_of[(gap[0], n)] = (d, gap[1])
+    rows = []
+    for d in f.drivers:
+        ins = sorted(f.ins[d])
+        for n in sorted(f.cross[d]):
+            if not f.racing(d, n) or (n - 1) not in f.cross[d] or n not in f.tyres[d]:
+                continue
+            later = [s for s in ins if s > n]
+            if not later or any(k in f.neutral[d] for k in range(n, n + COVER_WINDOW + 1)):
+                continue
+            covered = later[0] <= n + COVER_WINDOW
+            sides = []
+            for side, near in (("ahead", behind_of.get((d, n))), ("behind", f.gap_ahead(d, n))):
+                if near is None or near[1] >= COVER_GAP:
+                    continue
+                x = near[0]
+                if n in f.ins.get(x, ()) and n not in f.neutral.get(x, ()) \
+                        and n not in f.outs.get(x, ()):
+                    sides.append((side, near[1]))
+            if len(sides) > 1:
+                continue
+            side, gap = sides[0] if sides else ("none", None)
+            rows.append(CoverRow(side, f.tyres[d][n][1], gap, covered))
+    return rows
 
 
 # --------------------------------------------------------------------------
@@ -412,6 +566,70 @@ def _logistic(xs: list[float], ys: list[bool], b_fixed: float | None = None,
     return a, b, math.sqrt(hbb / det), math.sqrt(haa / det)
 
 
+def _solve(m: list[list[float]], v: list[float]) -> list[float]:
+    """Solve m x = v by Gaussian elimination with partial pivoting."""
+    k = len(v)
+    a = [row[:] + [v[i]] for i, row in enumerate(m)]
+    for c in range(k):
+        p = max(range(c, k), key=lambda r: abs(a[r][c]))
+        if abs(a[p][c]) < 1e-12:
+            raise ValueError("the logistic fit is not identifiable")
+        a[c], a[p] = a[p], a[c]
+        for r in range(k):
+            if r != c:
+                f = a[r][c] / a[c][c]
+                if f:
+                    for j in range(c, k + 1):
+                        a[r][j] -= f * a[c][j]
+    return [a[i][k] / a[i][i] for i in range(k)]
+
+
+def _fit_logit(xs: Sequence[Sequence[float]], ys: Sequence[bool],
+               offsets: Sequence[float] | None = None,
+               start: Sequence[float] | None = None) -> tuple[list[float], list[float]]:
+    """Fit P(y) = 1 / (1 + exp(-(offset + sum c_j x_j))) by Newton's method.
+
+    Returns (coefficients, standard errors). Raises ValueError if it cannot
+    be fitted (e.g. every y the same)."""
+    if not xs or all(ys) or not any(ys):
+        raise ValueError("a logistic fit needs both outcomes")
+    k = len(xs[0])
+    c = list(start) if start is not None else [0.0] * k
+    offsets = offsets or [0.0] * len(xs)
+    for _ in range(100):
+        g = [0.0] * k
+        h = [[0.0] * k for _ in range(k)]
+        for x, y, o in zip(xs, ys, offsets):
+            z = max(-35.0, min(35.0, o + sum(ci * xi for ci, xi in zip(c, x))))
+            p = 1.0 / (1.0 + math.exp(-z))
+            w, r = p * (1.0 - p), (1.0 if y else 0.0) - p
+            for i in range(k):
+                g[i] += r * x[i]
+                wx = w * x[i]
+                hi = h[i]
+                for j in range(i, k):
+                    hi[j] += wx * x[j]
+        for i in range(k):
+            for j in range(i):
+                h[i][j] = h[j][i]
+        step = _solve(h, g)
+        c = [ci + s for ci, s in zip(c, step)]
+        if max(abs(s) for s in step) < 1e-9:
+            break
+    else:
+        raise ValueError("the logistic fit did not converge")
+    errs = []
+    for i in range(k):
+        unit = [1.0 if j == i else 0.0 for j in range(k)]
+        errs.append(math.sqrt(max(0.0, _solve(h, unit)[i])))
+    return c, errs
+
+
+def _log_loss(p: float, y: bool) -> float:
+    p = min(1 - 1e-12, max(1e-12, p))
+    return -math.log(p if y else 1.0 - p)
+
+
 # --------------------------------------------------------------------------
 # The measured numbers
 # --------------------------------------------------------------------------
@@ -428,12 +646,21 @@ class CircuitPassing:
 
 @dataclass(frozen=True)
 class TrafficParams:
-    """Dirty air, following gap and passing, measured over many races.
+    """Dirty air, following gap, passing, blue flags and covers, measured over many races.
 
     The chance of getting by on a lap started less than ``ENCOUNTER_GAP``
-    behind is 1 / (1 + exp(-(a + b x))), x = how much faster the car is in
-    free air, s/lap. ``a`` is the circuit's own (``circuits``) when it has
-    ``MIN_CIRCUIT_PASSES`` passes or more, else the pooled ``pass_a``.
+    behind is 1 / (1 + exp(-(a + b x + c t + d k))), x = how much faster the
+    car is in free air, s/lap; t = the leader's tyre age minus the follower's,
+    laps; k = 1 if the lap started less than ``DRS_SPLIT`` behind. ``a`` is
+    the circuit's own (``circuits``) when it has ``MIN_CIRCUIT_PASSES`` passes
+    or more, else the pooled ``pass_a``. ``c`` (``pass_age``) and ``d``
+    (``pass_close``) are 0 unless those terms were fitted (``PASS_FEATURES``).
+
+    ``blue_leader``: s a car loses on a lap started just behind a car a lap
+    down; ``blue_lapped``: s the lapped car loses letting it by.
+    ``cover_ahead`` / ``cover_behind``: per tyre-age bin (``COVER_AGE_EDGES``),
+    the chance that a car directly ahead of / behind a car that pits brings
+    its own next stop forward to the next lap (see ``fit_covers``).
     """
 
     dirty_loss: float      # s per lap started < DIRTY_AIR_GAP behind (mean over races)
@@ -450,6 +677,20 @@ class TrafficParams:
     races: int
     years: str             # e.g. "2023-2026"
     circuits: Mapping[str, CircuitPassing] = field(default_factory=dict)
+    pass_age: float = 0.0          # per lap of tyre-age gap (leader's minus follower's)
+    pass_age_stderr: float = 0.0
+    pass_close: float = 0.0        # for a lap started < DRS_SPLIT behind
+    pass_close_stderr: float = 0.0
+    blue_leader: float = 0.0       # s/lap
+    blue_leader_stderr: float = 0.0
+    blue_leader_laps: int = 0
+    blue_lapped: float = 0.0       # s/lap
+    blue_lapped_stderr: float = 0.0
+    blue_lapped_laps: int = 0
+    blue_races: int = 0            # races with enough laps (the fewer of the two kinds)
+    cover_ahead: tuple[float, ...] = ()
+    cover_behind: tuple[float, ...] = ()
+    cover_events: int = 0          # stops with a close car ahead or behind
 
     def intercept(self, circuit: str | None) -> tuple[float, str]:
         """(a, where it came from) for ``circuit``."""
@@ -469,18 +710,100 @@ class TrafficParams:
             why = f"no measured races at {circuit}" if circuit else "no circuit given"
         return self.pass_a, f"all circuits ({why})"
 
-    def pass_chance(self, advantage: float, circuit: str | None = None) -> float:
+    def pass_chance(self, advantage: float, circuit: str | None = None,
+                    age_diff: float = 0.0, close: bool = False) -> float:
         a = self.intercept(circuit)[0]
-        z = max(-35.0, min(35.0, a + self.pass_b * advantage))
+        z = a + self.pass_b * advantage + self.pass_age * age_diff + \
+            (self.pass_close if close else 0.0)
+        z = max(-35.0, min(35.0, z))
         return 1.0 / (1.0 + math.exp(-z))
 
     def even_odds(self, circuit: str | None = None) -> float:
-        """Free-air advantage, s/lap, that gives a 50 % chance per lap."""
+        """Free-air advantage, s/lap, that gives a 50 % chance per lap (same
+        tyre age, not a close start)."""
         return -self.intercept(circuit)[0] / self.pass_b
 
+    def cover_chance(self, side: str, age: int) -> float:
+        """Chance that the car directly ``side`` ("ahead" or "behind") of a car
+        that pits on a green lap brings its next stop forward to the next lap."""
+        rates = self.cover_ahead if side == "ahead" else self.cover_behind
+        i = _cover_bin(age)
+        return rates[i] if i < len(rates) else 0.0
 
-def fit_params(measures: Sequence[RaceMeasure]) -> TrafficParams:
-    """Pool ``measures`` into ``TrafficParams``. Raises ValueError with too little data."""
+
+def _fit_passing(groups: Sequence[tuple[str, Sequence[Encounter]]],
+                 features: Sequence[str]) -> tuple[list[float], list[float],
+                                                   dict[str, CircuitPassing]]:
+    """Pooled pass-chance coefficients [a, b, *features] (and standard
+    errors), then each circuit's intercept with the other terms held."""
+    enc = [e for _, es in groups for e in es]
+    xs = [e.features(features) for e in enc]
+    coef, errs = _fit_logit(xs, [e.passed for e in enc])
+    circuits = {}
+    for circuit in sorted({c for c, _ in groups}):
+        es = [e for c, group in groups if c == circuit for e in group]
+        races = sum(1 for c, _ in groups if c == circuit)
+        offsets = [sum(ci * xi for ci, xi in zip(coef[1:], e.features(features)[1:]))
+                   for e in es]
+        try:
+            (ac,), (sac,) = _fit_logit([[1.0]] * len(es), [e.passed for e in es], offsets,
+                                       start=[coef[0]])
+        except ValueError:
+            continue
+        circuits[circuit] = CircuitPassing(ac, sac, sum(e.passed for e in es), len(es), races)
+    return coef, errs, circuits
+
+
+def _blue(measures: Sequence[RaceMeasure], kind: str) -> tuple[float, float, int, int]:
+    """(mean over races, standard error, races, laps) of one blue-flag loss."""
+    per = [x for m in measures if (x := m.blue(kind)) is not None]
+    if len(per) < 2:
+        return 0.0, 0.0, len(per), sum(n for _, n in per)
+    xs = [x for x, _ in per]
+    mean = _mean(xs)
+    sd = math.sqrt(sum((x - mean) ** 2 for x in xs) / (len(xs) - 1))
+    return mean, sd / math.sqrt(len(xs)), len(xs), sum(n for _, n in per)
+
+
+def cover_rates(rows: Iterable[CoverRow]) -> dict[tuple[str, int], tuple[int, int]]:
+    """(side, tyre-age bin) -> (laps whose next stop came within COVER_WINDOW laps, laps)."""
+    out: dict[tuple[str, int], list[int]] = {}
+    for r in rows:
+        cell = out.setdefault((r.side, _cover_bin(r.age)), [0, 0])
+        cell[0] += r.covered
+        cell[1] += 1
+    return {k: (v[0], v[1]) for k, v in out.items()}
+
+
+def fit_covers(rows: Iterable[CoverRow]) -> tuple[tuple[float, ...], tuple[float, ...], int]:
+    """(cover chances for the car ahead, for the car behind, per tyre-age
+    bin; events). A car's real stops already happen in the ghost field, so the
+    chance is the excess over laps with no close stop: with ``r`` the share
+    of close cars that stopped within ``COVER_WINDOW`` laps and ``b`` the
+    share of the others, a car that would not have stopped is moved with
+    chance (r - b) / (1 - b), never below 0."""
+    cells = cover_rates(rows)
+    out = []
+    for side in ("ahead", "behind"):
+        rates = []
+        for i in range(len(COVER_AGE_EDGES) + 1):
+            k, n = cells.get((side, i), (0, 0))
+            k0, n0 = cells.get(("none", i), (0, 0))
+            if not n or not n0 or n0 == k0:
+                rates.append(0.0)
+                continue
+            r, b = k / n, k0 / n0
+            rates.append(max(0.0, (r - b) / (1.0 - b)))
+        out.append(tuple(rates))
+    events = sum(n for (side, _), (_, n) in cells.items() if side != "none")
+    return out[0], out[1], events
+
+
+def fit_params(measures: Sequence[RaceMeasure],
+               pass_features: Sequence[str] | None = None) -> TrafficParams:
+    """Pool ``measures`` into ``TrafficParams``. ``pass_features``: the pass
+    terms to fit (default ``PASS_FEATURES``). Raises ValueError with too little data."""
+    features = tuple(PASS_FEATURES if pass_features is None else pass_features)
     dirty = [m.dirty_air() for m in measures]
     dirty = [x[0] for x in dirty if x is not None]
     if len(dirty) < 2:
@@ -492,23 +815,69 @@ def fit_params(measures: Sequence[RaceMeasure]) -> TrafficParams:
     if not held:
         raise ValueError("no held-up laps to measure the following gap from")
     enc = [e for m in measures for e in m.encounters]
-    a, b, sa, sb = _logistic([e.advantage for e in enc], [e.passed for e in enc])
-    circuits = {}
-    for circuit in sorted({m.circuit for m in measures}):
-        es = [e for m in measures if m.circuit == circuit for e in m.encounters]
-        races = sum(1 for m in measures if m.circuit == circuit)
-        passes = sum(e.passed for e in es)
-        try:
-            ac, _, sac, _ = _logistic([e.advantage for e in es], [e.passed for e in es],
-                                      b_fixed=b, a0=a)
-        except ValueError:
-            continue
-        circuits[circuit] = CircuitPassing(ac, sac, passes, len(es), races)
+    coef, errs, circuits = _fit_passing([(m.circuit, m.encounters) for m in measures], features)
+    extra = dict(zip(features, zip(coef[2:], errs[2:])))
+    age, close = extra.get("age", (0.0, 0.0)), extra.get("close", (0.0, 0.0))
+    lead, lapped = _blue(measures, "leader"), _blue(measures, "lapped")
+    ahead, behind, events = fit_covers(r for m in measures for r in m.covers)
     years = sorted({m.year for m in measures})
     span = f"{years[0]}-{years[-1]}" if len(years) > 1 else str(years[0])
     return TrafficParams(mean, sd / math.sqrt(len(dirty)), len(dirty), _median(held), len(held),
-                         a, sa, b, sb, len(enc), sum(e.passed for e in enc), len(measures), span,
-                         circuits)
+                         coef[0], errs[0], coef[1], errs[1], len(enc),
+                         sum(e.passed for e in enc), len(measures), span, circuits,
+                         age[0], age[1], close[0], close[1],
+                         lead[0], lead[1], lead[3], lapped[0], lapped[1], lapped[3],
+                         min(lead[2], lapped[2]), ahead, behind, events)
+
+
+# --------------------------------------------------------------------------
+# Held-out comparisons (leave one race out), for the switches
+# --------------------------------------------------------------------------
+
+def pass_loro(measures: Sequence[RaceMeasure], features: Sequence[str]) -> tuple[float, int]:
+    """Leave-one-race-out log loss of the pass chances with ``features``:
+    each race's chances are predicted from the other races (their pooled fit
+    and, for a circuit with ``MIN_CIRCUIT_PASSES`` passes in them, its own
+    intercept). Returns (mean log loss per chance, chances)."""
+    total, n = 0.0, 0
+    for i, held in enumerate(measures):
+        if not held.encounters:
+            continue
+        rest = [(m.circuit, m.encounters) for j, m in enumerate(measures) if j != i]
+        coef, _, circuits = _fit_passing(rest, features)
+        own = circuits.get(held.circuit)
+        a = own.a if own is not None and own.passes >= MIN_CIRCUIT_PASSES else coef[0]
+        for e in held.encounters:
+            x = e.features(features)
+            z = a + sum(c * v for c, v in zip(coef[1:], x[1:]))
+            total += _log_loss(1.0 / (1.0 + math.exp(-max(-35.0, min(35.0, z)))), e.passed)
+            n += 1
+    return total / n, n
+
+
+def cover_loro(measures: Sequence[RaceMeasure]) -> tuple[float, float, int]:
+    """Leave-one-race-out log loss of "next stop within ``COVER_WINDOW`` laps"
+    on every cover row, (a) by tyre-age bin only, (b) by tyre-age bin and
+    whether the car directly behind / ahead pitted. Rates are smoothed
+    (+0.5 / +1). Returns (mean log loss a, mean log loss b, rows)."""
+    def rate(cells, key):
+        k, n = cells.get(key, (0, 0))
+        return (k + 0.5) / (n + 1.0)
+
+    total_a = total_b = 0.0
+    n = 0
+    for i, held in enumerate(measures):
+        if not held.covers:
+            continue
+        rest = [r for j, m in enumerate(measures) if j != i for r in m.covers]
+        by_side = cover_rates(rest)
+        by_age = cover_rates(replace(r, side="all") for r in rest)
+        for r in held.covers:
+            b = _cover_bin(r.age)
+            total_a += _log_loss(rate(by_age, ("all", b)), r.covered)
+            total_b += _log_loss(rate(by_side, (r.side, b)), r.covered)
+            n += 1
+    return total_a / n, total_b / n, n
 
 
 def code_block(params: TrafficParams, when: str) -> str:
@@ -526,7 +895,20 @@ def code_block(params: TrafficParams, when: str) -> str:
     for c, cp in p.circuits.items():
         lines.append(f"        {c!r}: CircuitPassing({cp.a:.4f}, {cp.a_stderr:.4f}, {cp.passes}, "
                      f"{cp.chances}, {cp.races}),")
-    lines += ["    },", ")"]
+
+    def rates(xs: tuple[float, ...]) -> str:
+        return "(" + ", ".join(f"{x:.4f}" for x in xs) + ("," if len(xs) == 1 else "") + ")"
+
+    lines += ["    },",
+              f"    pass_age={p.pass_age:.4f}, pass_age_stderr={p.pass_age_stderr:.4f}, "
+              f"pass_close={p.pass_close:.4f}, pass_close_stderr={p.pass_close_stderr:.4f},",
+              f"    blue_leader={p.blue_leader:.4f}, blue_leader_stderr={p.blue_leader_stderr:.4f}, "
+              f"blue_leader_laps={p.blue_leader_laps},",
+              f"    blue_lapped={p.blue_lapped:.4f}, blue_lapped_stderr={p.blue_lapped_stderr:.4f}, "
+              f"blue_lapped_laps={p.blue_lapped_laps}, blue_races={p.blue_races},",
+              f"    cover_ahead={rates(p.cover_ahead)},",
+              f"    cover_behind={rates(p.cover_behind)}, cover_events={p.cover_events},",
+              ")"]
     return "\n".join(lines)
 
 
@@ -544,6 +926,68 @@ class Ghost:
     pred: dict[int, float]         # lap -> free-air lap time, where the model has one
     laps: int                      # laps completed
     classified: bool
+    ages: dict[int, int] = field(default_factory=dict)        # lap -> tyre age
+    ins: tuple[int, ...] = ()      # real in-laps, sorted
+    next_tyre: dict[int, tuple[str, int]] = field(default_factory=dict)
+    #                                in-lap -> (compound, tyre age on the out-lap)
+    neutral: frozenset[int] = frozenset()    # safety car / VSC / red flag laps
+    lap_time: Callable[[str, int, int], float | None] | None = None
+    #                                (compound, tyre age, lap) -> free-air lap time
+
+
+def covered_ghost(g: Ghost, c: int) -> Ghost | None:
+    """``g`` with its next real stop brought forward to in-lap ``c`` (a cover),
+    or None if it cannot be: no later stop, the stop is already on lap ``c``
+    or the lap after, a neutral lap involved, or no model lap time.
+
+    Its laps from ``c`` on are its real ones plus the change the tyre model
+    predicts: the new tyres (its real next compound, from its real start age)
+    go on a stint ``s - c`` laps longer, the in- and out-lap time it really
+    lost on its stop at ``s`` moves to ``c`` and ``c + 1``, and the following
+    stint (if any) is the same as its real one. ``s`` is its real in-lap."""
+    later = [s for s in g.ins if s >= c]
+    if not later or later[0] <= c + 1 or g.lap_time is None:
+        return None
+    s = later[0]
+    s2 = later[1] if len(later) > 1 else None
+    if s2 is not None and s2 <= s + 1:
+        return None
+    if s not in g.next_tyre or {c, c + 1, s, s + 1} & g.neutral:
+        return None
+    if any(k not in g.cross for k in (c - 1, s - 1, s, s + 1)):
+        return None
+    compound, age0 = g.next_tyre[s]
+    last = s2 if s2 is not None else g.laps
+    pred, ages, delta = dict(g.pred), dict(g.ages), {}
+    for k in range(c, last + 1):
+        if k not in g.cross:
+            break
+        old = g.pred.get(k)
+        if old is None:
+            return None
+        if k == c:
+            delta[k] = 0.0
+            continue
+        age = age0 + k - c - 1
+        new = g.lap_time(compound, age, k)
+        if new is None:
+            return None
+        delta[k], pred[k], ages[k] = new - old, new, age
+    if s not in g.pred or s + 1 not in g.pred:
+        return None
+    e_in = g.cross[s] - g.cross[s - 1] - g.pred[s]
+    e_out = g.cross[s + 1] - g.cross[s] - g.pred[s + 1]
+    for k, x in ((c, e_in), (c + 1, e_out), (s, -e_in), (s + 1, -e_out)):
+        delta[k] = delta.get(k, 0.0) + x
+    cross, shift = dict(g.cross), 0.0
+    for k in sorted(g.cross):
+        if k >= c:
+            shift += delta.get(k, 0.0)
+            cross[k] = g.cross[k] + shift
+    next_tyre = {k: v for k, v in g.next_tyre.items() if k != s}
+    next_tyre[c] = (compound, age0)
+    return replace(g, cross=cross, pits=(g.pits - {s, s + 1}) | {c, c + 1}, pred=pred,
+                   ages=ages, ins=tuple(sorted((set(g.ins) - {s}) | {c})), next_tyre=next_tyre)
 
 
 @dataclass
@@ -558,6 +1002,10 @@ class UserPlan:
     pits: set[int]                 # in- and out-laps of this strategy
     neutral: set[int]              # safety car / VSC / red flag laps: nobody passes
     stops: tuple[int, ...] = ()    # in-laps after the anchor, for the rejoin report
+    ages: dict[int, int] = field(default_factory=dict)        # lap -> tyre age
+    real_stops: frozenset[int] = frozenset()
+    #                                the driver's real in-laps: the ghosts' real races already
+    #                                hold their reactions to these, so these are not covered
 
 
 @dataclass
@@ -579,6 +1027,7 @@ class Run:
     passed_by: int                 # times a ghost got by on track
     rejoins: list[Rejoin]
     lap_times: dict[int, float]
+    covers: int = 0                # ghosts that brought a stop forward to cover yours
 
 
 class GhostField:
@@ -586,32 +1035,48 @@ class GhostField:
 
     ``field``: the race's ``Field`` (crossings, stops, free-air predictions).
     ``params``: the measured traffic numbers; ``circuit`` picks the passing
-    shift (default the race's own circuit).
+    shift (default the race's own circuit). ``covers``: a ghost directly
+    ahead or behind may bring its next stop forward to cover a stop of yours
+    (default ``COVERS_DEFAULT``); ``blue_flags``: lapping and being lapped
+    cost the measured time (default ``BLUE_FLAGS_DEFAULT``).
     """
 
     def __init__(self, field: Field, params: TrafficParams, circuit: str | None = None,
-                 exclude: int | None = None) -> None:
+                 exclude: int | None = None, covers: bool | None = None,
+                 blue_flags: bool | None = None) -> None:
         self.field = field
         self.params = params
         self.circuit = _circuit(field.race.session) if circuit is None else circuit
+        self.covers = COVERS_DEFAULT if covers is None else covers
+        self.blue_flags = BLUE_FLAGS_DEFAULT if blue_flags is None else blue_flags
+        self._covered: dict[tuple[int, int], Ghost | None] = {}
         race = field.race
         self.ghosts: list[Ghost] = []
         for d in field.drivers:
             if d == exclude:
                 continue
             pred = {n: p for n in field.cross[d] if (p := field.predict(d, n)) is not None}
+            tyres = field.tyres[d]
+            ins = tuple(sorted(field.ins[d]))
             self.ghosts.append(Ghost(d, _who(race, d), field.cross[d],
                                      field.ins[d] | field.outs[d], pred,
-                                     completed_laps(race, d), _not_classified(race, d) is None))
+                                     completed_laps(race, d), _not_classified(race, d) is None,
+                                     {n: t[1] for n, t in tyres.items()}, ins,
+                                     {s: tyres[s + 1] for s in ins if s + 1 in tyres},
+                                     frozenset(field.neutral[d]), _free_lap_time(field, d)))
 
     @classmethod
     def from_ghosts(cls, ghosts: Sequence[Ghost], params: TrafficParams,
-                    circuit: str | None = None) -> "GhostField":
+                    circuit: str | None = None, covers: bool | None = None,
+                    blue_flags: bool | None = None) -> "GhostField":
         """A field of hand-made ghosts, with no race behind it (for tests and
         experiments): ``run`` and ``finish_position`` work, ``make_plan`` and
         ``run_plan`` need a real ``Field``."""
         out = cls.__new__(cls)
         out.field, out.params, out.circuit, out.ghosts = None, params, circuit, list(ghosts)
+        out.covers = COVERS_DEFAULT if covers is None else covers
+        out.blue_flags = BLUE_FLAGS_DEFAULT if blue_flags is None else blue_flags
+        out._covered = {}
         return out
 
     def field_lap(self, lap: int) -> float | None:
@@ -621,12 +1086,13 @@ class GhostField:
         return _median(times) if times else None
 
     def finish_position(self, laps: int, end_time: float,
-                        delays: Mapping[int, float] | None = None) -> int:
+                        delays: Mapping[int, float] | None = None,
+                        ghosts: Sequence[Ghost] | None = None) -> int:
         """Position among classified cars for a car that crossed the line for
         the last time on lap ``laps`` at ``end_time``."""
         delays = delays or {}
         ahead = 0
-        for g in self.ghosts:
+        for g in self.ghosts if ghosts is None else ghosts:
             if not g.classified:
                 continue
             if g.laps > laps:
@@ -637,23 +1103,32 @@ class GhostField:
                     ahead += 1
         return ahead + 1
 
+    def _cover(self, g: Ghost, lap: int) -> Ghost | None:
+        key = (g.driver_number, lap)
+        if key not in self._covered:
+            self._covered[key] = covered_ghost(g, lap)
+        return self._covered[key]
+
     def run(self, plan: UserPlan, rng: random.Random) -> Run:
         """Race ``plan`` through the ghosts once (see the module docstring)."""
         p = self.params
         follow, dirty = p.follow_gap, p.dirty_loss
+        ghosts = list(self.ghosts)
         delay: dict[int, float] = {}
         u = plan.anchor_time
         lost = 0.0
-        passes = passed_by = 0
+        passes = passed_by = covers = 0
         rejoins: list[Rejoin] = []
         lap_times: dict[int, float] = {}
         stops = set(plan.stops)
 
-        def chance(adv: float) -> float:
-            return p.pass_chance(adv, self.circuit)
+        def chance(adv: float, age_a: int | None, age_b: int | None, gap: float) -> float:
+            """Follower's free-air advantage, leader's and follower's tyre ages."""
+            age_diff = float(age_a - age_b) if age_a is not None and age_b is not None else 0.0
+            return p.pass_chance(adv, self.circuit, age_diff, gap < DRS_SPLIT)
 
         for n in range(plan.anchor_lap + 1, plan.laps + 1):
-            running = [g for g in self.ghosts if n in g.cross and n - 1 in g.cross]
+            running = [g for g in ghosts if n in g.cross and n - 1 in g.cross]
             start = {g.driver_number: g.cross[n - 1] + delay.get(g.driver_number, 0.0)
                      for g in running}
             ahead = sorted((g for g in running if start[g.driver_number] < u),
@@ -662,12 +1137,31 @@ class GhostField:
                             key=lambda g: start[g.driver_number])
             neutral = n in plan.neutral
             mine_pits = n in plan.pits
+            my_age = plan.ages.get(n)
+            # A stop of yours that was not real: the car directly ahead or
+            # behind may bring its own stop forward to the next lap. Its laps
+            # up to this one do not change, so this lap's lists still hold.
+            if self.covers and n in stops and n not in plan.real_stops and not neutral:
+                for side, near in (("ahead", ahead[:1]), ("behind", behind[:1])):
+                    for g in near:
+                        if abs(start[g.driver_number] - u) >= COVER_GAP or n in g.pits \
+                                or n in g.neutral or n not in g.ages:
+                            continue
+                        if rng.random() < p.cover_chance(side, g.ages[n]):
+                            new = self._cover(g, n + 1)
+                            if new is not None:
+                                i = next(i for i, x in enumerate(ghosts)
+                                         if x.driver_number == g.driver_number)
+                                ghosts[i] = new
+                                covers += 1
             pace = plan.pace.get(n, plan.free[n])
             lap = plan.free[n]
             if ahead and not neutral and not mine_pits and n not in ahead[0].pits \
                     and u - start[ahead[0].driver_number] < DIRTY_AIR_GAP:
                 lap += dirty
                 lost += dirty
+            if self.blue_flags and not neutral and not mine_pits:
+                lap, lost = self._blue_flags(ghosts, n, u, lap, lost, delay)
             new_u = u + lap
 
             def end(g: Ghost) -> float:
@@ -683,23 +1177,28 @@ class GhostField:
                     e = end(g)
                     if new_u >= e + follow:
                         break
-                    if not neutral and rng.random() < chance(their_pace(g) - pace):
+                    if not neutral and rng.random() < chance(
+                            their_pace(g) - pace, g.ages.get(n), my_age,
+                            u - start[g.driver_number]):
                         passes += 1
                         continue
                     lost += e + follow - new_u
                     new_u = e + follow
                     break
-                # Ghosts that catch your car, or a car your car held up.
-                blockers: list[tuple[float, float]] = [(new_u, pace)]
+                # Ghosts that catch your car, or a car your car held up:
+                # (end of lap, pace, start of lap, tyre age).
+                blockers: list[tuple[float, float, float, int | None]] = [(new_u, pace, u, my_age)]
                 for g in behind:
                     if n in g.pits:
                         continue
                     e = end(g)
+                    s_g = start[g.driver_number]
                     held = False
-                    for b_end, b_pace in reversed(blockers):
+                    for b_end, b_pace, b_start, b_age in reversed(blockers):
                         if e >= b_end + follow:
                             break
-                        if not neutral and rng.random() < chance(b_pace - their_pace(g)):
+                        if not neutral and rng.random() < chance(
+                                b_pace - their_pace(g), b_age, g.ages.get(n), s_g - b_start):
                             if b_end == new_u and e < new_u:
                                 passed_by += 1
                             continue
@@ -709,23 +1208,63 @@ class GhostField:
                         held = True
                         break
                     if held:
-                        blockers.append((e, their_pace(g)))
+                        blockers.append((e, their_pace(g), s_g, g.ages.get(n)))
             lap_times[n] = new_u - u
             u = new_u
             if n - 1 in stops:
-                rejoins.append(self._rejoin(n - 1, n, u, delay))
-        return Run(u, self.finish_position(plan.laps, u, delay), lost, passes, passed_by,
-                   rejoins, lap_times)
+                rejoins.append(self._rejoin(n - 1, n, u, delay, ghosts))
+        return Run(u, self.finish_position(plan.laps, u, delay, ghosts), lost, passes, passed_by,
+                   rejoins, lap_times, covers)
+
+    def _blue_flags(self, ghosts: Sequence[Ghost], n: int, u: float, lap: float, lost: float,
+                    delay: dict[int, float]) -> tuple[float, float]:
+        """Your racing lap ``n`` starting at ``u``: if it starts less than
+        ``BLUE_GAP`` behind a car a lap down, you lose ``blue_leader`` and it
+        loses ``blue_lapped``; if a car a lap up starts its lap less than
+        ``BLUE_GAP`` behind you and gets by in the lap, you lose
+        ``blue_lapped`` and it loses ``blue_leader``. Returns (lap, lost)."""
+        p = self.params
+        lapping = lapped = False
+        for g in ghosts:
+            dg = delay.get(g.driver_number, 0.0)
+            t = g.cross.get(n - 2)
+            if t is not None and n - 1 in g.cross and n - 1 not in g.pits \
+                    and n - 1 not in g.neutral and u - BLUE_GAP < t + dg < u:
+                lapping = True
+                delay[g.driver_number] = dg + p.blue_lapped
+                continue
+            t = g.cross.get(n)
+            if t is not None and n + 1 in g.cross and n + 1 not in g.pits \
+                    and n + 1 not in g.neutral and u <= t + dg < u + BLUE_GAP \
+                    and g.cross[n + 1] + dg < u + lap + p.blue_lapped:
+                lapped = True
+                delay[g.driver_number] = dg + p.blue_leader
+        extra = (p.blue_leader if lapping else 0.0) + (p.blue_lapped if lapped else 0.0)
+        return lap + extra, lost + extra
 
     def _rejoin(self, pit_lap: int, lap: int, when: float,
-                delay: Mapping[int, float]) -> Rejoin:
+                delay: Mapping[int, float], ghosts: Sequence[Ghost] | None = None) -> Rejoin:
         ends = sorted((g.cross[lap] + delay.get(g.driver_number, 0.0), g.acronym)
-                      for g in self.ghosts if lap in g.cross)
+                      for g in (self.ghosts if ghosts is None else ghosts) if lap in g.cross)
         before = [(t, who) for t, who in ends if t < when]
         after = [(t, who) for t, who in ends if t >= when]
         return Rejoin(pit_lap, len(before) + 1,
                       (before[-1][1], when - before[-1][0]) if before else None,
                       (after[0][1], after[0][0] - when) if after else None)
+
+
+def _free_lap_time(f: Field, d: int) -> Callable[[str, int, int], float | None] | None:
+    """(compound, tyre age, lap) -> the driver's free-air lap time, or None
+    for an unfitted compound; None for an unfitted driver."""
+    m = f.model
+    if d not in m.driver_pace:
+        return None
+
+    def lap_time(compound: str, age: int, lap: int) -> float | None:
+        if compound not in m.compounds:
+            return None
+        return m.lap_time(d, compound, age, lap) + f.shift.get(d, f.field_shift)
+    return lap_time
 
 
 # --------------------------------------------------------------------------
@@ -795,10 +1334,12 @@ def free_air_model(f: Field, model: TyreModel | None = None) -> TyreModel:
 
 
 def make_plan(ghosts: GhostField, sim: Simulator, driver_number: int, strategy: Strategy,
-              laps: int, anchor_lap: int, anchor_time: float) -> UserPlan:
+              laps: int, anchor_lap: int, anchor_time: float,
+              real_stops: Iterable[int] = ()) -> UserPlan:
     """Your car's plan: ``sim`` (at free-air pace) from ``anchor_lap`` + 1 to
     ``laps``. On a safety car / VSC / red flag lap the car runs at the
-    field's median real lap time (plus any pit loss) instead of its racing pace."""
+    field's median real lap time (plus any pit loss) instead of its racing pace.
+    ``real_stops``: the driver's real in-laps (no ghost covers those again)."""
     if anchor_lap < sim.start_lap:
         raise ValueError(f"the anchor lap {anchor_lap} is before the race start lap "
                          f"{sim.start_lap}")
@@ -807,9 +1348,10 @@ def make_plan(ghosts: GhostField, sim: Simulator, driver_number: int, strategy: 
     result = sim.simulate(driver_number, strategy, laps=laps)
     rows = {r.lap_number: r for r in result.laps}
     neutral = ghosts.field.neutral.get(driver_number, set())
-    free, pace = {}, {}
+    free, pace, ages = {}, {}, {}
     for n in range(anchor_lap + 1, laps + 1):
         row = rows[n]
+        ages[n] = row.tyre_age
         pace[n] = sim.model.lap_time(driver_number, row.compound, row.tyre_age, n)
         t = row.lap_time
         if n in neutral:
@@ -820,7 +1362,7 @@ def make_plan(ghosts: GhostField, sim: Simulator, driver_number: int, strategy: 
     pits = set(strategy.pit_laps) | {p + 1 for p in strategy.pit_laps}
     stops = tuple(p for p in strategy.pit_laps if p + 1 > anchor_lap)
     return UserPlan(driver_number, anchor_lap, anchor_time, laps, free, pace, pits,
-                    set(neutral), stops)
+                    set(neutral), stops, ages, frozenset(real_stops))
 
 
 def run_plan(ghosts: GhostField, plan: UserPlan, strategy: Strategy, runs: int = SIM_RUNS,
@@ -871,7 +1413,8 @@ class WhatIf:
 
 def what_if(race: Race, model: TyreModel, driver_number: int, yours: Strategy,
             params: TrafficParams | None = None, runs: int = SIM_RUNS, seed: int = 1,
-            f: Field | None = None) -> WhatIf:
+            f: Field | None = None, covers: bool | None = None,
+            blue_flags: bool | None = None) -> WhatIf:
     """Race ``yours`` and the driver's real strategy through the field.
 
     Both follow the driver's real race up to the lap before the strategies
@@ -902,9 +1445,10 @@ def what_if(race: Race, model: TyreModel, driver_number: int, yours: Strategy,
         sum(r.lap_time for r in base.laps if r.lap_number <= anchor)
     free = Simulator(race, free_air_model(f), pit_loss=std.pit_loss,
                      start_loss=std.start_loss, start=std.start)
-    ghosts = GhostField(f, params, exclude=d)
-    real_plan = make_plan(ghosts, free, d, real, laps, anchor, cross[anchor])
-    your_plan = make_plan(ghosts, free, d, yours, laps, anchor, cross[anchor] + shift)
+    ghosts = GhostField(f, params, exclude=d, covers=covers, blue_flags=blue_flags)
+    real_plan = make_plan(ghosts, free, d, real, laps, anchor, cross[anchor], real.pit_laps)
+    your_plan = make_plan(ghosts, free, d, yours, laps, anchor, cross[anchor] + shift,
+                          real.pit_laps)
     clean_end = cross[anchor] + shift + sum(r.lap_time for r in mine.laps
                                             if r.lap_number > anchor)
     return WhatIf(race.name, ghosts.circuit, d, _who(race, d), laps, anchor,
@@ -977,14 +1521,16 @@ def _official(race: Race, d: int) -> int | None:
 
 def _check_one(race: Race, f: Field, model: TyreModel, std: Simulator, d: int,
                strategy: Strategy, laps: int, anchor: int, params: TrafficParams, mode: str,
-               runs: int, seed: int) -> CheckRow:
+               runs: int, seed: int, covers: bool | None = None,
+               blue_flags: bool | None = None) -> CheckRow:
     cross = f.cross.get(d, {})
     if anchor not in cross or laps not in cross:
         raise ValueError(f"no line crossing for lap {anchor} or {laps}")
-    ghosts = GhostField(f, params, exclude=d)
+    ghosts = GhostField(f, params, exclude=d, covers=covers, blue_flags=blue_flags)
     free_sim = Simulator(race, free_air_model(f, model), pit_loss=std.pit_loss,
                          start_loss=std.start_loss, start=std.start)
-    plan = make_plan(ghosts, free_sim, d, strategy, laps, anchor, cross[anchor])
+    plan = make_plan(ghosts, free_sim, d, strategy, laps, anchor, cross[anchor],
+                     strategy.pit_laps)
     out = run_plan(ghosts, plan, strategy, runs, seed)
     clean = std.simulate(d, strategy, laps=laps)
     clean_end = cross[anchor] + sum(r.lap_time for r in clean.laps if r.lap_number > anchor)
@@ -999,7 +1545,8 @@ def _check_one(race: Race, f: Field, model: TyreModel, std: Simulator, d: int,
 
 def check_race(race: Race, params: TrafficParams, runs: int = SIM_RUNS, seed: int = 1,
                holdout: bool = True,
-               progress: Callable[[str], None] | None = None) -> Check:
+               progress: Callable[[str], None] | None = None,
+               covers: bool | None = None, blue_flags: bool | None = None) -> Check:
     """Replay every classified driver's real strategy in the field.
 
     replay (in-sample): the tyre model is fitted on this race; each driver
@@ -1036,7 +1583,7 @@ def check_race(race: Race, params: TrafficParams, runs: int = SIM_RUNS, seed: in
             continue
         try:
             rows.append(_check_one(race, f, model, std, d, strategy, laps, start.lap, params,
-                                   "replay", runs, seed))
+                                   "replay", runs, seed, covers, blue_flags))
         except ValueError as error:
             skipped.append((who, "replay", str(error)))
         if not holdout:
@@ -1065,7 +1612,7 @@ def check_race(race: Race, params: TrafficParams, runs: int = SIM_RUNS, seed: in
             f_h.shift[d] = _mean(free) if len(free) >= MIN_FREE_LAPS else f_h.field_shift
             std_h = Simulator(race, m_hp, exclude_drivers={d}, start=start)
             rows.append(_check_one(race, f_h, m_hp, std_h, d, strategy, laps, first - 1,
-                                   params, "holdout", runs, seed))
+                                   params, "holdout", runs, seed, covers, blue_flags))
         except ValueError as error:
             skipped.append((who, "holdout", str(error)))
     return Check(race.name, circuit, rows, skipped, params.intercept(circuit)[1],
@@ -1092,7 +1639,11 @@ def model_text(params: TrafficParams, circuit: str) -> list[str]:
             f"of the car ahead (+- {params.dirty_stderr:.2f}, {params.dirty_races} races). "
             f"A car that cannot pass is held {params.follow_gap:.2f} s behind.",
             f"Passing at {circuit}: an even chance a lap when {params.even_odds(circuit):.2f} "
-            f"s/lap faster in free air ({params.intercept(circuit)[1]})."]
+            f"s/lap faster in free air ({params.intercept(circuit)[1]})"
+            + (f"; on the same tyre age, starting the lap {DRS_SPLIT:g}-{ENCOUNTER_GAP:g} s behind. "
+               f"Each lap fresher tyres: x{math.exp(params.pass_age):.2f} the odds; starting "
+               f"under {DRS_SPLIT:g} s behind: x{math.exp(params.pass_close):.1f}."
+               if params.pass_age or params.pass_close else ".")]
 
 
 def format_what_if(w: WhatIf) -> str:
@@ -1124,6 +1675,10 @@ def format_what_if(w: WhatIf) -> str:
             near = [x for x in (_near(ahead, "behind"), _near(behind, "ahead of")) if x]
             lines.append(f"  in on lap {lap}: P{pos} in {share:.0%} of runs"
                          + (f", e.g. {', '.join(near)}" if near else ""))
+        covered = sum(r.covers > 0 for r in w.yours.runs) / runs
+        if covered:
+            lines.append(f"  A car directly ahead or behind covered a stop of yours (pitted "
+                         f"the next lap) in {covered:.0%} of runs.")
     delta = w.yours.median_end - w.real.median_end
     word = "faster" if delta < 0 else "slower"
     lines += ["", f"Yours vs the real strategy, both in traffic: {abs(delta):.1f} s {word} at the "
@@ -1236,8 +1791,69 @@ def format_measure(measures: Sequence[RaceMeasure], params: TrafficParams,
         lines.append(f"{c:<18} {cp.races:>5}  {cp.chances:>7}  {cp.passes:>6}  "
                      f"{-cp.a / p.pass_b:>6.2f}" + ("" if own else "  (too few passes: "
                                                      "uses all circuits)"))
+    lines += ["", f"Rules for the v2 terms, set before measuring: {RULES_V2}.", ""]
+    if p.pass_age or p.pass_close:
+        lines.append(f"Pass terms fitted ({', '.join(PASS_FEATURES) or 'none'}): tyre-age gap "
+                     f"{p.pass_age:+.4f} per lap (+- {p.pass_age_stderr:.4f}), close start "
+                     f"{p.pass_close:+.3f} (+- {p.pass_close_stderr:.3f})")
+    close = [e for e in enc if e.gap < DRS_SPLIT]
+    far = [e for e in enc if e.gap >= DRS_SPLIT]
+    for name, es in ((f"started < {DRS_SPLIT:g} s behind", close),
+                     (f"started {DRS_SPLIT:g}-{ENCOUNTER_GAP:g} s behind", far)):
+        if es:
+            fitted = _mean([p.pass_chance(e.advantage, None, e.age_diff, e.gap < DRS_SPLIT)
+                            for e in es])
+            lines.append(f"  {name}: {len(es)} chances, {sum(e.passed for e in es) / len(es):.1%}"
+                         f" passed, fitted {fitted:.1%}")
+    lines += ["", f"Blue flags (lap started < {BLUE_GAP:g} s from a car a lap down / up, "
+                  "minus free air; mean over races with enough laps):",
+              f"  Lapping (the faster car): {p.blue_leader:+.3f} s/lap +- "
+              f"{p.blue_leader_stderr:.3f} ({p.blue_leader_laps} laps)",
+              f"  Being lapped:             {p.blue_lapped:+.3f} s/lap +- "
+              f"{p.blue_lapped_stderr:.3f} ({p.blue_lapped_laps} laps)",
+              f"  (at least {p.blue_races} races with enough laps for each)", "",
+              f"Covers: next stop within {COVER_WINDOW} laps, for a car with a stop still to "
+              "make:",
+              "Tyre age   No close stop       Car behind it pitted   Car ahead of it pitted"]
+    cells = cover_rates(r for m in measures for r in m.covers)
+    names = [f"{lo}-{hi - 1}" for lo, hi in zip((0,) + COVER_AGE_EDGES, COVER_AGE_EDGES)] + \
+        [f"{COVER_AGE_EDGES[-1]}+"]
+
+    def cell(key: tuple[str, int]) -> str:
+        k, n = cells.get(key, (0, 0))
+        return f"{k:>4}/{n:<6} {k / n:6.1%}" if n else f"{'-':>18}"
+
+    for i, name in enumerate(names):
+        lines.append(f"{name:<10} {cell(('none', i))}  {cell(('ahead', i)):>21}  "
+                     f"{cell(('behind', i)):>21}")
+    rows = [r for m in measures for r in m.covers if r.side != "none"]
+    for lo, hi in ((0.0, 1.0), (1.0, 2.0), (2.0, COVER_GAP)):
+        es = [r for r in rows if r.gap is not None and lo <= r.gap < hi]
+        if es:
+            lines.append(f"  gap {lo:g}-{hi:g} s: {sum(r.covered for r in es)}/{len(es)} "
+                         f"({sum(r.covered for r in es) / len(es):.1%}) stopped within "
+                         f"{COVER_WINDOW} laps")
+    lines.append("Cover chance used (excess over no close stop), by tyre age: car ahead of "
+                 "the stopper " + ", ".join(f"{x:.1%}" for x in p.cover_ahead) +
+                 "; car behind it " + ", ".join(f"{x:.1%}" for x in p.cover_behind) +
+                 f" ({p.cover_events} stops with a close car)")
     if notes:
         lines += ["", "Left out:"] + [f"  {_ascii(n)}" for n in notes]
+    return "\n".join(lines)
+
+
+def format_loro(measures: Sequence[RaceMeasure]) -> str:
+    """Leave-one-race-out comparisons behind the switches."""
+    lines = [f"Leave-one-race-out, {len(measures)} races (rules set before measuring):",
+             "Pass chance, mean log loss per chance (lower is better):"]
+    for features in ((), ("age",), ("close",), ("age", "close")):
+        loss, n = pass_loro(measures, features)
+        lines.append(f"  pace gap{''.join(' + ' + f for f in features):<22} {loss:.5f}  "
+                     f"({n} chances)")
+    a, b, n = cover_loro(measures)
+    lines += ["Next stop within the cover window, mean log loss per lap:",
+              f"  tyre age only                  {a:.5f}  ({n} laps)",
+              f"  tyre age + a close car pitted  {b:.5f}"]
     return "\n".join(lines)
 
 
@@ -1265,6 +1881,19 @@ def main(argv: list[str] | None = None) -> int:
                         help="measure dirty air and passing from every cached dry race")
     parser.add_argument("--code", action="store_true",
                         help="with --measure: print the MEASURED_PARAMS block")
+    parser.add_argument("--loro", action="store_true",
+                        help="with --measure: leave-one-race-out tests of the pass terms and "
+                             "covers (a few minutes)")
+    parser.add_argument("--covers", action=argparse.BooleanOptionalAction, default=None,
+                        help="the car directly ahead or behind may cover a stop of yours "
+                             f"(default {'on' if COVERS_DEFAULT else 'off'})")
+    parser.add_argument("--blue-flags", action=argparse.BooleanOptionalAction, default=None,
+                        help="lapping and being lapped cost the measured time "
+                             f"(default {'on' if BLUE_FLAGS_DEFAULT else 'off'})")
+    parser.add_argument("--pass-terms", choices=("none", "age", "close", "both"), default=None,
+                        help="pass-chance terms beyond the pace gap (default: "
+                             f"{'+'.join(PASS_FEATURES) or 'none'}); a change re-measures "
+                             "from the cache")
     parser.add_argument("--runs", type=int, default=SIM_RUNS,
                         help=f"races per strategy (default {SIM_RUNS})")
     parser.add_argument("--seed", type=int, default=1)
@@ -1272,14 +1901,18 @@ def main(argv: list[str] | None = None) -> int:
     if args.runs < 1:
         print("--runs must be at least 1")
         return 2
+    terms = None if args.pass_terms is None else \
+        {"none": (), "age": ("age",), "close": ("close",), "both": ("age", "close")}[args.pass_terms]
     try:
         if args.measure:
             if args.year is not None:
                 print("--measure takes no race: it uses every cached dry race")
                 return 2
             measures, notes = collect_measures(_years())
-            params = fit_params(measures)
+            params = fit_params(measures, terms)
             print(format_measure(measures, params, notes))
+            if args.loro:
+                print("\n" + format_loro(measures))
             if args.code:
                 print("\n" + code_block(params, time.strftime("%Y-%m-%d")))
             return 0
@@ -1295,8 +1928,10 @@ def main(argv: list[str] | None = None) -> int:
                 return 2
             measures, _ = collect_measures(_years())
             others = [m for m in measures if m.name != race.name]
-            params = fit_params(others)
-            print(format_check(check_race(race, params, args.runs, args.seed), len(others)))
+            params = fit_params(others, terms)
+            print(format_check(check_race(race, params, args.runs, args.seed,
+                                          covers=args.covers, blue_flags=args.blue_flags),
+                               len(others)))
             return 0
         if args.driver is None or args.strategy is None:
             print("Give a driver and a strategy, e.g. 2024 Monza LEC \"M 20 H\" (or --check)")
@@ -1311,7 +1946,12 @@ def main(argv: list[str] | None = None) -> int:
         start = race_start(race)
         yours = parse_strategy(args.strategy, laps=completed_laps(race, d),
                                fitted=model.compounds, first_lap=start.lap)
-        print(format_what_if(what_if(race, model, d, yours, runs=args.runs, seed=args.seed)))
+        params = None
+        if terms is not None and tuple(terms) != tuple(PASS_FEATURES):
+            params = fit_params(collect_measures(_years())[0], terms)
+        print(format_what_if(what_if(race, model, d, yours, params, runs=args.runs,
+                                     seed=args.seed, covers=args.covers,
+                                     blue_flags=args.blue_flags)))
     except (LookupError, OpenF1Error, ValueError) as error:
         print(_ascii(str(error)))
         return 1
@@ -1326,36 +1966,41 @@ def main(argv: list[str] | None = None) -> int:
 MEASURED_PARAMS = TrafficParams(
     dirty_loss=0.1522, dirty_stderr=0.0327, dirty_races=82,
     follow_gap=0.665, held_laps=7932,
-    pass_a=-2.4775, pass_a_stderr=0.0317, pass_b=1.3600, pass_b_stderr=0.0329,
+    pass_a=-3.2118, pass_a_stderr=0.0445, pass_b=1.0405, pass_b_stderr=0.0366,
     chances=17449, passes=2299, races=82, years='2023-2026',
     circuits={
-        'Austin': CircuitPassing(-2.1421, 0.1182, 105, 531, 4),
-        'Baku': CircuitPassing(-2.6562, 0.1150, 90, 930, 4),
-        'Catalunya': CircuitPassing(-1.8593, 0.1027, 145, 651, 4),
-        'Hungaroring': CircuitPassing(-2.8116, 0.1056, 119, 900, 4),
-        'Imola': CircuitPassing(-2.6205, 0.1387, 68, 498, 2),
-        'Interlagos': CircuitPassing(-2.1301, 0.1422, 64, 421, 2),
-        'Jeddah': CircuitPassing(-2.4377, 0.1304, 74, 624, 3),
-        'Kuala Lumpur': CircuitPassing(-1.6391, 0.2012, 41, 166, 1),
-        'Las Vegas': CircuitPassing(-1.6445, 0.0848, 198, 1042, 4),
-        'Lusail': CircuitPassing(-2.8145, 0.1342, 79, 688, 4),
-        'Madring': CircuitPassing(-4.8394, 0.3567, 10, 158, 1),
-        'Melbourne': CircuitPassing(-2.4576, 0.1535, 56, 478, 3),
-        'Mexico City': CircuitPassing(-2.3271, 0.0947, 149, 1041, 4),
-        'Miami': CircuitPassing(-2.1503, 0.1139, 101, 756, 4),
-        'Monte Carlo': CircuitPassing(-6.4839, 0.2942, 13, 1007, 3),
-        'Montreal': CircuitPassing(-2.7505, 0.1354, 67, 751, 3),
-        'Monza': CircuitPassing(-2.1347, 0.0977, 137, 965, 4),
-        'Sakhir': CircuitPassing(-2.1145, 0.1187, 92, 630, 3),
-        'Shanghai': CircuitPassing(-1.9630, 0.1234, 91, 560, 3),
-        'Silverstone': CircuitPassing(-2.2386, 0.1681, 43, 386, 2),
-        'Singapore': CircuitPassing(-3.6260, 0.1291, 80, 927, 4),
-        'Spa-Francorchamps': CircuitPassing(-2.3255, 0.1558, 56, 357, 2),
-        'Spielberg': CircuitPassing(-2.1912, 0.1063, 116, 813, 4),
-        'Suzuka': CircuitPassing(-2.2384, 0.1113, 107, 745, 4),
-        'Yas Marina Circuit': CircuitPassing(-1.9889, 0.1001, 144, 761, 4),
-        'Zandvoort': CircuitPassing(-2.9106, 0.1473, 54, 663, 2),
+        'Austin': CircuitPassing(-2.6158, 0.1251, 105, 531, 4),
+        'Baku': CircuitPassing(-3.6126, 0.1211, 90, 930, 4),
+        'Catalunya': CircuitPassing(-2.5220, 0.1108, 145, 651, 4),
+        'Hungaroring': CircuitPassing(-3.5620, 0.1190, 119, 900, 4),
+        'Imola': CircuitPassing(-3.5494, 0.1556, 68, 498, 2),
+        'Interlagos': CircuitPassing(-3.2335, 0.1524, 64, 421, 2),
+        'Jeddah': CircuitPassing(-3.2641, 0.1385, 74, 624, 3),
+        'Kuala Lumpur': CircuitPassing(-2.2251, 0.2127, 41, 166, 1),
+        'Las Vegas': CircuitPassing(-2.5748, 0.0873, 198, 1042, 4),
+        'Lusail': CircuitPassing(-3.2948, 0.1403, 79, 688, 4),
+        'Madring': CircuitPassing(-4.9284, 0.3661, 10, 158, 1),
+        'Melbourne': CircuitPassing(-3.1761, 0.1625, 56, 478, 3),
+        'Mexico City': CircuitPassing(-2.9528, 0.1063, 149, 1041, 4),
+        'Miami': CircuitPassing(-2.9718, 0.1208, 101, 756, 4),
+        'Monte Carlo': CircuitPassing(-7.3578, 0.3079, 13, 1007, 3),
+        'Montreal': CircuitPassing(-3.8090, 0.1410, 67, 751, 3),
+        'Monza': CircuitPassing(-2.9508, 0.1064, 137, 965, 4),
+        'Sakhir': CircuitPassing(-2.6267, 0.1262, 92, 630, 3),
+        'Shanghai': CircuitPassing(-2.6290, 0.1311, 91, 560, 3),
+        'Silverstone': CircuitPassing(-2.6602, 0.1762, 43, 386, 2),
+        'Singapore': CircuitPassing(-4.1197, 0.1351, 80, 927, 4),
+        'Spa-Francorchamps': CircuitPassing(-2.7740, 0.1636, 56, 357, 2),
+        'Spielberg': CircuitPassing(-2.9265, 0.1158, 116, 813, 4),
+        'Suzuka': CircuitPassing(-2.9561, 0.1206, 107, 745, 4),
+        'Yas Marina Circuit': CircuitPassing(-2.4408, 0.1072, 144, 761, 4),
+        'Zandvoort': CircuitPassing(-4.0243, 0.1590, 54, 663, 2),
     },
+    pass_age=0.0559, pass_age_stderr=0.0036, pass_close=1.6241, pass_close_stderr=0.0520,
+    blue_leader=0.1455, blue_leader_stderr=0.0751, blue_leader_laps=157,
+    blue_lapped=1.4904, blue_lapped_stderr=0.1166, blue_lapped_laps=113, blue_races=14,
+    cover_ahead=(0.1196, 0.2379, 0.2714),
+    cover_behind=(0.0667, 0.1138, 0.0000), cover_events=1224,
 )
 
 
