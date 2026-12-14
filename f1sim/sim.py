@@ -1110,7 +1110,7 @@ class Holdout:
 
 
 def holdout(race: Race, min_first_stint_laps: int = MIN_FIRST_STINT_LAPS,
-            curvature: bool = True) -> Holdout:
+            curvature: bool = False) -> Holdout:
     """Predict each driver's race after their first stint, from a model that
     never saw their laps.
 

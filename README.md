@@ -8,7 +8,7 @@ This project replays real Formula 1 races lap by lap and lets you test a differe
 
 ## Status
 
-Built: data loader, tyre model, race simulator, compare, optimizer, safety car risk (with odds measured from every race of 2023-2026), weather and a browser page. The dry tools leave out laps on wet tyres, and laps on dry tyres while rain falls; wet races have their own, rougher model (see [Wet races](#wet-races)). Track temperature is a what-if setting; how much it changes tyre wear is measured across 82 races, with a wide range that includes 0 (see [Weather](#weather)). Tyre wear is a straight line in tyre age, or a curve for a compound where the race's data shows one (see [Tyre wear shape](#tyre-wear-shape)). The tools are a clean-air, one-car model; `f1sim.traffic` races one car through the real field, with dirty air and passing measured from 82 races (see [Traffic](#traffic)).
+Built: data loader, tyre model, race simulator, compare, optimizer, safety car risk (with odds measured from every race of 2023-2026), weather and a browser page. The dry tools leave out laps on wet tyres, and laps on dry tyres while rain falls; wet races have their own, rougher model (see [Wet races](#wet-races)). Track temperature is a what-if setting; how much it changes tyre wear is measured across 82 races, with a wide range that includes 0 (see [Weather](#weather)). Tyre wear is a straight line in tyre age; a curve can be tried, but it is off by default because it did not help (see [Tyre wear shape](#tyre-wear-shape)). The tools are a clean-air, one-car model; `f1sim.traffic` races one car through the real field, with dirty air and passing measured from 82 races (see [Traffic](#traffic)).
 
 ## Quick start
 
@@ -45,9 +45,7 @@ Compound  Laps  Stints  Pace vs MEDIUM new  Degradation s/lap  Curvature s/lap^2
 MEDIUM     236      19  reference           +0.037 +- 0.013   none (straight)
 HARD       666      29  -0.352 +- 0.109     +0.050 +- 0.005   none (straight)
 
-Wear shape: lap time rises by degradation x age + curvature x age^2.
-  MEDIUM: straight line: too few old tyres to test a curve (18 clean laps at age >= 15 from 5 driver(s); needs 30 from 3)
-  HARD: straight line: curvature under 3 standard errors above 0; data said -0.00008 +- 0.00040
+Wear shape: a straight line in tyre age for every compound. A curve is off by default (it did not lower the green-lap holdout error); --curve tries one per compound.
 ...
   - MEDIUM is slower than HARD when new by 0.35 s: unexpected.
 ```
@@ -156,7 +154,7 @@ Weather what-if, your setting: track +10 C vs the real race (which ran 43.5-51.7
 python -m f1sim.web 2024 Monza --html monza.html
 ```
 
-**Run the tests** (390, offline; one runs the page's JavaScript and is skipped without `node`):
+**Run the tests** (398, offline; one runs the page's JavaScript and is skipped without `node`):
 
 ```bash
 python -m unittest
@@ -171,7 +169,7 @@ Simulated minus real race time, mean absolute error over each race's drivers:
 | Monza 2024 | 5.7 s (3.0 s) | 0.25 s |
 | Spielberg 2024 | 23.8 s (20.6 s); 9.5 s on green laps | 0.44 s; 0.23 s on green laps |
 | Sakhir 2024 | 11.9 s (3.4 s) | 0.38 s |
-| Barcelona 2024 | 6.0 s (4.1 s) | 0.22 s |
+| Barcelona 2024 | 6.0 s (4.1 s) | 0.23 s |
 | Budapest 2024 | 6.1 s (4.2 s) | 0.47 s |
 | Zandvoort 2024 | 6.6 s (3.8 s) | 0.24 s |
 | Suzuka 2024, from the restart on lap 3 | 6.9 s (3.3 s) | 0.38 s |
@@ -191,7 +189,7 @@ Result: mean absolute error of simulated minus real race time (green laps leave 
 Limits:
 
 - Traffic, overtaking and track position are only in `f1sim.traffic`, where the other cars replay their real race and do not react to yours (see [Traffic](#traffic)); every other tool is one car against the clock, so it usually comes out fast. Checked on four races, the traffic model does not place drivers better than the clean-air model.
-- Tyre wear is a straight line in tyre age unless a compound passes the curve rule (14 of 198 compound fits did, across 77 dry races); stints are capped at the oldest tyre age seen, so no curve or line runs past the data. A sudden "cliff" is not modelled.
+- Tyre wear is a straight line in tyre age (a curve is off by default; see [Tyre wear shape](#tyre-wear-shape)); stints are capped at the oldest tyre age seen, so no curve or line runs past the data. A sudden "cliff" is not modelled.
 - The numbers come from the same race: hindsight.
 - At Montreal, Melbourne and Monaco, OpenF1's stint data often starts the new tyre one lap before the pit stop. When the pit record and the pit-out lap agree, the stop is put on the pit record's lap (249 stops in 10 of the 93 races). This lowered the green-lap replay error at Melbourne 2024 from 13.0 to 9.5 s and at Monaco 2025 from 15.0 to 10.3 s; Melbourne 2026 went from 11.1 to 12.0 s.
 - Small differences are inside the model's error. The tools say "too close to call" when the +- includes zero.
@@ -295,43 +293,20 @@ Real tyres often lose more time per lap as they age. The tyre model can add a cu
 - it lowers the error on drivers left out of the fit (5-fold cross-validation by driver);
 - when the race progress term is fitted, it still passes its own rule with the curve in.
 
-Otherwise the compound stays a straight line, and `python -m f1sim.tyres` says why. Only a quadratic was tried.
+Otherwise the compound stays a straight line. Only a quadratic was tried. The curve is **off by default**; `python -m f1sim.tyres 2025 "Marina Bay" --curve` shows it for one race, and `curvature=True` in `fit_tyre_model` turns it on in code.
 
-Checked on every cached dry race of 2023-2026 with a holdout (93 races; 10 wet left out, and 6 where the tyre model or the holdout cannot run; 77 used): holdout error per lap with the straight line for every compound, then with the rule. Not re-run since the red flag changes of December 2026, which moved the holdout at some races and let more races fit.
+Why it is off: `python -m f1sim.tyres --curve-check` compares the holdout error per lap with a straight line for every compound and with the rule, on every cached dry race of 2023-2026 (77 used; 10 wet, Spa 2025 and 5 where the holdout predicts nobody are left out, and the command lists them). The condition, set before the first check, was to use the curve only if it lowers the mean green-lap holdout error over races.
 
 | | Straight line | With the rule |
 |---|---|---|
-| Mean over 77 races, all laps | 4.061 s/lap | 4.058 s/lap |
-| Mean over 77 races, green laps | 0.3661 s/lap | 0.3657 s/lap |
-| Races better / worse / same, all laps | | 11 / 9 / 57 |
-| Races better / worse / same, green laps | | 9 / 11 / 57 |
+| Mean over 77 races, green laps | 0.3559 s/lap | 0.3559 s/lap |
+| Mean over 77 races, all laps | 3.8979 s/lap | 3.8955 s/lap |
+| Races better / worse / same, green laps | | 10 / 11 / 56 |
+| Races better / worse / same, all laps | | 13 / 8 / 56 |
 
-The rule kept a curve for 14 of 198 compound fits (SOFT 3 of 51, MEDIUM 6 of 75, HARD 5 of 72) in 11 races. In those 11 the green-lap holdout improved in 8 and worsened in 3 (mean -0.009 s/lap). The other 9 races that changed have no curve in their full-race model; a curve appeared there only in some holdout refits, with one driver left out, and those mostly got worse (Budapest 2023 +0.024 s/lap, Las Vegas 2024 +0.019 s/lap). Overall the gain is small: -0.0004 s/lap on green laps, inside the race-to-race noise (standard error 0.0009). It is used because the overall holdout error went down, the condition set before the check; most races keep the straight line.
+On green laps the change is +0.00004 s/lap (standard error 0.00077): none. On all laps it is -0.0024 s/lap (standard error 0.0017), inside the noise. The rule keeps a curve in 15 of 199 compound fits (SOFT 3 of 52, MEDIUM 7 of 75, HARD 5 of 72), in 12 races; in those, the green-lap holdout improves in 8 and worsens in 4 (mean -0.005 s/lap). In 9 other races a curve appears only in some holdout refits, with one driver left out, and 7 of those get worse (mean +0.007 s/lap): the rule flips on and off with the data, which costs as much as the curves gain.
 
-| Race | Curved in the full fit | Green holdout s/lap, straight | With the rule | Change |
-|---|---|---|---|---|
-| Monte Carlo 2026 | SOFT, MEDIUM | 0.846 | 0.810 | -0.035 |
-| Marina Bay 2025 | MEDIUM | 0.586 | 0.553 | -0.033 |
-| Lusail 2024 | MEDIUM | 0.515 | 0.499 | -0.016 |
-| Las Vegas 2023 | HARD | 0.404 | 0.391 | -0.013 |
-| Spielberg 2026 | HARD | 0.296 | 0.283 | -0.013 |
-| Montreal 2026 | SOFT, MEDIUM | 0.436 | 0.432 | -0.004 |
-| Suzuka 2025 | HARD | 0.163 | 0.161 | -0.002 |
-| Monza 2025 | MEDIUM | 0.634 | 0.634 | -0.000 |
-| Madrid 2026 | HARD | 0.710 | 0.714 | +0.004 |
-| Baku 2026 | SOFT | 0.375 | 0.379 | +0.004 |
-| Marina Bay 2023 | MEDIUM, HARD | 0.573 | 0.580 | +0.007 |
-| Budapest 2023 | none | 0.321 | 0.345 | +0.024 |
-| Las Vegas 2024 | none | 0.473 | 0.492 | +0.019 |
-| Austin 2023 | none | 0.262 | 0.277 | +0.015 |
-| Zandvoort 2025 | none | 0.385 | 0.396 | +0.011 |
-| Montreal 2023 | none | 0.399 | 0.402 | +0.002 |
-| Austin 2025 | none | 0.200 | 0.203 | +0.002 |
-| Monza 2023 | none | 0.177 | 0.179 | +0.002 |
-| Marina Bay 2024 | none | 0.345 | 0.347 | +0.001 |
-| Barcelona 2024 | none | 0.227 | 0.224 | -0.002 |
-
-The other 57 races are unchanged. A curved compound's rate and curvature move together (their estimates are strongly negatively correlated), so `compare` treats them as one input and uses the fitted correlation for its +-. Reproduce one race with `python -m f1sim.sim 2025 "Marina Bay"`; `fit_tyre_model(race, curvature=False)` and `holdout(race, curvature=False)` give the straight line.
+History: the first check (before red flag tyre changes became free, Spa 2025 was refused and stops were moved to the pit record's lap at Montreal, Melbourne and Monaco) gave 0.3661 against 0.3657 s/lap, a gain of 0.0004 inside the noise, and the curve was on. The re-run gives no gain, so by the same condition it is now off.
 
 ## Traffic
 
@@ -356,33 +331,33 @@ The other cars are "ghosts": they run their real race at their real line-crossin
 
 | Gap at the start of the lap | Laps | Slower than free air (car ahead at least as fast) |
 |---|---|---|
-| 0-0.5 s | 1,495 | +0.44 s |
-| 0.5-1 s | 5,951 | +0.07 s |
-| 1-1.5 s | 4,438 | +0.01 s |
-| 1.5-3 s | 9,126 | about 0 |
+| 0-0.5 s | 1,493 | +0.45 s |
+| 0.5-1 s | 5,920 | +0.07 s |
+| 1-1.5 s | 4,441 | +0.01 s |
+| 1.5-3 s | 9,100 | about 0 |
 
-- Dirty air: **+0.146 s a lap** started within 1 s (+- 0.031, mean over 82 races). Only laps where the car ahead is predicted to be at least as fast count, so being held up is not mixed in. Free air is a gap of 3 s or more, or leading.
-- A held-up car keeps a median of **0.66 s** behind at the line (7,900 laps).
-- Passing: 2,299 passes in 17,449 chances (a green lap started within 1 s behind a car on the same lap, neither car pitting). The chance a lap is a logistic curve in the free-air pace advantage. Pooled, it is an even chance at **1.80 s/lap** faster; 18 % at 0.5-1 s/lap, 31 % at 1-1.5 s/lap. A circuit with 20 or more passes gets its own level: from 1.19 s/lap (Las Vegas) and 1.36 (Catalunya) to 2.05 (Hungaroring), 2.12 (Zandvoort) and 2.65 (Singapore).
-- The curve is too low at 1.5-2 s/lap (64 % of cars got by; the curve says 47 %) and too high above 2 s/lap (58 % against 68 %; above 3 s/lap, 31 % of 83 against 91 %).
+- Dirty air: **+0.152 s a lap** started within 1 s (+- 0.033, mean over 82 races). Only laps where the car ahead is predicted to be at least as fast count, so being held up is not mixed in. Free air is a gap of 3 s or more, or leading.
+- A held-up car keeps a median of **0.66 s** behind at the line (7,932 laps).
+- Passing: 2,299 passes in 17,449 chances (a green lap started within 1 s behind a car on the same lap, neither car pitting). The chance a lap is a logistic curve in the free-air pace advantage. Pooled, it is an even chance at **1.82 s/lap** faster; 18 % at 0.5-1 s/lap, 31 % at 1-1.5 s/lap. A circuit with 20 or more passes gets its own level: from 1.21 s/lap (Las Vegas) and 1.37 (Catalunya) to 2.07 (Hungaroring), 2.14 (Zandvoort) and 2.67 (Singapore).
+- The curve is too low at 1.5-2 s/lap (60 % of cars got by; the curve says 47 %) and too high above 2 s/lap (56 % against 68 %; above 3 s/lap, 32 % of 90 against 90 %).
 - Monte Carlo had 13 passes in 1,007 chances. That is under the 20-pass rule, so it uses the pooled curve, which makes passing there far too easy. Madring (one race, 10 passes) is the same.
 
 **Checked** with `python -m f1sim.traffic 2024 Monza --check`: every classified driver's real strategy, raced through the field. The traffic numbers are measured again without that race (81 races). "Real" is the order at the line among classified cars; the official order differs where a penalty was added. Each car starts from its real crossing. Replay starts at the end of lap 1, with the tyre model fitted on the race. Holdout starts before the first in-lap, with the tyre model refitted without the driver and pace from the first stint, as in the README's holdout. The traffic model's place is its most likely one over 200 runs.
 
 | Race | Mode | Exact place, clean / traffic | Within 1 place | Time error, clean / traffic | Mean signed, clean / traffic |
 |---|---|---|---|---|---|
-| Monza 2024 | replay | 15 / 11 of 18 | 17 / 16 | 4.6 / 6.8 s | -4.1 / +1.4 s |
-| Monza 2024 | holdout | 9 / 9 of 17 | 15 / 14 | 9.3 / 9.1 s | -5.6 / +1.3 s |
-| Barcelona 2024 | replay | 12 / 13 of 20 | 17 / 17 | 6.0 / 6.5 s | -5.1 / +4.5 s |
-| Barcelona 2024 | holdout | 11 / 10 of 20 | 16 / 14 | 11.6 / 13.2 s | -0.0 / +1.6 s |
-| Budapest 2024 | replay | 11 / 11 of 19 | 18 / 15 | 5.3 / 8.4 s | -5.1 / -1.0 s |
+| Monza 2024 | replay | 15 / 10 of 18 | 17 / 16 | 4.6 / 6.9 s | -4.1 / +1.5 s |
+| Monza 2024 | holdout | 9 / 9 of 17 | 15 / 14 | 9.3 / 9.0 s | -5.6 / +1.3 s |
+| Barcelona 2024 | replay | 12 / 13 of 20 | 17 / 17 | 6.0 / 6.6 s | -5.1 / +4.6 s |
+| Barcelona 2024 | holdout | 11 / 10 of 20 | 16 / 14 | 11.7 / 13.3 s | -0.2 / +1.6 s |
+| Budapest 2024 | replay | 11 / 9 of 19 | 18 / 14 | 5.3 / 8.7 s | -5.1 / -0.8 s |
 | Budapest 2024 | holdout | 5 / 5 of 15 | 9 / 8 | 25.6 / 25.0 s | -0.0 / +3.1 s |
-| Zandvoort 2024 | replay | 15 / 8 of 20 | 18 / 17 | 6.3 / 9.0 s | -6.1 / +7.7 s |
-| Zandvoort 2024 | holdout | 14 / 11 of 20 | 17 / 18 | 11.5 / 13.7 s | -4.2 / +3.9 s |
-| All four | replay | 53 / 43 of 77 | 70 / 65 | | |
-| All four | holdout | 39 / 35 of 72 | 57 / 54 | | |
+| Zandvoort 2024 | replay | 15 / 9 of 20 | 18 / 17 | 6.3 / 9.2 s | -6.1 / +7.9 s |
+| Zandvoort 2024 | holdout | 14 / 12 of 20 | 17 / 18 | 11.5 / 13.8 s | -4.2 / +3.9 s |
+| All four | replay | 53 / 41 of 77 | 70 / 64 | | |
+| All four | holdout | 39 / 36 of 72 | 57 / 54 | | |
 
-Time error is the mean absolute error of the finishing time. On these races the traffic model does **not** place drivers better than the clean-air model, and its time error is larger in 6 of 8 rows. What it does change is the sign of the error. In replay the clean-air model finishes 4 to 6 s too early; with traffic it finishes 1.0 s early at Budapest and 1.4 to 7.7 s late at the other three, so it mostly charges a little too much for traffic. Free-air pace with no traffic at all (also printed by `--check`) places the fewest drivers exactly: 37 of 77 in replay and 29 of 72 in holdout. The output says so, and it is best read as a guide to traffic and rejoin places, not a forecast. (Re-run after the red flag fix; before it, traffic placed 40 of 77 and 35 of 72 exactly.) Part of the clean-air model's edge in replay is hindsight: its pace is fitted on each driver's own race, traffic included.
+Time error is the mean absolute error of the finishing time. On these races the traffic model does **not** place drivers better than the clean-air model, and its time error is larger in 6 of 8 rows. What it does change is the sign of the error. In replay the clean-air model finishes 4 to 6 s too early; with traffic it finishes 0.8 s early at Budapest and 1.5 to 7.9 s late at the other three, so it mostly charges a little too much for traffic. Free-air pace with no traffic at all (also printed by `--check`) places the fewest drivers exactly: 37 of 77 in replay and 29 of 72 in holdout. The output says so, and it is best read as a guide to traffic and rejoin places, not a forecast. (Re-run after the red flag fix and with straight-line wear; the first check placed 40 of 77 and 35 of 72 exactly.) Part of the clean-air model's edge in replay is hindsight: its pace is fitted on each driver's own race, traffic included.
 
 Free-air pace and dirty air are means of the residuals. A first run used medians, which made free air look about 0.1 s a lap too fast (lap times are skewed by a few slow laps, and the model's pace is a least-squares mean). That was a mismatch, not a tuning choice, and it was fixed before the table above. With medians the traffic model placed 38 of 77 exactly in replay; the conclusion was the same.
 

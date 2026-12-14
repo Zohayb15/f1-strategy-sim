@@ -17,7 +17,7 @@ from dataclasses import replace
 from f1sim.compare import compare_strategies
 from f1sim.optimize import _age_sums, breakdown, optimize, strategy_time
 from f1sim.sim import Simulator, Strategy, holdout
-from f1sim.tyres import CURVE_RULE, _report, fit_tyre_model
+from f1sim.tyres import CURVE_OFF, CURVE_RULE, _report, fit_tyre_model
 from f1sim.weather import adjust_for_temperature, temperature_check
 from f1sim.web import build_page_data, render_page
 from tests.test_optimize import random_strategy
@@ -34,7 +34,7 @@ class CurveRecovered(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.race = curved_race()
-        cls.model = fit_tyre_model(cls.race)
+        cls.model = fit_tyre_model(cls.race, curvature=True)
 
     def test_hard_is_curved_with_the_true_curvature(self):
         hard = self.model.compounds["HARD"]
@@ -64,8 +64,8 @@ class CurveRecovered(unittest.TestCase):
     def test_straight_line_fit_is_worse_out_of_sample(self):
         straight = fit_tyre_model(self.race, curvature=False)
         self.assertFalse(any(f.curved for f in straight.compounds.values()))
-        self.assertIn("turned off", straight.compounds["HARD"].curve_note)
-        curved = holdout(self.race).stats(green=True)["mean_abs_per_lap"]
+        self.assertEqual(straight.compounds["HARD"].curve_note, CURVE_OFF)
+        curved = holdout(self.race, curvature=True).stats(green=True)["mean_abs_per_lap"]
         flat = holdout(self.race, curvature=False).stats(green=True)["mean_abs_per_lap"]
         self.assertLess(curved, flat)
 
@@ -81,7 +81,7 @@ class CurveRecovered(unittest.TestCase):
 class LinearStaysLinear(unittest.TestCase):
     def test_no_curve_on_straight_line_wear(self):
         for seed in (1, 2, 3):
-            model = fit_tyre_model(make_race(standard_plans(), seed=seed))
+            model = fit_tyre_model(make_race(standard_plans(), seed=seed), curvature=True)
             for c, f in model.compounds.items():
                 self.assertFalse(f.curved, f"seed {seed} {c}: {f.curve_note}")
                 self.assertEqual(f.deg2, 0.0)
@@ -91,7 +91,7 @@ class LinearStaysLinear(unittest.TestCase):
             self.assertLess(abs(hard.curve_fitted), 0.0006)
 
     def test_report_says_straight(self):
-        text = _report(fit_tyre_model(make_race(standard_plans())))
+        text = _report(fit_tyre_model(make_race(standard_plans()), curvature=True))
         self.assertIn("HARD: straight line:", text)
         self.assertIn("data said", text)
 
@@ -103,7 +103,7 @@ class EverythingAgrees(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.race = curved_race()
-        cls.model = fit_tyre_model(cls.race)
+        cls.model = fit_tyre_model(cls.race, curvature=True)
         assert cls.model.compounds["HARD"].curved
         cls.sim = Simulator(cls.race, cls.model)
 
@@ -150,7 +150,7 @@ class EverythingAgrees(unittest.TestCase):
         from tests.test_weather import readings
         race = curved_race()
         race.weather = readings(temp=lambda s: 45.0 + s / 1000.0)
-        check = temperature_check(race, fit_tyre_model(race))
+        check = temperature_check(race, fit_tyre_model(race, curvature=True))
         self.assertIsNotNone(check)
         self.assertLess(check.rmse_without, 0.15)   # the curve is in the base fit
 
@@ -233,7 +233,7 @@ class PageScript(unittest.TestCase):
 
     def test_self_check_passes_with_a_curve(self):
         race = curved_race()
-        page = render_page(build_page_data(race, fit_tyre_model(race)))
+        page = render_page(build_page_data(race, fit_tyre_model(race, curvature=True)))
         got = self.run_page(page)
         self.assertEqual(got["check"], "check ok", got["text"])
         self.assertTrue(re.search(r"Self-check: (\d+) of \1 totals match", got["text"]))

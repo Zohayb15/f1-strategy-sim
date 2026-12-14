@@ -31,6 +31,8 @@ Usage:
 
 Command line:
     python -m f1sim.tyres 2024 Monza
+    python -m f1sim.tyres --curve-check       # CURVE_RULE vs straight lines, every
+                                              # cached dry race (holdout error)
 """
 
 from __future__ import annotations
@@ -892,13 +894,18 @@ KNOWN_BAD_LABELS = {
 }
 
 
-def fit_tyre_model(race: Race, exclude_drivers=(), curvature: bool = True) -> TyreModel:
+CURVE_OFF = "curvature off"
+
+
+def fit_tyre_model(race: Race, exclude_drivers=(), curvature: bool = False) -> TyreModel:
     """Fit the tyre model for one race. Raises ValueError if nothing can be fitted.
 
     ``exclude_drivers``: driver numbers whose laps are left out of the fit (for
     a holdout test). Their clean laps are counted under ``HELD_OUT`` and they
-    get no ``driver_pace``. ``curvature=False``: every compound a straight
-    line, without trying ``CURVE_RULE``.
+    get no ``driver_pace``. ``curvature=False`` (the default): every compound
+    a straight line. ``curvature=True`` tries ``CURVE_RULE`` per compound; it
+    is off by default because it did not lower the green-lap holdout error
+    (``python -m f1sim.tyres --curve-check``).
     """
     bad = KNOWN_BAD_LABELS.get((race.session.get("year"), race.session.get("location")))
     if bad:
@@ -979,7 +986,7 @@ def fit_tyre_model(race: Race, exclude_drivers=(), curvature: bool = True) -> Ty
             fuel = fuel_fitted = fit.params["fuel"]
             fuel_se = fit.stderr["fuel"]
     else:
-        curves = {c: (None, None, "straight line: curvature turned off")
+        curves = {c: (None, None, CURVE_OFF)
                   for c in DRY_COMPOUNDS}
 
     compounds: dict[str, CompoundFit] = {}
@@ -1066,6 +1073,219 @@ def fit_tyre_model(race: Race, exclude_drivers=(), curvature: bool = True) -> Ty
 
 
 # --------------------------------------------------------------------------
+# Curve check: does CURVE_RULE lower the holdout error, across races?
+# --------------------------------------------------------------------------
+# The adoption condition, set before the first check (README, "Tyre wear
+# shape"): the curve is used only if the overall holdout error goes down. Read
+# here, as in the first check's headline, as the mean green-lap holdout error
+# per lap over races, with the rule vs a straight line for every compound.
+
+SAME_CHANGE = 1e-9   # s/lap: a smaller change in holdout error counts as "same"
+
+
+@dataclass
+class CurveCheckRow:
+    """One race: holdout mean absolute error per lap, straight line for every
+    compound vs ``CURVE_RULE``, all laps and green laps."""
+
+    name: str
+    fitted: tuple[str, ...]     # compounds fitted in the full-race model
+    curved: tuple[str, ...]     # of those, curved by the rule
+    straight_all: float
+    rule_all: float
+    straight_green: float
+    rule_green: float
+
+    @property
+    def change_all(self) -> float:
+        return self.rule_all - self.straight_all
+
+    @property
+    def change_green(self) -> float:
+        return self.rule_green - self.straight_green
+
+    @property
+    def changed(self) -> bool:
+        return abs(self.change_all) > SAME_CHANGE or abs(self.change_green) > SAME_CHANGE
+
+
+def curve_check_race(race: Race) -> CurveCheckRow:
+    """Holdout (``sim.holdout``) with ``curvature=False`` and ``True``.
+    Raises ValueError if the tyre model fails or the holdout predicts nobody."""
+    from f1sim.sim import holdout
+    try:
+        model = fit_tyre_model(race, curvature=True)
+    except ValueError as error:
+        raise ValueError(f"tyre model refused or failed ({error})") from None
+    out = {}
+    for curvature in (False, True):
+        h = holdout(race, curvature=curvature)
+        if not h.rows:
+            why = "; ".join(sorted({reason for _, reason in h.skipped})) or "no drivers"
+            raise ValueError(f"holdout predicts nobody ({why})")
+        out[curvature] = (h.stats()["mean_abs_per_lap"],
+                          h.stats(green=True)["mean_abs_per_lap"])
+    return CurveCheckRow(
+        name=race.name,
+        fitted=tuple(model.compounds),
+        curved=tuple(c for c, f in model.compounds.items() if f.curved),
+        straight_all=out[False][0], rule_all=out[True][0],
+        straight_green=out[False][1], rule_green=out[True][1])
+
+
+def _change_stats(changes: list[float]) -> dict:
+    """Mean change, its standard error and their ratio; better / worse / same."""
+    n = len(changes)
+    mean = sum(changes) / n if n else 0.0
+    se = (math.sqrt(sum((x - mean) ** 2 for x in changes) / (n - 1) / n)
+          if n > 1 else 0.0)
+    return {"mean": mean, "se": se, "ratio": mean / se if se > 0 else 0.0,
+            "better": sum(x < -SAME_CHANGE for x in changes),
+            "worse": sum(x > SAME_CHANGE for x in changes),
+            "same": sum(abs(x) <= SAME_CHANGE for x in changes)}
+
+
+def curve_check_summary(rows: list[CurveCheckRow]) -> dict:
+    """Means over races, change stats for all and green laps, the adoption
+    condition, compound fits kept curved (by compound), and the green-lap
+    change split into races curved in the full fit and the other changed ones."""
+    n = len(rows)
+    if not n:
+        return {"races": 0}
+
+    def mean(key):
+        return sum(key(r) for r in rows) / n
+
+    out = {"races": n,
+           "straight_all": mean(lambda r: r.straight_all),
+           "rule_all": mean(lambda r: r.rule_all),
+           "straight_green": mean(lambda r: r.straight_green),
+           "rule_green": mean(lambda r: r.rule_green),
+           "all": _change_stats([r.change_all for r in rows]),
+           "green": _change_stats([r.change_green for r in rows])}
+    out["adopt"] = out["rule_green"] < out["straight_green"]
+    out["by_compound"] = {c: (sum(c in r.curved for r in rows), sum(c in r.fitted for r in rows))
+                          for c in DRY_COMPOUNDS}
+    out["curved_fits"] = sum(len(r.curved) for r in rows)
+    out["fits"] = sum(len(r.fitted) for r in rows)
+    out["curved_races"] = _change_stats([r.change_green for r in rows if r.curved])
+    out["other_changed"] = _change_stats([r.change_green for r in rows
+                                          if not r.curved and r.changed])
+    return out
+
+
+def collect_curve_check(years, client=None, progress=None
+                        ) -> tuple[list[CurveCheckRow], list[str]]:
+    """``curve_check_race`` on every dry race of ``years`` that ``client`` can
+    load (default: the local cache only, nothing is downloaded). Races with
+    more than ``weather.WET_SHARE_LIMIT`` of their laps wet are left out, as in
+    the other across-races studies. Returns (rows, notes on races left out)."""
+    import time
+    from f1sim.history import _plain
+    from f1sim.traffic import cached_client
+    from f1sim.weather import WET_SHARE_LIMIT, _load_session
+    client = client or cached_client()
+    rows, notes = [], []
+    now = time.time()
+    for year in years:
+        try:
+            sessions = client.get("sessions", year=year, session_name="Race")
+        except OpenF1Error:
+            notes.append(f"{year}: season not in the cache.")
+            continue
+        for s in sorted(sessions, key=lambda s: str(s.get("date_start") or "")):
+            name = f"{_plain(s.get('location', '?'))} {year}"
+            start = _parse_time(s.get("date_start"))
+            if s.get("is_cancelled") or (start is not None and start > now):
+                continue
+            if progress:
+                progress(name)
+            try:
+                race = _load_session(s, client)
+            except OpenF1Error:
+                notes.append(f"{name}: not in the cache.")
+                continue
+            timed = sum(1 for lap in race.laps if lap.get("lap_duration"))
+            if not timed:
+                notes.append(f"{name}: no lap times.")
+                continue
+            _, excluded = clean_laps(race)
+            wet = excluded[NOT_DRY] + excluded[RAIN]
+            if wet > WET_SHARE_LIMIT * timed:
+                notes.append(f"{name}: wet ({wet} of {timed} laps).")
+                continue
+            try:
+                rows.append(curve_check_race(race))
+            except ValueError as error:
+                notes.append(f"{name}: {error}.")
+    return rows, notes
+
+
+def format_curve_check(rows: list[CurveCheckRow], notes: list[str]) -> str:
+    from f1sim.history import _plain
+    s = curve_check_summary(rows)
+    lines = [f"Curve check: holdout error per lap, straight line for every compound vs "
+             f"CURVE_RULE, {s['races']} dry races (cache only)",
+             f"Rule: {CURVE_RULE}.",
+             "Adoption condition, set before the first check: use the rule only if the overall "
+             "holdout error goes down (here: the mean green-lap error over races)."]
+    if not rows:
+        lines.append("No race could be checked.")
+    else:
+        lines += ["",
+                  f"                                   Straight line   With the rule",
+                  f"Mean over {s['races']} races, all laps     "
+                  f"{s['straight_all']:>9.4f} s/lap  {s['rule_all']:>9.4f} s/lap",
+                  f"Mean over {s['races']} races, green laps   "
+                  f"{s['straight_green']:>9.4f} s/lap  {s['rule_green']:>9.4f} s/lap",
+                  ""]
+        for key, label in (("all", "all laps"), ("green", "green laps")):
+            c = s[key]
+            lines.append(f"{label:<10}: better / worse / same {c['better']} / {c['worse']} / "
+                         f"{c['same']}; mean change {c['mean']:+.5f} s/lap, standard error "
+                         f"{c['se']:.5f}, ratio {c['ratio']:+.2f}")
+        verdict = ("HOLDS: the rule lowers the mean green-lap holdout error" if s["adopt"]
+                   else "FAILS: the rule does not lower the mean green-lap holdout error; "
+                        "by the condition the curve should be off by default")
+        lines.append(f"Adoption condition {verdict}.")
+        by = ", ".join(f"{c} {k} of {n}" for c, (k, n) in s["by_compound"].items())
+        lines.append(f"Compound fits kept curved (full-race fit): {s['curved_fits']} of "
+                     f"{s['fits']} ({by}) in {sum(1 for r in rows if r.curved)} races")
+        for key, label in (("curved_races", "Races curved in the full fit"),
+                           ("other_changed", "Other races that changed (curve only in some "
+                                             "holdout refits)")):
+            c = s[key]
+            lines.append(f"{label}: green better / worse / same {c['better']} / {c['worse']} / "
+                         f"{c['same']}, mean change {c['mean']:+.4f} s/lap")
+        changed = sorted((r for r in rows if r.changed),
+                         key=lambda r: (not r.curved, r.change_green))
+        lines += ["", f"Races that changed ({len(changed)}; the other "
+                      f"{len(rows) - len(changed)} are the same), s/lap:",
+                  "Race                     Curved in full fit  Green straight  Rule    Change"
+                  "   All-laps change"]
+        for r in changed:
+            lines.append(f"{_plain(r.name):<24} {', '.join(r.curved) or 'none':<19} "
+                         f"{r.straight_green:>14.3f}  {r.rule_green:>6.3f}  "
+                         f"{r.change_green:>+7.3f}  {r.change_all:>+8.3f}")
+    if notes:
+        lines += ["", f"Left out ({len(notes)}):"] + [f"  {_plain(n)}" for n in notes]
+    return "\n".join(lines)
+
+
+def _curve_check_main(argv: list[str]) -> int:
+    from f1sim.history import default_years
+    if any(not a.isdigit() for a in argv):
+        print("Usage: python -m f1sim.tyres --curve-check [year ...]   "
+              "(default 2023 to this year, cache only)")
+        return 2
+    years = [int(a) for a in argv] or list(default_years())
+    rows, notes = collect_curve_check(
+        years, progress=lambda name: print(f"  {name}", file=sys.stderr, flush=True))
+    print(format_curve_check(rows, notes))
+    return 0
+
+
+# --------------------------------------------------------------------------
 # Command line
 # --------------------------------------------------------------------------
 
@@ -1085,18 +1305,25 @@ def _report(model: TyreModel) -> str:
         lines.append(f"{f.compound:<8}  {f.laps_used:>4}  {f.stints_used:>6}  "
                      f"{pace:<18}  {f.deg_per_lap:+.3f} +- {f.deg_stderr:.3f}   {curve}")
     lines.append("")
-    lines.append("Wear shape: lap time rises by degradation x age + curvature x age^2.")
-    for f in model.compounds.values():
-        said = ("" if f.curve_fitted is None or f.curved else
-                f"; data said {f.curve_fitted:+.5f} +- {f.curve_fitted_stderr:.5f}")
-        if f.curved:
-            lines.append(f"  {f.compound}: curved, {f.deg2:+.5f} +- {f.deg2_stderr:.5f} s/lap^2 "
-                         f"({f.curve_note}); at age 20 it adds {f.deg2 * 400:+.2f} s to the "
-                         "straight line")
-        else:
-            lines.append(f"  {f.compound}: straight line: {f.curve_note or 'not tried'}{said}")
-    lines.append(f"  Rule: {CURVE_RULE}.")
-    lines.append("")
+    if all(f.curve_note == CURVE_OFF for f in model.compounds.values()):
+        lines.append("Wear shape: a straight line in tyre age for every compound. A curve is "
+                     "off by default (it did not lower the green-lap holdout error); --curve "
+                     "tries one per compound.")
+        lines.append("")
+    else:
+        lines.append("Wear shape: lap time rises by degradation x age + curvature x age^2.")
+        for f in model.compounds.values():
+            said = ("" if f.curve_fitted is None or f.curved else
+                    f"; data said {f.curve_fitted:+.5f} +- {f.curve_fitted_stderr:.5f}")
+            if f.curved:
+                lines.append(f"  {f.compound}: curved, {f.deg2:+.5f} +- {f.deg2_stderr:.5f} "
+                             f"s/lap^2 ({f.curve_note}); at age 20 it adds "
+                             f"{f.deg2 * 400:+.2f} s to the straight line")
+            else:
+                lines.append(f"  {f.compound}: straight line: {f.curve_note or 'not tried'}"
+                             f"{said}")
+        lines.append(f"  Rule: {CURVE_RULE}.")
+        lines.append("")
     fuel_only = assumed_fuel_per_lap(model.total_laps)
     if model.fuel_source == "fitted":
         lines.append(f"Race progress (fuel + track): {model.fuel_per_lap:.3f} s/lap faster "
@@ -1120,12 +1347,19 @@ def _report(model: TyreModel) -> str:
 
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] == ["--curve-check"]:
+        return _curve_check_main(argv[1:])
+    curve = "--curve" in argv
+    argv = [a for a in argv if a != "--curve"]
     if len(argv) < 2 or not argv[0].isdigit():
-        print("Usage: python -m f1sim.tyres <year> <place>   e.g. 2024 Monza")
+        print("Usage: python -m f1sim.tyres <year> <place> [--curve]   e.g. 2024 Monza\n"
+              "       python -m f1sim.tyres --curve-check [year ...]\n"
+              "--curve tries a curved wear term per compound (off by default: it did not "
+              "lower the green-lap holdout error; see the README)")
         return 2
     try:
         race = load_race(int(argv[0]), " ".join(argv[1:]))
-        model = fit_tyre_model(race)
+        model = fit_tyre_model(race, curvature=curve)
     except (LookupError, OpenF1Error, ValueError) as error:
         print(error)
         return 1
