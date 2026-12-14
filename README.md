@@ -178,7 +178,7 @@ Weather what-if, your setting: track +10 C vs the real race (which ran 43.5-51.7
 python -m f1sim.web 2024 Monza --html monza.html
 ```
 
-**Run the tests** (398, offline; one runs the page's JavaScript and is skipped without `node`):
+**Run the tests** (412, offline; the ones that run the pages' JavaScript are skipped without `node`):
 
 ```bash
 python -m unittest
@@ -237,7 +237,10 @@ python -m f1sim.wet 2024 Silverstone LEC --strategy "M 22 I 37 S"
 python -m f1sim.wet 2023 Zandvoort VER --slicks -3           # back to slicks 3 laps earlier
 python -m f1sim.wet 2024 Silverstone HAM --slicks -2         # refused in strict mode (see below)
 python -m f1sim.wet 2024 Silverstone HAM --slicks -2 --allow-filled
+python -m f1sim.wet 2024 Silverstone --html silverstone.html # browser page, every driver
 ```
+
+The page (one HTML file, no internet needed, like the dry page): pick a driver, move the switch to inters/wets or back to slicks (or type a whole strategy, as `--strategy`), and see the total against the real one, the running gap lap by lap, and which laps are measured and which filled. It is strict by default and refuses with the same reasons as the command; an "Allow filled laps" box does what `--allow-filled` does, with the same warning. It also shows each switch moved -5 to +5 laps and the track condition table. On load it reruns, in the browser, what-ifs worked out in Python (every switch shift, random strategies, typed ones, strict and not) and must match every total within 0.001 s, every filled-lap count and the exact text of every refusal: 1338 of 1338 at Silverstone 2024, 1096 at Zandvoort 2023, 973 at Melbourne 2025, and all 11 races pass.
 
 Leclerc went to inters on lap 19 at Silverstone 2024; the model has him about 28 s faster going 3 laps later, and still gaining at lap 24, the last lap its switch table tries (5 laps later, 59 s). In strict mode most switch laps cannot be moved, because the laps around a switch are when the fewest cars run clean laps on the new tyre: none of Hamilton's switches at that race can be moved at all.
 
@@ -409,7 +412,7 @@ Limits:
 | Weather | Leaves out rain laps; reports temperatures; a track temperature what-if (your setting) with wear measured across races. |
 | Wet races | Track condition lap by lap per tyre type; when to switch to inters and back. |
 | Traffic | Dirty air and passing measured from 82 races; races one car through the real field. |
-| Web page | One local page to try strategies in the browser. |
+| Web page | One local page to try strategies in the browser; one for wet races too. |
 
 The model: lap time = driver pace + compound offset + degradation x tyre age (+ curvature x tyre age^2, only with `--curve`) - race progress x lap number, plus a start loss on lap 1 (or on the restart lap, when lap 1 was neutralised) and a measured pit loss per stop.
 
