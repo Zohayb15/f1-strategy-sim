@@ -133,7 +133,7 @@ class RealStrategy(unittest.TestCase):
         race.stints[1]["lap_start"] = 15
         notes = []
         self.assertEqual(real_strategy(race, 1, notes=notes).pit_laps, (15,))
-        self.assertTrue(any("starts the new tyre on lap 15" in n for n in notes))
+        self.assertTrue(any("lap 15 is the in-lap" in n for n in notes))
         self.assertFalse(any("no tyre change" in n for n in notes))
 
     def test_missing_age_and_stop_without_tyre_change(self):

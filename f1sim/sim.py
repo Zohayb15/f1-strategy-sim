@@ -559,6 +559,7 @@ def real_strategy(race: Race, driver_number: int, laps: int | None = None,
                 notes.append(f"{who}: stints overlap on laps {start}-{prev_end}; the later "
                              "stint starts on its own start lap.")
             pit = start - 1
+            early_note = None
             if no_pit_data:
                 # Only the pit-out laps say where a stop was.
                 outs = [o for o in (start, start + 1) if o in out_laps and o not in used_outs]
@@ -577,9 +578,9 @@ def real_strategy(race: Race, driver_number: int, laps: int | None = None,
                 if stopped and pit == start:
                     # The stint data starts the new tyre one lap early: the pit
                     # record and the pit-out lap agree the stop was a lap later.
-                    notes.append(f"{who}: stint data starts the new tyre on lap {start}, but "
-                                 f"the pit stop is on lap {start} (out-lap {start + 1}); the "
-                                 f"stop is taken on lap {start}.")
+                    early_note = (f"{who}: stint data puts the new tyre on from lap {start}, "
+                                  f"but lap {start} is the in-lap (pit-out lap {start + 1}); "
+                                  f"the new tyre is taken from lap {start + 1}.")
             same_set = compound == compounds[-1] and int(age) == ages[-1] + start - kept_first
             if same_set and (pit in red or (stopped and pit in neutral)):
                 # A pass through the pit lane: same compound, tyre age carries on.
@@ -591,6 +592,8 @@ def real_strategy(race: Race, driver_number: int, laps: int | None = None,
                 same_tyres.update({pit, start} & pit_rows)
                 prev = s
                 continue
+            if early_note:
+                notes.append(early_note)
             if pit in red:
                 change = (f"{compounds[-1]} to {compound}" if compound != compounds[-1]
                           else f"to another {compound} set")
