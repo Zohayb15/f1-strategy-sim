@@ -34,11 +34,13 @@ import sys
 from pathlib import Path
 
 from f1sim.compare import _CSS, _esc
-from f1sim.data import OpenF1Error, Race, load_race
+from f1sim.data import OpenF1Client, OpenF1Error, Race, load_race
 from f1sim.optimize import Limits, optimize, stint_caps
 from f1sim.sim import (Simulator, Strategy, _ascii, _by_position, _compare, _neutral_periods,
                        span_lap_times, _not_classified, _who, completed_laps, real_strategy)
+from f1sim.track import build_track
 from f1sim.tyres import DRY_COMPOUNDS, MIN_DRIVER_LAPS, TyreModel, fit_tyre_model, neutral_laps
+from f1sim.web_track import TRACK_CSS, TRACK_JS, track_section
 from f1sim.web_traffic import TRAFFIC_JS, build_traffic_data, traffic_section
 from f1sim.weather import (MEASURED_WEAR_PCT, MEASURED_WEAR_RACES, MEASURED_WEAR_STDERR,
                            MEASURED_WEAR_YEARS, TEMP_DELTA_LIMIT, WEAR_PCT_LIMIT, Z95, summarize)
@@ -85,8 +87,12 @@ def sample_strategies(rng: random.Random, laps: int, compounds: list[str],
 
 def build_page_data(race: Race, model: TyreModel, sim: Simulator | None = None,
                     limits: Limits = Limits(), seed: int = 1,
-                    per_stops: int = SAMPLES_PER_STOPS) -> dict:
+                    per_stops: int = SAMPLES_PER_STOPS, track: dict | None = None,
+                    track_note: str = "") -> dict:
     """Everything the page embeds, as plain JSON-ready values.
+
+    ``track`` is the circuit from ``f1sim.track.build_track`` for the track
+    view, or None with the reason in ``track_note``.
 
     Drivers: classified finishers with a fitted pace whose real strategy can
     be simulated (fitted compounds only); every other driver is listed in
@@ -210,6 +216,7 @@ def build_page_data(race: Race, model: TyreModel, sim: Simulator | None = None,
         "weather": _weather_data(race), "redFlags": red_flags,
         # the traffic view (f1sim.web_traffic): None, with the reason, if it cannot be built
         "traffic": traffic, "trafficNote": traffic_note,
+        "track": track, "trackNote": track_note,
     }
 
 
@@ -268,7 +275,7 @@ td.wrap { white-space: normal; min-width: 7em; }
 td.flag { white-space: normal; color: var(--warn); }
 @media (max-width: 600px) { th, td { padding-right: 6px; } .verdict { font-size: 1.15rem; } }
 [hidden] { display: none !important; }
-"""
+""" + TRACK_CSS
 
 # The simulator below mirrors f1sim.sim.Simulator.simulate (no safety-car
 # hooks) operation for operation, so the totals match the Python ones.
@@ -378,14 +385,17 @@ _JS_BASE = r"""
       for (var n = firsts[s]; n <= lasts[s]; n++) {
         var age = ages[s] + n - firsts[s];
         var t = base + deg * age + deg2 * age * age - fuel * n;
-        var kinds = [];
+        var kinds = [], clean = t;
         if (n === D.startLap) { t += start; kinds.push(D.startLap === 1 ? "start" : "restart"); }
         if (has(restart, n)) { t += restart[n]; kinds.push("restart"); }
         if (has(outLoss, n)) { t += outLoss[n]; kinds.push("out"); }
         if (has(inLoss, n)) { t += inLoss[n]; kinds.push("in"); }
         total += t;
         stintTime += t;
-        rows.push({lap: n, compound: comps[s], age: age, time: t, kind: kinds.join("+")});
+        rows.push({lap: n, compound: comps[s], age: age, time: t, kind: kinds.join("+"),
+          // for the track view: the lap without its losses, the losses, the cost of wear
+          base: clean, start: (n === D.startLap ? start : 0) + (has(restart, n) ? restart[n] : 0),
+          inLoss: inLoss[n] || 0, outLoss: outLoss[n] || 0, worn: deg * age + deg2 * age * age});
       }
       stints.push({compound: comps[s], first: firsts[s], last: lasts[s], age0: ages[s],
         time: stintTime});
@@ -750,6 +760,7 @@ _JS_BASE = r"""
       out.hidden = true;
       lastRun = null;
       trHide();
+      tkHide();
       return;
     }
     inv.hidden = true;
@@ -818,6 +829,7 @@ _JS_BASE = r"""
     lastRun = {drv: drv, mine: mine, real: real, pits: pits, delta: delta};
     drawChart();
     trChanged(drv, comps, pits, ages);
+    tkChanged();
   }
 
   // ---- the running-gap chart (as compare._gap_chart)
@@ -900,6 +912,7 @@ _JS_BASE = r"""
   }
 
 /*TRAFFIC*/
+/*TRACK*/
   // ---- start
   selfCheck();
   trStart();
@@ -935,6 +948,7 @@ _JS_BASE = r"""
   else if (narrowQuery.addListener) narrowQuery.addListener(onWidth);
   $("app").hidden = false;
   $("noscript-msg").hidden = true;
+  tkStart();
   if (!D.drivers.length) {
     $("app").hidden = true;
     return;
@@ -943,8 +957,8 @@ _JS_BASE = r"""
 })();
 """
 
-_JS = _JS_BASE.replace("/*TRAFFIC*/\n", TRAFFIC_JS)
-assert _JS != _JS_BASE
+_JS = _JS_BASE.replace("/*TRAFFIC*/\n", TRAFFIC_JS).replace("/*TRACK*/\n", TRACK_JS)
+assert "/*TRAFFIC*/" not in _JS and "/*TRACK*/" not in _JS
 
 
 def _csp_hash(text: str) -> str:
@@ -1016,6 +1030,7 @@ def render_page(data: dict) -> str:
              "<div id=\"output\" aria-live=\"polite\">\n"
              "<p id=\"verdict\" class=\"verdict\"></p>\n"
              "<p id=\"verdict-sub\" class=\"muted\"></p>\n"
+             f"{track_section(data)}"
              "<ul id=\"warnings\" class=\"warnings\" hidden></ul>\n"
              "<div class=\"scroll\"><table id=\"numbers\"></table></div>\n"
              "<p id=\"vs-real\" class=\"note\"></p>\n"
@@ -1115,6 +1130,10 @@ def summary(data: dict) -> str:
              (f"traffic view: {len(data['traffic']['checks'])} self-check strategies, "
               f"{data['traffic']['runs']} races each" if data.get("traffic")
               else f"traffic view: not available ({data.get('trafficNote') or 'no drivers'})")]
+    t = data["track"]
+    lines.append(f"track view: {t['length']} m, from {_ascii(t['driver'])}'s lap {t['lapNumber']}, "
+                 f"{'with' if t['pit'] else 'without'} a pit lane" if t else
+                 f"track view: not available ({_ascii(data['trackNote'])})")
     if data["skipped"]:
         lines.append("Left out:")
         lines += [f"  {_ascii(who)}: {_ascii(reason)}" for who, reason in data["skipped"]]
@@ -1135,6 +1154,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--html", metavar="PATH", help="write the page here (nothing is "
                         "written without it)")
     parser.add_argument("--force", action="store_true", help="let --html overwrite a file")
+    parser.add_argument("--no-track", action="store_true", help="leave out the track view (its "
+                        "car positions are a few small downloads the first time)")
     try:
         args = parser.parse_args(sys.argv[1:] if argv is None else argv)
     except SystemExit as stop:
@@ -1144,9 +1165,16 @@ def main(argv: list[str] | None = None) -> int:
         print(f"{_ascii(args.html)} already exists; add --force to overwrite it.")
         return 1
     try:
-        race = load_race(args.year, args.place)
+        client = OpenF1Client()
+        race = load_race(args.year, args.place, client)
         model = fit_tyre_model(race)
-        data = build_page_data(race, model)
+        track, track_note = None, "left out with --no-track"
+        if not args.no_track:
+            try:
+                track, track_note = build_track(race, client), ""
+            except (ValueError, OpenF1Error) as error:
+                track_note = str(error)
+        data = build_page_data(race, model, track=track, track_note=track_note)
         print(summary(data))
         if not data["drivers"]:
             print("No driver can be simulated, so there is no page to write.")
