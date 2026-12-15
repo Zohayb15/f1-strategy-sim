@@ -81,7 +81,7 @@ class PageData(unittest.TestCase):
             "race", "raceLaps", "compounds", "model", "fuel", "start", "startLap",
             "startCause", "startKind", "pit", "caps", "minStint", "maxStops", "bestMaxStops",
             "tolerance", "drivers", "skipped", "warnings", "weather", "redFlags", "traffic",
-            "trafficNote"})
+            "trafficNote", "track", "trackNote"})
         self.assertEqual(set(self.data["weather"]), {"trackMin", "trackMax", "rainLaps",
                                                      "tempLimit", "wearLimit", "wearDefault",
                                                      "wearStderr", "wearRaces", "wearYears"})
@@ -270,10 +270,11 @@ class CommandLine(unittest.TestCase):
     def setUpClass(cls):
         cls.race = test_race()
 
-    def run_main(self, argv, race=None, error=None):
+    def run_main(self, argv, race=None, error=None, track=ValueError("no <positions>")):
         out, err = io.StringIO(), io.StringIO()
         kwargs = {"side_effect": error} if error else {"return_value": race or self.race}
         with mock.patch("f1sim.web.load_race", **kwargs), \
+                mock.patch("f1sim.web.build_track", side_effect=track), \
                 redirect_stdout(out), redirect_stderr(err):
             code = main(argv)
         return code, out.getvalue() + err.getvalue()
@@ -306,6 +307,22 @@ class CommandLine(unittest.TestCase):
             code, _ = self.run_main(["2024", "Testland", "--html", path, "--force"])
             self.assertEqual(code, 0)
             self.assertEqual(Path(path).read_text(encoding="utf-8"), first)
+
+    def test_track_view(self):
+        """No car positions, no connection, or --no-track: the page is made without it."""
+        for error, extra, want in ((ValueError("no <positions>"), [], "no <positions>"),
+                                   (OpenF1Error("offline"), [], "offline"),
+                                   (AssertionError("not asked for"), ["--no-track"], "--no-track")):
+            with tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / "out.html"
+                code, text = self.run_main(["2024", "Testland", "--html", str(path), *extra],
+                                           track=error)
+                self.assertEqual(code, 0, text)
+                self.assertIn("track view: not available", text)
+                self.assertIn(want, text)
+                page = path.read_text(encoding="utf-8")
+                self.assertIn("Not available for this race", page)
+                self.assertNotIn("no <positions>", page)
 
     def test_usage_errors(self):
         for argv in ([], ["2024"], ["year", "Monza"], ["2024", "Monza", "--bogus"]):

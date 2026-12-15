@@ -173,13 +173,13 @@ Weather what-if, your setting: track +10 C vs the real race (which ran 43.5-51.7
 
 10 C hotter costs the best one-stop 6.1 s; the two-stop stays 10.1 s behind. With `--wear-per-10c 100` (wear twice as fast) the two-stop comes within 0.16 s.
 
-**Make the browser page**: one HTML file to try strategies, no internet needed. It has the same weather what-if as the commands: a track temperature change (your setting, 0 by default, so nothing changes) and the wear per 10 C (the measured +18.9 % by default, which you can change). Under the result, an "In traffic" part races the strategy through the real field, as `traffic` does (see [Traffic](#in-the-browser)): most likely place and the spread of places, time at the flag against the real race, time lost to traffic, and where each stop rejoins.
+**Make the browser page**: one HTML file to try strategies, no internet needed. It has the same weather what-if as the commands: a track temperature change (your setting, 0 by default, so nothing changes) and the wear per 10 C (the measured +18.9 % by default, which you can change). Under the result, an "In traffic" part races the strategy through the real field, as `traffic` does (see [Traffic](#in-the-browser)): most likely place and the spread of places, time at the flag against the real race, time lost to traffic, and where each stop rejoins. An "On track" part drives both strategies around the real circuit in 3D (see [On track](#on-track)).
 
 ```bash
 python -m f1sim.web 2024 Monza --html monza.html
 ```
 
-**Run the tests** (498, offline; the ones that run the pages' JavaScript are skipped without `node`):
+**Run the tests** (512, offline; the ones that run the pages' JavaScript are skipped without `node`):
 
 ```bash
 python -m unittest
@@ -468,6 +468,20 @@ The random numbers are Python's own: the page has the Mersenne Twister, seeded l
 
 Self-check, shown at the bottom of the page: for a few drivers and strategies (the model's best, the real stops moved by 3 laps, a seeded sample) the page races them and compares with what `f1sim.traffic` gives for the same seed and 200 runs. Place counts, places and rejoin cars must match exactly, times (median finish, time lost, gaps) within 0.001 s. Built and checked in Node for Monza, Barcelona, Budapest, Zandvoort and Suzuka 2024: 12 of 12 each. A larger run, every driver with 5 strategies, matched too: Monza 72 of 72, Mexico City 55 of 55 (restart on lap 7), Suzuka 68 of 68 (restart on lap 3), Zandvoort 80 of 80. Chrome (headless) also passes it on Monza, Barcelona and Suzuka, under the page's Content-Security-Policy.
 
+### On track
+
+The page also shows the strategies as two cars on the race's real circuit, in 3D: orange is yours, blue is the real strategy, grey are the other cars. Play it at 1x to 60x, jump to a stop, drag through the race, and watch from behind the car, from the trackside, from above or on a map. Change a stop, a tyre or the track temperature and the cars change with it: the stop moves to its new lap, the sidewall ring and the read-outs (speed, lap, tyre and age, lap time, what the wear costs) follow the new tyres, and so does the gap. While it plays, it moves to a corner of the window when you scroll up to the controls.
+
+What is real and what is not:
+
+- The circuit's shape and hills, and where a lap is fast or slow, come from one real lap: the race's fastest clean one whose car positions OpenF1 has. The pit lane is the path of one real stop.
+- The cars move with the simulated laps of the page's result. A lap is the real lap stretched evenly to the simulated time, so worn tyres make the whole lap slower, not only the corners. The pit loss is spent in the pit lane, the start loss in getting away from the line.
+- The grey cars keep the gaps they really had to the real car. Nobody is held up in this view; "In traffic" covers that.
+- Both cars are drawn side by side on one line, so it is not a racing line for either. Track width, kerbs, barriers, trees and the cars' shape are decoration.
+- Some races have no positions in OpenF1 (Monte Carlo 2026), and some have no stop that shows the pit lane (Monaco 2024: stops are then drawn as a slow lap). The page says so.
+
+It needs a few small downloads of car positions the first time (`--no-track` leaves it out). It is drawn with WebGL and no libraries (`f1sim/web_track.py`); a browser without WebGL gets the map. The wet-race page does not have it.
+
 ## How it works
 
 | Piece | What it does |
@@ -483,7 +497,8 @@ Self-check, shown at the bottom of the page: for a few drivers and strategies (t
 | Weather | Leaves out rain laps; reports temperatures; a track temperature what-if (your setting) with wear measured across races. |
 | Wet races | Track condition lap by lap per tyre type; when to switch to inters and back. |
 | Traffic | Dirty air and passing measured from 82 races; races one car through the real field. |
-| Web page | One local page to try strategies in the browser, with the traffic view; one for wet races too. |
+| Web page | One local page to try strategies in the browser, with the traffic and track views; one for wet races too. |
+| Track view | The real circuit from car positions; both strategies drive it in 3D. |
 
 The model: lap time = driver pace + compound offset + degradation x tyre age (+ curvature x tyre age^2, only with `--curve`) - race progress x lap number, plus a start loss on lap 1 (or on the restart lap, when lap 1 was neutralised) and a measured pit loss per stop.
 
@@ -527,6 +542,7 @@ All race data comes from [OpenF1](https://openf1.org), a free, open API. Histori
 | `pit` | Time lost in the pit lane |
 | `race_control` | Safety car and virtual safety car periods; the odds (`f1sim.history`) |
 | `weather` | Track temperature, rain |
+| `location`, `car_data` | The circuit, one lap and one pit stop for the track view |
 
 OpenF1 allows 3 requests per second and 30 per minute on the free tier, so the loader caches every response and waits between calls.
 
@@ -549,7 +565,9 @@ f1-strategy-sim/
 │   ├── traffic.py   # dirty air, passing, your car in the real field
 │   ├── wet.py       # wet races: conditions, switch laps
 │   ├── web.py       # browser page
-│   └── web_traffic.py  # the browser page's traffic view
+│   ├── web_traffic.py  # the browser page's traffic view
+│   ├── track.py     # the circuit from car positions
+│   └── web_track.py # the browser page's track view
 ├── tests/           # offline tests
 ├── data/            # local race cache (not committed)
 ├── README.md
