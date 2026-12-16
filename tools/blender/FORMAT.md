@@ -45,6 +45,10 @@ Vertex, 24 bytes, little-endian:
 | 16 | 2 x uint16 | uv, 0..65535 from `uvMin` to `uvMax` (v = 0 is the top of the picture) |
 | 20 | 4 x uint8 | rgb: tint in sRGB (white = no change); a: baked ambient occlusion (255 = open) |
 
+Normal maps have green pointing up the picture (as Blender and OpenGL do):
+bitangent = cross(normal, tangent) * w. Normals and tangents may be a little shorter than 1
+(that stores their direction more finely), so normalise them.
+
 Material (everything optional but `kind`; colours are sRGB 0..1):
 
     {"kind": "solid" | "paint" | "carbon" | "rubber" | "glass" | "cutout" | "light" | "decal" | "compound",
@@ -78,6 +82,15 @@ Car (`car.tkm`): `body`, `wheel_front`, `wheel_rear` (the car's left side, outsi
 turns them round for the right). Anchors on `body`: `hub_fl`, `hub_fr`, `hub_rl`, `hub_rr`, `eye`
 (the driver's eyes), `rain_light`, `tcam`.
 
+Parts that move, in the finest level only (the coarser levels of `body` hold them in place):
+- `upright_fl`, `upright_fr`: winglets and brake drums, origin at `hub_fl` / `hub_fr`, turned with the front wheels.
+- `steering`: wheel and gloves, origin at anchor `steer`, turned about `steer_axis` (a unit vector).
+- `forearm_l`, `forearm_r`: origin at anchor `elbow_l` / `elbow_r`. Anchor `wrist_l` / `wrist_r` is the wrist with
+  the wheel straight; it turns with the wheel. Each frame the page points the forearm from the elbow at the turned
+  wrist and stretches it along that line: matrix = F(now) * scale(1, 1, d / d0) * F(straight)^T, where
+  F(w) has columns X, Y, Z with Z = unit(w - elbow), X = unit(cross((0, 1, 0), Z)), Y = cross(Z, X), and d, d0
+  are the elbow-to-wrist lengths now and straight.
+
 World (`world.tkm`); lengths are along z:
 
 | Pit | | Circuit | |
@@ -91,3 +104,28 @@ World (`world.tkm`); lengths are along z:
 
 Ground pictures, tiling: `world_asphalt`, `world_asphalt_pit`, `world_grass`, `world_gravel`,
 `world_concrete`, each with `_n` for its normal map.
+
+## Placing the world's props
+Props are modelled straight in the file's space (x front, y up, z along). Walls go 1 to 2 m into
+the ground, so nothing floats where a lane or a straight slopes.
+
+| Mesh | Origin and direction |
+|---|---|
+| `garage`, `garage_end`, `tower`, `stand_*` | x = 0 is the front wall, the rest is behind it (-x). Bays stand side by side every 12 m, stands every 20 m; `garage_end` closes either end |
+| `pitbox`, `pitgantry` | the origin is where the car's origin stops, nose to +z. The garage's front wall is at x = -4.4, the fast lane on the +x side |
+| `pitwall`, `pitstand` | x = 0 is the wall's face towards the pit lane, +x points to the pit lane. The stand goes over a wall module, at the same origin |
+| `fence`, `armco`, `tyrewall`, `hoarding` | x = 0 is the face towards the track |
+| `gantry`, `bridge` | **across** the road: the road runs along +z, they span x, and the lights look at the cars that come (-z) |
+| `board_*`, `pitsign`, `pitlight`, `screen`, `marshal`, `lightpole` | look to +x |
+| `crew_*` | face +x. Anchors: `tool` (the wheel gun's nose), `wheel` (middle of the tyre in his arms), `jack` (where it lifts) |
+
+Materials of the world, beyond the table above:
+- `repeat: [a, b]` goes with uv in metres: multiply them (the ground pictures, `concrete`, `fence`).
+- A `paint` material's own `rough`, `metal` and `coat` count: `suit` is cloth (rough 0.85, no coat).
+- Only `paint` parts take the team's colours. `prop`, `inside`, `screen`, `lamp` keep their own.
+- `inside` is kind `light`: the garage's lamps are baked into its tints, so it looks lit at any hour.
+- `blend: true` (the fence's mesh): draw it blended after the rest, not alpha tested; wires are
+  thinner than a pixel from 10 m. Without blending it just disappears far away.
+- Lamps the page can switch: `start_1` .. `start_5` (gantry, left to right for the driver),
+  `signal_red`, `signal_green` (over the box), `exit_red`, `exit_green` (lane exit), `flag`
+  (marshal's light panel).

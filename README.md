@@ -470,17 +470,18 @@ Self-check, shown at the bottom of the page: for a few drivers and strategies (t
 
 ### On track
 
-The page also shows the strategies as two cars on the race's real circuit, in 3D: orange is yours, blue is the real strategy, grey are the other cars. Play it at 1x to 60x, jump to a stop, drag through the race, and watch from behind the car, from its front, from the trackside, from above or on a map. Change a stop, a tyre or the track temperature and the cars change with it: the stop moves to its new lap, the sidewall ring and the read-outs (speed, lap, tyre and age, lap time, what the wear costs) follow the new tyres, and so does the gap. Under it, the race is a strip of laps coloured by tyre: drag a stop to move it, or click a lap to go there (the number boxes do the same from the keyboard). While it plays, it moves to a corner of the window when you scroll away from it.
+The page also shows the strategies as two cars on the race's real circuit, in 3D: orange is yours, blue is the real strategy, both with the driver's own number; the other cars wear their team's colours and numbers. Play it at 1x to 60x, jump to a stop, drag through the race, and watch from behind the car, from its front, from the trackside, from above or on a map. Change a stop, a tyre or the track temperature and the cars change with it: the stop moves to its new lap, the sidewall ring and the read-outs (speed, lap, tyre and age, lap time, what the wear costs) follow the new tyres, and so does the gap. Under it, the race is a strip of laps coloured by tyre: drag a stop to move it, or click a lap to go there (the number boxes do the same from the keyboard). While it plays, it moves to a corner of the window when you scroll away from it.
 
 What is real and what is not:
 
 - The circuit's shape and hills, and where a lap is fast or slow, come from one real lap: the race's fastest clean one whose car positions OpenF1 has. The pit lane is the path of one real stop.
 - The cars move with the simulated laps of the page's result. A lap is the real lap stretched evenly to the simulated time, so worn tyres make the whole lap slower, not only the corners. The pit loss is spent in the pit lane, the start loss in getting away from the line.
-- The grey cars keep the gaps they really had to the real car. Nobody is held up in this view; "In traffic" covers that.
-- Both cars are drawn side by side on one line, so it is not a racing line for either. Track width, kerbs, barriers, trees, sky and the cars' shape and colours are decoration. The car is a generic open-wheel car made for this page, not any team's.
+- The other cars keep the gaps they really had to the real car. Nobody is held up in this view; "In traffic" covers that.
+- Both cars are drawn side by side on one line, so it is not a racing line for either. Track width, kerbs, barriers, trees, sky and the cars' shape are decoration. The car is a generic open-wheel car made for this page, not any team's. So is everything beside the track and round the pit lane: grandstands and crowds, big screens, bridges, floodlights, marshal posts, race control, the garages and their order, the crews, the pit wall and its stands, and the boards, whose advertisers' names are invented. Only the pit lane's path and the place where the car stops come from the real stop.
+- Numbers, codes and teams come from the race data. The paint is this project's own likeness of each team's colours that season; a team it does not know gets the data's colour.
 - Some races have no positions in OpenF1 (Monte Carlo 2026), and some have no stop that shows the pit lane (Monaco 2024: stops are then drawn as a slow lap). The page says so.
 
-It needs a few small downloads of car positions the first time (`--no-track` leaves it out). It is drawn with WebGL and no libraries (`f1sim/web_track.py`, and `f1sim/web_car.py` for the car and the lighting); a browser without WebGL gets the map. The wet-race page does not have it.
+It needs a few small downloads of car positions the first time (`--no-track` leaves it out). It is drawn with WebGL2 and no libraries: `f1sim/web_track.py` moves the cars, `f1sim/web_world.py` makes the ground and places the scenery, `f1sim/web_gl.py` is the renderer, `f1sim/web_livery.py` has the team colours and numbers. The models and pictures in `f1sim/assets` were made for this project in Blender by the scripts in `tools/blender` (rebuild them with `blender --background --factory-startup --python tools/blender/car.py`, and the same with `world.py`; the file format is in [tools/blender/FORMAT.md](tools/blender/FORMAT.md)), and `f1sim/assets.py` packs them into the page, which stays one offline file (under 8 MB). The page works at once and shows the map until they are unpacked, a second or two later. A browser without WebGL2 keeps the map. If pictures come too slowly while it plays, the view steps down by itself (resolution, then glow and blur, simpler shadows, far shadows) and keeps that step for the next play; when pictures hold the screen's own pace again it steps back up, and a new visit starts one step finer than the last. A paused picture is always drawn in full. The wet-race page does not have it.
 
 ## How it works
 
@@ -567,12 +568,21 @@ f1-strategy-sim/
 │   ├── web.py       # browser page
 │   ├── web_traffic.py  # the browser page's traffic view
 │   ├── track.py     # the circuit from car positions
-│   └── web_track.py # the browser page's track view
+│   ├── web_track.py # the browser page's track view
+│   ├── web_world.py # its ground and scenery
+│   ├── web_gl.py    # its 3D renderer (WebGL2)
+│   ├── web_livery.py  # team colours, numbers and logos on its cars
+│   ├── assets.py    # packs the models into the page
+│   └── assets/      # models and pictures, built by tools/blender
 ├── tests/           # offline tests
 ├── data/            # local race cache (not committed)
+├── logos/           # optional team logos (not committed)
 ├── README.md
 └── LICENSE
 ```
+
+Team logos are trademarks and not in this repo: without them the cars carry the team's name in plain letters. If you may use them, put your files in `logos/` (ignored by git) as `<team>.webp`, `.png` or `.svg`, and optionally `<team>_word` for a wide lettering, with `<team>` one of `red_bull`, `ferrari`, `mercedes`, `mclaren`, `aston_martin`, `alpine`, `williams`, `haas`, `rb`, `racing_bulls`, `alphatauri`, `alfa_romeo`, `sauber`, `audi`, `cadillac`.
+Each needs a clear background, no empty margin and at most 120 KB (about 512 pixels wide is plenty; an SVG needs `width` and `height`); a logo in one colour is repainted to stand out from the car. The page then contains them, so do not publish it.
 
 ## Disclaimer
 

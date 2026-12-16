@@ -33,6 +33,7 @@ import random
 import sys
 from pathlib import Path
 
+from f1sim.assets import assets_html
 from f1sim.compare import _CSS, _esc
 from f1sim.data import OpenF1Client, OpenF1Error, Race, load_race
 from f1sim.optimize import Limits, optimize, stint_caps
@@ -40,6 +41,7 @@ from f1sim.sim import (Simulator, Strategy, _ascii, _by_position, _compare, _neu
                        span_lap_times, _not_classified, _who, completed_laps, real_strategy)
 from f1sim.track import build_track
 from f1sim.tyres import DRY_COMPOUNDS, MIN_DRIVER_LAPS, TyreModel, fit_tyre_model, neutral_laps
+from f1sim.web_livery import LOGO_FOLDER, livery_data
 from f1sim.web_track import TRACK_CSS, TRACK_JS, track_section
 from f1sim.web_traffic import TRAFFIC_JS, build_traffic_data, traffic_section
 from f1sim.weather import (MEASURED_WEAR_PCT, MEASURED_WEAR_RACES, MEASURED_WEAR_STDERR,
@@ -88,11 +90,12 @@ def sample_strategies(rng: random.Random, laps: int, compounds: list[str],
 def build_page_data(race: Race, model: TyreModel, sim: Simulator | None = None,
                     limits: Limits = Limits(), seed: int = 1,
                     per_stops: int = SAMPLES_PER_STOPS, track: dict | None = None,
-                    track_note: str = "") -> dict:
+                    track_note: str = "", logos: Path | None = None) -> dict:
     """Everything the page embeds, as plain JSON-ready values.
 
     ``track`` is the circuit from ``f1sim.track.build_track`` for the track
-    view, or None with the reason in ``track_note``.
+    view, or None with the reason in ``track_note``. ``logos`` is a folder with the
+    teams' logos (``f1sim.web_livery``); None leaves them out.
 
     Drivers: classified finishers with a fitted pace whose real strategy can
     be simulated (fitted compounds only); every other driver is listed in
@@ -217,6 +220,8 @@ def build_page_data(race: Race, model: TyreModel, sim: Simulator | None = None,
         # the traffic view (f1sim.web_traffic): None, with the reason, if it cannot be built
         "traffic": traffic, "trafficNote": traffic_note,
         "track": track, "trackNote": track_note,
+        # the cars' numbers, teams and logos in the track view (f1sim.web_livery)
+        "livery": livery_data(race, logos if track else None),
     }
 
 
@@ -1079,7 +1084,7 @@ def render_page(data: dict) -> str:
     css = _PAGE_CSS
     js = _JS
     csp = (f"default-src 'none'; script-src {_csp_hash(js)}; style-src {_csp_hash(css)}; "
-           "img-src 'none'; base-uri 'none'; form-action 'none'")
+           "img-src data:; base-uri 'none'; form-action 'none'")
     assert not set(csp) & set('"<>&')   # safe inside the attribute as it is
     p = []
     p.append("<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n"
@@ -1188,7 +1193,10 @@ def render_page(data: dict) -> str:
              "<p class=\"note\">Unofficial fan project. Data: OpenF1, CC BY-NC-SA 4.0 "
              "(non-commercial).</p>\n</footer>\n</main>\n")
     p.append(f"<script type=\"application/json\" id=\"f1-data\">{embed_json(data)}</script>\n")
-    p.append(f"<script>{js}</script>\n</body>\n</html>\n")
+    p.append(f"<script>{js}</script>\n")
+    if data.get("track"):       # the track view's models, last: the page works before they are read
+        p.append(assets_html())
+    p.append("</body>\n</html>\n")
     return "".join(p)
 
 
@@ -1242,6 +1250,9 @@ def summary(data: dict) -> str:
     lines.append(f"track view: {t['length']} m, from {_ascii(t['driver'])}'s lap {t['lapNumber']}, "
                  f"{'with' if t['pit'] else 'without'} a pit lane" if t else
                  f"track view: not available ({_ascii(data['trackNote'])})")
+    if data["livery"]["logos"]:
+        lines.append(f"team logos: {len(data['livery']['logos'])} pictures from your logos/ folder "
+                     "(trademarks: do not publish the page with them without permission)")
     if data["skipped"]:
         lines.append("Left out:")
         lines += [f"  {_ascii(who)}: {_ascii(reason)}" for who, reason in data["skipped"]]
@@ -1282,7 +1293,8 @@ def main(argv: list[str] | None = None) -> int:
                 track, track_note = build_track(race, client), ""
             except (ValueError, OpenF1Error) as error:
                 track_note = str(error)
-        data = build_page_data(race, model, track=track, track_note=track_note)
+        data = build_page_data(race, model, track=track, track_note=track_note,
+                               logos=LOGO_FOLDER)
         print(summary(data))
         if not data["drivers"]:
             print("No driver can be simulated, so there is no page to write.")

@@ -38,6 +38,11 @@ STOPPED = 1.5          # metres moved in a second: less is standing still
 MIN_POINTS = 100       # a lap with fewer positions is not drawn
 MAX_GAP = 2.0          # seconds without a position on the lap: too long to draw
 MAX_CLOSE = 60.0       # metres between the lap's two ends (the line, crossed twice)
+MERGED = 3.0           # metres: the lane's path ends where it is this near to the lap's line
+HOP = 5.0              # metres sideways between two positions: a jump of the signal, not driving
+HOP_TIME = 2.5         # seconds of such positions that are left out before the lane's path ends
+BOX_TIME = 2.0         # seconds to brake from the pit limit into the box, or to get back to it
+AHEAD = 9.0            # metres ahead of the pit limit: driving faster than it
 
 
 def _time(text) -> datetime | None:
@@ -158,7 +163,13 @@ def _lap_trace(race: Race, client: OpenF1Client, lap: dict) -> tuple[list, list]
 def _nearest(track: list, p) -> tuple[float, float]:
     """(distance in metres, position along the lap in points) of the spot on the
     lap's line nearest to ``p``."""
-    best = (math.inf, 0.0)
+    side, at = _beside(track, p)
+    return abs(side), at
+
+
+def _beside(track: list, p) -> tuple[float, float]:
+    """The same with a sign: the distance is above 0 to the left of the lap's line."""
+    best, side = (math.inf, 0.0), 1.0
     for i in range(len(track) - 1):
         a, b = track[i], track[i + 1]
         dx, dy = b[0] - a[0], b[1] - a[1]
@@ -167,8 +178,8 @@ def _nearest(track: list, p) -> tuple[float, float]:
                                                  / length))
         d = math.hypot(a[0] + u * dx - p[0], a[1] + u * dy - p[1])
         if d < best[0]:
-            best = (d, i + u)
-    return best
+            best, side = (d, i + u), 1.0 if dx * (p[1] - a[1]) - dy * (p[0] - a[0]) >= 0 else -1.0
+    return side * best[0], best[1]
 
 
 def _pit_stop_candidates(race: Race) -> list[tuple[int, int, datetime]]:
@@ -192,6 +203,116 @@ def _pit_stop_candidates(race: Race) -> list[tuple[int, int, datetime]]:
     mid = median(r[0] for r in rows)
     rows.sort(key=lambda r: (abs(r[0] - mid), r[1], r[2]))
     return [r[1:] for r in rows]
+
+
+def _lane_walk(raw: list, side: list[float], start: int, step: int) -> list[int]:
+    """The positions that lie on the pit lane, from the one at ``start`` on (``step``
+    1) or back (-1), until the lane is at the lap's line.
+
+    The signal is drawn onto known lines, so a car near the lane's ends can hop
+    between the lane and the track: such positions are left out, and the path ends
+    where they go on for ``HOP_TIME``."""
+    keep, j = [start], start + step
+    while 0 <= j < len(raw):
+        last, p = raw[keep[-1]], raw[j]
+        if abs(side[keep[-1]]) < MERGED or abs(p[0] - last[0]) > HOP_TIME:
+            break
+        v = (p[1] - last[1], p[2] - last[2])
+        far = math.hypot(*v)
+        if far >= 1:
+            before = next((raw[k] for k in reversed(keep) if _dist(raw[k][1:], last[1:]) > 5), None)
+            turn = 1.0                          # cosine of the angle to the way it was going
+            if before is not None:
+                h = (last[1] - before[1], last[2] - before[2])
+                turn = (v[0] * h[0] + v[1] * h[1]) / far / math.hypot(*h)
+            across = side[j] - side[keep[-1]]
+            hop = (far > 4 and turn < 0.77) or abs(across) > HOP and (
+                abs(side[j]) < MERGED or abs(j - keep[-1]) > 1)     # ... or back from one
+            if not hop:
+                keep.append(j)
+        j += step
+    return keep
+
+
+def _pit_path(raw: list, track: list) -> dict | None:
+    """The whole pit lane as one line with what happened where, for the view.
+
+    ``points``: [x, y] from where the lane leaves the track to where it has joined
+    it again. All distances are metres along them: ``stop`` (the box), ``line``
+    (where the car was when its in-lap ended) and ``from`` and ``to`` (where the
+    speed limit starts and ends; ``from`` is below 0 if the car was already slow
+    before the lane). ``limit`` is in km/h, ``stand`` in seconds."""
+    best = (0, 0)                               # the longest time at one place
+    for i in range(len(raw)):
+        j = i
+        while j + 1 < len(raw) and _dist(raw[j + 1][1:], raw[i][1:]) < STOPPED:
+            j += 1
+        if raw[j][0] - raw[i][0] > raw[best[1]][0] - raw[best[0]][0]:
+            best = (i, j)
+    i0, i1 = best
+    if raw[i1][0] - raw[i0][0] < 1:
+        return None
+    near = [_beside(track, p[1:]) for p in raw]
+    side = [d for d, _ in near]
+    back, on = _lane_walk(raw, side, i0, -1), _lane_walk(raw, side, i1, 1)
+    # an end that hopped onto the lap's line is not part of the lane
+    keep = back[::-1] + on
+    if len(keep) < 10 or 0 in keep or len(raw) - 1 in keep:
+        return None
+    run, points = [0.0], [raw[keep[0]]]         # distance at each kept position
+    for k in keep[1:]:
+        step = _dist(raw[k][1:], points[-1][1:])
+        if step >= 1:
+            points.append(raw[k])
+            run.append(run[-1] + step)
+        else:
+            run.append(run[-1])
+    trace = [(raw[k][0], d) for k, d in zip(keep, run)]
+    # ... and on along the lap's line on both sides, for the speeds there
+    lap = [0.0]
+    for a, b in zip(track, track[1:]):
+        lap.append(lap[-1] + _dist(a, b))
+
+    def along(at: float) -> float:
+        i = min(int(at), len(lap) - 2)
+        return lap[i] + (lap[i + 1] - lap[i]) * (at - i)
+
+    first, last = along(near[keep[0]][1]), along(near[keep[-1]][1])
+    before = [(p[0], along(a) - first) for p, (d, a) in zip(raw[:keep[0]], near)
+              if abs(d) < ON_TRACK and -400 < along(a) - first < 0]
+    after = [(p[0], run[-1] + along(a) - last) for p, (d, a) in
+             zip(raw[keep[-1] + 1:], near[keep[-1] + 1:])
+             if abs(d) < ON_TRACK and 0 < along(a) - last < 400]
+    whole = before + trace + after
+
+    box0, box1 = raw[i0][0], raw[i1][0]
+    moving = [v for v in ((_linear(whole, t + 1) - _linear(whole, t - 1)) * 1.8 for t, _ in trace
+                         if 3 < box0 - t < 8 or 4 < t - box1 < 9) if v < 100]
+    if not moving:
+        return None
+    limit = 60 if median(moving) < 70 else 80
+    # At the limit the car's distance is a straight line in time. Follow it away from the
+    # box until the car is ahead of it, so it was faster there.
+    ends = []
+    for way, rows in ((-1, [p for p in reversed(whole) if p[0] < box0 - BOX_TIME]),
+                      (1, [p for p in whole if p[0] > box1 + BOX_TIME])):
+        if not rows:
+            return None
+        off = [way * (d - limit / 3.6 * t) for t, d in rows]      # above 0: further from the box
+        level = median(off[:15])
+        end, beyond = None, 0
+        for (_, d), o in zip(rows, off):
+            if o - level > AHEAD:
+                beyond += end is not None
+                if beyond == 3:
+                    break
+                continue
+            beyond, end = 0, d
+            level += 0.3 * min(0.0, o - level)                    # slower in a bend
+        ends.append(rows[0][1] if end is None else end)
+    return {"points": [p[1:3] for p in points], "stop": run[len(back) - 1],
+            "line": _linear(trace, 0.0), "from": ends[0], "to": ends[1], "limit": limit,
+            "stand": box1 - box0}
 
 
 def _pit_trace(race: Race, client: OpenF1Client, track: list, driver: int,
@@ -232,7 +353,8 @@ def _pit_trace(race: Race, client: OpenF1Client, track: list, driver: int,
             w = 1 - k / ease
             path[j] = [v + o * w for v, o in zip(path[j], off)]
     cut = zero - a
-    return {"entry": entry, "exit": leave, "in": path[:cut + 1], "out": path[cut:]}
+    return {"entry": entry, "exit": leave, "in": path[:cut + 1], "out": path[cut:],
+            "path": _pit_path(raw, track)}
 
 
 def build_track(race: Race, client: OpenF1Client | None = None, tries: int = 3) -> dict:
@@ -242,8 +364,10 @@ def build_track(race: Race, client: OpenF1Client | None = None, tries: int = 3) 
     reference lap's time; the last point is the first one again. ``pit``: where
     on the lap (0 to 1, in time) the lane leaves and rejoins the track, and the
     [x, y, height] points every ``step`` seconds up to the line (``in``) and
-    from it (``out``); None if no stop shows it. Raises ValueError if the race
-    has no lap that can be drawn."""
+    from it (``out``), moved onto the lap's line at both ends; None if no stop
+    shows it. ``pit["path"]`` is the same drive as one line, with the box and the
+    speed limit (``_pit_path``); None if the positions are too rough for it. Raises
+    ValueError if the race has no lap that can be drawn."""
     client = client or OpenF1Client()
     laps = reference_laps(race)
     if not laps:
@@ -269,6 +393,10 @@ def build_track(race: Race, client: OpenF1Client | None = None, tries: int = 3) 
     def tidy(p) -> list[float]:
         return [round(p[0] - cx, 1), round(p[1] - cy, 1), round(p[2] - low, 1)]
 
+    path = pit and pit["path"]
+    if path:
+        path = {k: round(v, 1) for k, v in path.items() if k != "points"} | {
+            "points": [[round(x - cx, 1), round(y - cy, 1)] for x, y in path["points"]]}
     info = race.driver(lap["driver_number"]) or {}
     return {
         "seconds": float(lap["lap_duration"]), "step": STEP, "lapNumber": lap["lap_number"],
@@ -277,5 +405,6 @@ def build_track(race: Race, client: OpenF1Client | None = None, tries: int = 3) 
         "lap": [tidy(p) + [round(v)] for p, v in zip(pts, speeds)],
         "pit": None if pit is None else {
             "entry": round(pit["entry"], 5), "exit": round(pit["exit"], 5),
-            "in": [tidy(p) for p in pit["in"]], "out": [tidy(p) for p in pit["out"]]},
+            "in": [tidy(p) for p in pit["in"]], "out": [tidy(p) for p in pit["out"]],
+            "path": path},
     }

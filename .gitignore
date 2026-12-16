@@ -1,6 +1,9 @@
 # Downloaded race data (OpenF1, CC BY-NC-SA): never committed
 data/
 
+# Team logos for the track view (f1sim/web_livery.py): trademarks, never committed
+/logos/
+
 # Python
 __pycache__/
 *.py[cod]

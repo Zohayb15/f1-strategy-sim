@@ -1,0 +1,613 @@
+"""The ground and the scenery of the page's track view (f1sim.web_track), as plain lists.
+
+- tkGround: the road, its kerbs and edges, the land around it and the pit lane, as one
+  mesh that knows at each corner how far it is from the road and from the lane;
+- tkDress: what stands beside the road, as a list of {mesh, x, y, z, heading, ...}. The
+  names are the models in ``f1sim/assets/world.tkm`` (``tools/blender/FORMAT.md``).
+
+There is no WebGL in here; ``f1sim.web_gl`` draws it.
+"""
+
+from __future__ import annotations
+
+WORLD_JS = r"""
+  // ---- the world: ground and scenery (f1sim.web_gl)
+  var TK_LANE = 4.8;      // half the drawn width of the pit lane, metres (the road's, TK_HALF, is set with the pit lane's numbers)
+  function tkBend(line) {         // 1 / radius along the line, positive to the right
+    var n = line.n, out = [];
+    for (var i = 0; i < n; i++) {
+      var a = (i - 6 + n) % n, b = (i + 6) % n, len = 0;
+      for (var k = 0; k < 12; k++) { var p = (a + k) % n, q = (p + 1) % n; len += tkFar(line.x[q] - line.x[p], line.z[q] - line.z[p]); }
+      var cross = line.hx[a] * line.hz[b] - line.hz[a] * line.hx[b];
+      out.push(Math.asin(Math.max(-1, Math.min(1, cross))) / Math.max(len, 1));
+    }
+    return tkSmooth(out, n, 4, true);
+  }
+  function tkStep(a, b, v) { var t = Math.max(0, Math.min(1, (v - a) / (b - a))); return t * t * (3 - 2 * t); }
+  function tkRandom(seed) { return function () { seed = (seed * 16807) % 2147483647; return seed / 2147483647; }; }
+  // smooth noise from 0 to 1 on a plane
+  function tkNoise(x, z) {
+    var a = Math.floor(x), b = Math.floor(z), u = x - a, v = z - b;
+    function h(i, j) { var s = Math.sin(i * 127.1 + j * 311.7) * 43758.5453; return s - Math.floor(s); }
+    u = u * u * (3 - 2 * u); v = v * v * (3 - 2 * v);
+    return (h(a, b) * (1 - u) + h(a + 1, b) * u) * (1 - v) + (h(a, b + 1) * (1 - u) + h(a + 1, b + 1) * u) * v;
+  }
+  // Which of these points is nearest? Answered from a grid of 8 m squares filled in once, so it
+  // is quick however many ask. Gives {i, d} (the point, and how far), with d = 1e9 when there are none.
+  function tkNearest(xs, zs) {
+    var C = 8, n = xs.length, i, j, k;
+    if (!n) return function () { return {i: -1, d: 1e9}; };
+    var pad = 320, x0 = Math.min.apply(null, xs) - pad, z0 = Math.min.apply(null, zs) - pad;
+    var w = Math.ceil((Math.max.apply(null, xs) + pad - x0) / C), h = Math.ceil((Math.max.apply(null, zs) + pad - z0) / C);
+    var own = new Int32Array(w * h).fill(-1);
+    function far(c, at) { var dx = xs[at] - x0 - (c % w + 0.5) * C, dz = zs[at] - z0 - (Math.floor(c / w) + 0.5) * C; return dx * dx + dz * dz; }
+    function offer(c, at) { if (at >= 0 && (own[c] < 0 || far(c, at) < far(c, own[c]))) own[c] = at; }
+    for (i = 0; i < n; i++) offer(Math.floor((zs[i] - z0) / C) * w + Math.floor((xs[i] - x0) / C), i);
+    for (k = 0; k < 2; k++) {            // pass the nearest point on, down the grid and back up
+      for (j = 0; j < h; j++) {
+        for (i = 0; i < w; i++) { var c = j * w + i; if (i) offer(c, own[c - 1]); if (j) { offer(c, own[c - w]); if (i) offer(c, own[c - w - 1]); if (i < w - 1) offer(c, own[c - w + 1]); } }
+        for (i = w - 2; i >= 0; i--) offer(j * w + i, own[j * w + i + 1]);
+      }
+      for (j = h - 1; j >= 0; j--) {
+        for (i = w - 1; i >= 0; i--) { c = j * w + i; if (i < w - 1) offer(c, own[c + 1]); if (j < h - 1) { offer(c, own[c + w]); if (i) offer(c, own[c + w - 1]); if (i < w - 1) offer(c, own[c + w + 1]); } }
+        for (i = 1; i < w; i++) offer(j * w + i, own[j * w + i - 1]);
+      }
+    }
+    return function (x, z) {
+      var a = Math.max(0, Math.min(w - 1, Math.floor((x - x0) / C))), b = Math.max(0, Math.min(h - 1, Math.floor((z - z0) / C)));
+      var at = own[b * w + a], best = 1e18, got = at;
+      for (var q = Math.max(0, at - 4); q <= Math.min(n - 1, at + 4); q++) { var d = (xs[q] - x) * (xs[q] - x) + (zs[q] - z) * (zs[q] - z); if (d < best) { best = d; got = q; } }
+      return {i: got, d: Math.sqrt(best)};
+    };
+  }
+
+  // The ground. Its corners carry: place (3), normal (3), metres right of the road's middle and
+  // along it (2), the same for the pit lane (2), and how much is gravel, tarmac or concrete beside
+  // the road, braking, kerb, and paint (6). The shader draws from those, so where the pit lane
+  // runs over the road or the grass they are one surface.
+  // kmh: the real lap's speed at each point of the line.
+  var TK_CORNER = 16;
+  function tkGround(line, lanes, bend, kmh, plan) {
+    var n = line.n, i, j, k, s, G = {line: line, lanes: lanes, bend: bend};
+    var lx = [], lz = [], ly = [], lh = [], ls = [], before = 0, ends = [];
+    lanes.forEach(function (l) {
+      for (i = 0; i < l.n; i++) {
+        if (i && l.s[i] - l.s[i - 1] < 0.3) continue;       // standing still in the box
+        lx.push(l.x[i]); lz.push(l.z[i]); ly.push(l.y[i]); lh.push([l.hx[i], l.hz[i]]); ls.push(before + l.s[i]);
+      }
+      before += l.s[l.n - 1]; ends.push(lx.length);
+    });
+    var toLine = tkNearest(line.x, line.z), toLane = tkNearest(lx, lz);
+    G.near = function (x, z) {           // {i, d, side: metres right of the line, along: metres past point i}
+      var q = toLine(x, z), dx = x - line.x[q.i], dz = z - line.z[q.i];
+      q.side = -dx * line.hz[q.i] + dz * line.hx[q.i]; q.along = dx * line.hx[q.i] + dz * line.hz[q.i];
+      return q;
+    };
+    G.lane = function (x, z) {           // the same for the pit lane; d is 99 (and i -1) away from it
+      var q = toLane(x, z);
+      if (q.i < 0) return {i: -1, d: 99, side: 99, s: 0, y: 0};
+      var h = lh[q.i], dx = x - lx[q.i], dz = z - lz[q.i], along = dx * h[0] + dz * h[1];
+      q.side = -dx * h[1] + dz * h[0]; q.s = ls[q.i] + along; q.y = ly[q.i];
+      if (q.d > 60 || (q.i === 0 && along < -3) || (q.i === lx.length - 1 && along > 3)) return {i: -1, d: 99, side: q.side < 0 ? -99 : 99, s: q.s, y: 0};
+      return q;
+    };
+    function at(i, side, y) { return [line.x[i] - line.hz[i] * side, y, line.z[i] + line.hx[i] * side]; }
+    G.at = at;
+
+    // ---- how wide the verge is, where the gravel is, where the kerbs are
+    var wide = [[], []], edge = [[], []], soft = [[], []], hard = [[], []], kerb = [[], []], deck = [], brake = [];
+    for (i = 0; i < n; i += 4) {
+      var close = 1e9;                   // the nearest other stretch of track
+      for (j = 0; j < n; j += 4) {
+        var ds = Math.abs(line.s[j] - line.s[i]);
+        if (Math.min(ds, line.length - ds) < 90) continue;
+        close = Math.min(close, Math.pow(line.x[j] - line.x[i], 2) + Math.pow(line.z[j] - line.z[i], 2));
+      }
+      close = Math.sqrt(close);
+      var w = Math.max(TK_HALF + 2, Math.min(32, 0.45 * close)), inner = Math.max(TK_HALF + 1.5, Math.min(w, 0.8 / Math.max(Math.abs(bend[i]), 1e-6)));
+      for (k = i; k < Math.min(n, i + 4); k++) { deck[k] = close < 22; wide[0][k] = bend[i] < 0 ? inner : w; wide[1][k] = bend[i] > 0 ? inner : w; }
+    }
+    for (i = 0; i < n; i++) {            // braking: how fast the speed drops over the next 30 m or so
+      var ahead = kmh[(i + 8) % n], here = kmh[i];
+      brake.push(Math.max(0, Math.min(1, (here - ahead) / 45)));
+    }
+    brake = tkSmooth(brake, n, 5, true);
+    for (k = 0; k < 2; k++) {
+      var out = k ? -1 : 1;              // a bend to the left (below 0) sends cars to the right side
+      for (i = 0; i < n; i++) {
+        var most = 0, turn = 0;          // the sharpest bend to this outside, from 25 points back to 12 ahead
+        for (j = -25; j <= 12; j++) { var b = bend[(i + j + n) % n] * out; if (b > most) { most = b; turn = (i + j + n) % n; } }
+        var off = Math.max(0, Math.min(1, (most - 1 / 300) * 400));
+        var tar = most > 1 / 75 || tkNoise(Math.round(turn / 60) * 7.3, 3.7) > 0.72;      // sharp corners have tarmac run-off
+        soft[k].push(tar ? 0 : off); hard[k].push(tar ? off : 0);
+        edge[k].push(13.5 + 9.5 * off);
+        var p7 = at(i, (k ? 1 : -1) * (TK_HALF + 1), 0), lane = G.lane(p7[0], p7[2]);
+        kerb[k].push(lane.d < 11 ? 0 : Math.abs(bend[i]) > 1 / 210 ? 1 : 0);
+      }
+      wide[k] = tkSmooth(wide[k], n, 6, true); kerb[k] = tkSmooth(kerb[k], n, 3, true);
+      soft[k] = tkSmooth(soft[k], n, 6, true); hard[k] = tkSmooth(hard[k], n, 6, true);
+      edge[k] = tkSmooth(edge[k], n, 10, true).map(function (e, i) { return Math.min(e, wide[k][i] - 0.8); });
+    }
+    G.edge = edge; G.wide = wide; G.deck = deck; G.brake = brake; G.kerb = kerb; G.soft = soft; G.hard = hard;
+
+    // ---- the land: a net that is fine near the track and coarse far away
+    var hiy = Math.max.apply(null, line.y), hills = 5 + 0.3 * (hiy - Math.min.apply(null, line.y));
+    function net(v) {                    // the places of its lines across one direction
+      var lo = Math.min.apply(null, v) - 160, hi = Math.max.apply(null, v) + 160, m = Math.ceil((hi - lo) / 22), o = [], q, g;
+      for (q = 0; q <= m; q++) o.push(lo + (hi - lo) * q / m);
+      for (q = 0, g = 30; q < 15; q++, g *= 1.36) { o.unshift(o[0] - g); o.push(o[o.length - 1] + g); }
+      return o;
+    }
+    var nx = net(line.x), nz = net(line.z), W = nx.length, H = nz.length, land = new Float32Array(W * H);
+    for (j = 0; j < H; j++) for (i = 0; i < W; i++) {
+      var gx = nx[i], gz = nz[j], sum = 0, wt = 0, low = 1e9, q2, wgt, q1 = 1e18, q0 = 1e18;
+      for (k = 0; k < n + 8; k += 4) {
+        q2 = Math.pow(line.x[k % n] - gx, 2) + Math.pow(line.z[k % n] - gz, 2); wgt = 1 / (q2 * q2 + 1);
+        sum += wgt * line.y[k % n]; wt += wgt;
+        if (q1 <= q2 && q1 <= q0 && q1 < 3000) low = Math.min(low, line.y[(k - 4) % n]);       // each stretch of track that passes close by
+        q0 = q1; q1 = q2;
+      }
+      var d = Math.min(300, toLine(gx, gz).d), l = G.lane(gx, gz), roll = tkNoise(gx / 260, gz / 260) + 0.5 * tkNoise(gx / 110 + 9, gz / 110) - 0.62;
+      if (l.d < 40) low = Math.min(low, l.y);
+      land[j * W + i] = Math.min(sum / wt, low) - 0.35 - 0.75 * (1 - tkStep(36, 60, Math.min(d, l.d + 14))) + hills * roll * tkStep(60, 300, d);
+    }
+    function find(a, v) { var lo = 0, hi = a.length - 2; while (lo < hi) { var m = (lo + hi + 1) >> 1; if (a[m] <= v) lo = m; else hi = m - 1; } return lo; }
+    function landAt(x, z) {
+      var a = find(nx, x), b = find(nz, z), u = Math.max(0, Math.min(1, (x - nx[a]) / (nx[a + 1] - nx[a]))), v = Math.max(0, Math.min(1, (z - nz[b]) / (nz[b + 1] - nz[b]))), o = b * W + a;
+      return (land[o] * (1 - u) + land[o + 1] * u) * (1 - v) + (land[o + W] * (1 - u) + land[o + W + 1] * u) * v;
+    }
+
+    // ---- the mesh
+    var verts = [], index = [], chunks = [];
+    function corner(p, look) { verts.push(p[0], p[1], p[2], 0, 1, 0, look[0], look[1], look[2], look[3], look[4], look[5], look[6], look[7], look[8], look[9]); return verts.length / TK_CORNER - 1; }
+    function chunk(from, over) { if (index.length > from) chunks.push({first: from, count: index.length - from, deck: !!over}); }     // over: part of it is a bridge
+    // across one side of the road: [side, height above the road, is kerb]
+    var ACROSS = [0, 0.1, 0.22, 0.36, 0.5, 0.64, 0.8, 1], SKIRT = 4 + ACROSS.length, heights = [[], []], sides = [[], []];
+    var ring = 2 * (SKIRT + 1), rows = [];
+    for (i = 0; i <= n; i++) {
+      var r = i % n, along = i === n ? line.length : line.s[r], row = [];
+      for (k = 0; k < 2; k++) {
+        var sg = k ? 1 : -1, kk = kerb[k][r], wd = wide[k][r], kw = TK_HALF + 1.45 * kk, from = kw + 0.15, cut = [[TK_HALF, 0, 0], [TK_HALF + 0.25 * kk, 0.025 * kk, 1], [TK_HALF + 1.2 * kk, 0.07 * kk, 1], [kw, 0.055 * kk, 1]];
+        ACROSS.forEach(function (f) { cut.push([from + (Math.max(wd, from + 0.5) - from) * f, -0.015, 0]); });
+        var hs = [], ss = [];
+        cut.forEach(function (c, at0) {
+          var p = at(r, sg * c[0], line.y[r] + c[1]), lane = G.lane(p[0], p[2]), e = edge[k][r];
+          if (at0 > 3) {
+            if (!deck[r]) p[1] += (landAt(p[0], p[2]) - 0.5 - p[1]) * tkStep(e + 1.2, Math.max(wd, e + 1.3), c[0]);
+            if (lane.i >= 0) p[1] += (lane.y - 0.035 - p[1]) * (1 - tkStep(7, 13, lane.d));
+          }
+          hs.push(p[1] - line.y[r]); ss.push(c[0]);
+          var run = tkStep(kw + 0.8, kw + 4.5, c[0]) * (1 - tkStep(e - 0.5, e + 2, c[0]));
+          row.push(corner(p, [sg * c[0], along, lane.side, lane.s, soft[k][r] * run, hard[k][r] * run, 0, brake[r], c[2] && kk > 0.02 ? kk : 0, 0]));
+        });
+        heights[k].push(hs); sides[k].push(ss);
+        var q = at(r, sg * wd, line.y[r] + hs[hs.length - 1] - (deck[r] ? 1.7 : 1.2));       // a skirt down, or the side of the bridge
+        row.push(corner(q, [99, along, 99, 0, 0, 0, deck[r] ? 1 : 0, 0, 0, 0]));
+      }
+      rows.push(row);
+    }
+    var mark = index.length, over = false;
+    for (i = 0; i < n; i++) {
+      var a = rows[i], b2 = rows[i + 1];
+      index.push(a[0], a[SKIRT + 1], b2[SKIRT + 1], a[0], b2[SKIRT + 1], b2[0]);       // the road
+      for (s = 0; s < SKIRT; s++) {
+        index.push(a[s + 1], a[s], b2[s], a[s + 1], b2[s], b2[s + 1]);
+        s += SKIRT + 1; index.push(a[s], a[s + 1], b2[s + 1], a[s], b2[s + 1], b2[s]); s -= SKIRT + 1;
+      }
+      over = over || deck[i];
+      if (i % 24 === 23 || i === n - 1) { chunk(mark, over); mark = index.length; over = false; }
+    }
+    lanes.forEach(function (l) {          // the pit lane where it leaves the verge; on the road it lies just under it
+      var last = null, was = 0, start = index.length, b = plan ? plan.b : 1;
+      for (i = 0; i < l.n; i++) {
+        if (last && (l.x[i] - l.x[was]) * l.hx[was] + (l.z[i] - l.z[was]) * l.hz[was] < 0.5) continue;      // standing in the box
+        was = i;
+        // on the garages' side it reaches under them along the row
+        var more = plan && plan.pave ? (TK_FRONT + 1.2 - 5.2) * tkBetween3(l.s[i], plan.pave[0] - 30, plan.pave[0], plan.pave[1], plan.pave[1] + 30) : 0;
+        var across = b > 0 ? [-6.4, -5.2, -2.6, 0, 2.6, 5.2, 5.2 + more, 6.4 + more] : [-6.4 - more, -5.2 - more, -5.2, -2.6, 0, 2.6, 5.2, 6.4];
+        var strip = across.map(function (side, c) {
+          var p = [l.x[i] - l.hz[i] * side, l.y[i] - 0.02, l.z[i] + l.hx[i] * side], q = G.near(p[0], p[2]), lane = G.lane(p[0], p[2]), road = line.y[q.i];
+          if (Math.abs(q.side) < TK_HALF + 1.6) p[1] = Math.min(p[1], road - 0.06);
+          if (c === 0 || c === across.length - 1) p[1] -= 0.9;
+          return corner(p, [q.d < 60 ? q.side : 99, line.s[q.i] + q.along, lane.i < 0 ? side : lane.side, lane.i < 0 ? l.s[i] : lane.s, 0, 0, 0, 0, 0, 0]);
+        });
+        if (last) for (s = 0; s < across.length - 1; s++) index.push(last[s], last[s + 1], strip[s + 1], last[s], strip[s + 1], strip[s]);
+        last = strip;
+      }
+      chunk(start);
+    });
+    // the painted line across the road and the grid, a little above it
+    function paint(s0, s1, a, b, amount) {
+      function spot(s, side) {
+        var q = tkOn(line, tkBack(line, 0, -s));
+        return corner([q.x - q.hz * side, q.y + 0.012, q.z + q.hx * side], [side, (s + line.length) % line.length, 99, 0, 0, 0, 0, 0, 0, amount]);
+      }
+      var v = [spot(s0, a), spot(s0, b), spot(s1, b), spot(s1, a)];
+      index.push(v[0], v[1], v[2], v[0], v[2], v[3]);
+    }
+    mark = index.length;
+    lanes.forEach(function (l) {          // the speed limit's two lines across the lane
+      [l.limit0, l.limit1].forEach(function (s0) {
+        if (s0 === undefined) return;
+        var v = [[s0 - 0.25, -3.3], [s0 - 0.25, 3.3], [s0 + 0.25, 3.3], [s0 + 0.25, -3.3]].map(function (a) {
+          var q = tkAt(l, a[0]), side = a[1] * (plan ? plan.b : 1), p = [q.x - q.hz * side, q.y - 0.008, q.z + q.hx * side];
+          return corner(p, [99, 0, side, a[0], 0, 0, 0, 0, 0, 0.92]);
+        });
+        if (!plan || plan.b > 0) index.push(v[0], v[1], v[2], v[0], v[2], v[3]); else index.push(v[0], v[2], v[1], v[0], v[3], v[2]);
+      });
+    });
+    paint(-0.5, 0.5, -TK_HALF, TK_HALF, 1);
+    for (k = 0; k < 20; k++) {           // twenty boxes, 8 m apart, left and right in turn
+      var c0 = k % 2 ? 2.9 : -2.9, s0 = -2.5 - 8 * k;
+      paint(s0 - 0.18, s0, c0 - 1.35, c0 + 1.35, 0.92); paint(s0 - 1.9, s0, c0 - 1.35, c0 - 1.2, 0.92); paint(s0 - 1.9, s0, c0 + 1.2, c0 + 1.35, 0.92);
+    }
+    chunk(mark);
+    // the land, in blocks so that those out of sight can be left out
+    var base = verts.length / TK_CORNER;
+    for (j = 0; j < H; j++) for (i = 0; i < W; i++) corner([nx[i], land[j * W + i], nz[j]], [99, 0, 99, 0, 0, 0, 0, 0, 0, 0]);
+    for (var bj = 0; bj < H - 1; bj += 14) for (var bi = 0; bi < W - 1; bi += 14) {
+      mark = index.length;
+      for (j = bj; j < Math.min(H - 1, bj + 14); j++) for (i = bi; i < Math.min(W - 1, bi + 14); i++) {
+        var o = base + j * W + i; index.push(o, o + W, o + W + 1, o, o + W + 1, o + 1);
+      }
+      chunk(mark);
+    }
+    verts = new Float32Array(verts); index = new Uint32Array(index);
+    // smooth normals, and a ball round each block
+    function V(a, b) { return verts[a * TK_CORNER + b]; }
+    for (i = 0; i < index.length; i += 3) {
+      var A = index[i], B = index[i + 1], D = index[i + 2], ux = V(B, 0) - V(A, 0), uy = V(B, 1) - V(A, 1), uz = V(B, 2) - V(A, 2), vx = V(D, 0) - V(A, 0), vy = V(D, 1) - V(A, 1), vz = V(D, 2) - V(A, 2);
+      var N = [uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx];
+      [A, B, D].forEach(function (v) { for (k = 0; k < 3; k++) verts[v * TK_CORNER + 3 + k] += N[k]; });
+    }
+    for (i = 0; i < verts.length; i += TK_CORNER) { var u = tkUnit([verts[i + 3], verts[i + 4] - 1, verts[i + 5]]); for (k = 0; k < 3; k++) verts[i + 3 + k] = u[k]; }
+    chunks.forEach(function (c) {
+      var lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9];
+      for (i = c.first; i < c.first + c.count; i++) for (k = 0; k < 3; k++) { var v = V(index[i], k); lo[k] = Math.min(lo[k], v); hi[k] = Math.max(hi[k], v); }
+      c.at = [0, 1, 2].map(function (k) { return (lo[k] + hi[k]) / 2; });
+      c.r = tkFar(tkFar(hi[0] - lo[0], hi[1] - lo[1]), hi[2] - lo[2]) / 2;
+    });
+    G.verts = verts; G.index = index; G.chunks = chunks;
+    G.height = function (x, z) {         // the ground's height anywhere
+      var q = G.near(x, z), k = q.side > 0 ? 1 : 0, a = Math.abs(q.side);
+      if (q.d > 60 || a > wide[k][q.i]) return landAt(x, z);
+      var ss = sides[k][q.i], hs = heights[k][q.i], next = (q.i + 1) % n, step = Math.max(1, tkFar(line.x[next] - line.x[q.i], line.z[next] - line.z[q.i]));
+      var road = line.y[q.i] + (line.y[next] - line.y[q.i]) / step * q.along;
+      if (a <= ss[0]) return road;
+      for (var c = 1; c < ss.length; c++) if (a <= ss[c]) return road + hs[c - 1] + (hs[c] - hs[c - 1]) * (a - ss[c - 1]) / Math.max(ss[c] - ss[c - 1], 1e-3);
+      return landAt(x, z);
+    };
+    return G;
+  }
+
+  // ---- the pit complex: decoration round the real pit lane
+  // The lane's path, where a car stops and the speed limit's lines are the race's own (tkLane in
+  // f1sim.web_track); the garages, the wall, the boxes' paint and the crew are put round them.
+  // Lane space: s metres along the lane, o metres from the middle of the fast lane towards the
+  // garages (the track is on the other side). The boxes are TK_BOX from it, the garages' front wall
+  // TK_FRONT, the pit wall's face TK_WALL on the track's side (as tools/blender/world_pit.py).
+  var TK_FRONT = 8, TK_WALL = 3.75;
+  // {b (the garages' side, as lane.boxSide), bays: [{s, j (12 m steps from the box), deep (share of a
+  // garage's depth that fits)}], main (the bay of lane.box), wall: [{s, o}], items (fixed parts, as
+  // tkDress's), team (parts in a bay's colours: {.., bay}), pave [s0, s1] (the apron in front of the
+  // garages), lines [entry from, entry to, exit from, exit to] (lane metres where the track's edge
+  // line stays painted), covers(x, z) (is that place part of the complex)} or null without a lane.
+  // count: how many teams there are.
+  function tkPitPlan(line, l, count) {
+    if (!l || !l.boxes) return null;
+    var b = l.boxSide, plan = {b: b, bays: [], main: -1, wall: [], items: [], team: []}, j, k;
+    var toTrack = tkNearest(line.x, line.z), toLane = tkNearest(l.x, l.z);
+    function spot(s) { return tkAt(l, Math.max(0, Math.min(l.length, s))); }
+    function place(s, o, along) { var p = spot(s); return [p.x - p.hz * o * b + p.hx * along, p.z + p.hx * o * b + p.hz * along]; }
+    // is the rectangle o0..o1 across, a0..a1 along, at least "road" metres from the track's middle,
+    // and clear of the lane's other stretches?
+    function free(s, o0, o1, a0, a1, road) {
+      for (var u = 0; u <= 6; u++) for (var v = 0; v <= 3; v++) {
+        var q = place(s, o0 + (o1 - o0) * u / 6, a0 + (a1 - a0) * v / 3), t = toTrack(q[0], q[1]), w = toLane(q[0], q[1]);
+        if (t.d < road || (w.d < 9 && Math.abs(l.s[w.i] - s) > 30)) return false;
+      }
+      return true;
+    }
+    // headings: +x of the model towards the lane (from the garages' side), or towards the garages,
+    // or against the way the cars come; the slope follows the lane under the model's +z
+    function facing(p, way) { return way === "lane" ? Math.atan2(b * p.hx, b * p.hz) : way === "garages" ? Math.atan2(-b * p.hx, -b * p.hz) : Math.atan2(p.hz, -p.hx); }
+    function add(list, mesh, s, o, along, way, more) {
+      var p = spot(s + along), q = place(s, o, along), h = facing(spot(s), way), o2 = {mesh: mesh, x: q[0], y: p.y - 0.02, z: q[1], heading: h, slope: p.slope * (Math.sin(h) * p.hx + Math.cos(h) * p.hz), scale: 1, tint: null, pit: true};
+      for (var key in more || {}) o2[key] = more[key];
+      list.push(o2); return o2;
+    }
+    // the bays: every 12 m from the box, where the lane runs nearly straight and a garage (or a
+    // shallower one) fits; as many in a row as there are teams
+    var ok = {};
+    for (j = -16; j <= 16; j++) {
+      var s = l.box + 12 * j, flat = true;
+      if (s - 6 < l.road0 + 6 || s + 6 > l.road1 - 6) continue;
+      for (k = -6; k <= 6; k += 2) if (Math.abs(spot(s + k).k) > 1 / 260) flat = false;
+      if (!flat && j) continue;
+      for (var deep = 1; deep > 0.5; deep -= 0.15) if (free(s, TK_FRONT - 2.7 * deep, TK_FRONT + 14.3 * deep + 1, -6.2, 6.2, TK_HALF + 3)) { ok[j] = deep; break; }
+    }
+    if (ok[0]) {
+      var lo = 0, hi = 0, want = Math.max(count || 0, 10);
+      while (hi - lo + 1 < want) {
+        var up = ok[hi + 1] !== undefined, down = ok[lo - 1] !== undefined;
+        if (up && (!down || hi <= -lo)) hi++; else if (down) lo--; else break;
+      }
+      for (j = lo; j <= hi; j++) plan.bays.push({s: l.box + 12 * j, j: j, deep: ok[j]});
+      plan.main = -lo;
+    }
+    // the pit wall all along the lane's own road, as near the fast lane as the room to the track asks
+    for (s = l.road0 + 2; s <= l.road1 - 2; s += 4) {
+      var room = toTrack.apply(null, place(s, -TK_WALL - 0.7, 0)).d - TK_HALF - 1.2, face = TK_WALL + Math.min(0, room);
+      if (face >= 2.5 && free(s, -face - 0.7, -face + 0.4, -2, 2, TK_HALF + 0.9)) plan.wall.push({s: s, o: -face});
+    }
+    // one unbroken wall: each piece reaches from the joint before it to the joint after it (two
+    // neighbours meet halfway between their offsets), 2 cm longer, so no sky shows between pieces
+    // where the lane bends or the wall steps; the boards on two pieces keep their few centimetres apart
+    plan.wall.forEach(function (w, i) {
+      function joint(n, sg) { return place(w.s + 2 * sg, n && Math.abs(n.s - w.s) < 4.01 ? (n.o + w.o) / 2 : w.o, 0); }
+      var p = joint(plan.wall[i - 1], -1), q = joint(plan.wall[i + 1], 1), o2 = add(plan.items, "pitwall", w.s, w.o, 0, "garages");
+      o2.x = (p[0] + q[0]) / 2; o2.z = (p[1] + q[1]) / 2; o2.heading = Math.atan2(-b * (q[0] - p[0]), -b * (q[1] - p[1]));
+      o2.scale = [1, 1, (tkFar(q[0] - p[0], q[1] - p[1]) + 0.02) / 4];
+    });
+    function wallAt(s) { var o = null; plan.wall.forEach(function (w) { if (Math.abs(w.s - s) <= 2.01) o = w.o; }); return o; }
+    // a bay: the garage, its box, the gantry over it, the team's stand on the wall, tyres and a trolley
+    plan.bays.forEach(function (bay, i) {
+      var s = bay.s;
+      add(plan.team, "garage", s, TK_FRONT, 0, "lane", {scale: [bay.deep, 1, 1], bay: i});
+      add(plan.items, "pitbox", s, TK_BOX, 0, "lane");
+      add(plan.team, "pitgantry", s, TK_BOX, 0, "lane", {bay: i});
+      add(plan.team, "trolley", s, TK_BOX + 3.4, 4.8, "lane", {bay: i});
+      add(plan.items, "tyrerack", s, TK_BOX + 3.0, -5.3, "lane", {tyre: [[0.9, 0.16, 0.18], [0.97, 0.8, 0.12], [0.95, 0.95, 0.95]][(i + 3) % 3]});
+      var w = wallAt(s); if (w !== null && w < -3.4) add(plan.team, "pitstand", s, w, 0, "garages", {bay: i});      // it reaches 2.2 m over the lane
+    });
+    if (plan.bays.length) {
+      var first = plan.bays[0], last = plan.bays[plan.bays.length - 1], tower = 0;
+      add(plan.items, "garage_end", first.s - 6.6, TK_FRONT, 0, "lane", {scale: [first.deep, 1, 1]});
+      add(plan.items, "garage_end", last.s + 6.6, TK_FRONT, 0, "lane", {scale: [last.deep, 1, 1]});
+      // race control: at the end of the row towards the exit, else the other one
+      [[last.s + 15.2, 1], [first.s - 15.2, -1]].some(function (t) {
+        if (!free(t[0], TK_FRONT - 2.2, TK_FRONT + 13.6, -7.4, 7.4, TK_HALF + 3)) return false;
+        add(plan.items, "tower", t[0], TK_FRONT + 0.4, 0, "lane"); tower = t[1];
+        return true;
+      });
+      plan.pave = [first.s - 7 - (tower < 0 ? 16 : 0), last.s + 7 + (tower > 0 ? 16 : 0)];
+    }
+    // the speed limit's signs where it begins and ends, and the light at the end of the lane
+    function aside(mesh, s) {
+      var w = wallAt(s);
+      for (var o = w === null ? -2.9 : w + 0.45, n = 0; n < 2; n++, o = 2.9) if (free(s, o - 0.4, o + 0.4, -0.6, 0.6, TK_HALF + 0.8)) { add(plan.items, mesh, s, o, 0, "back"); return; }
+    }
+    aside("pitsign", l.limit0); aside("pitsign", l.limit1); aside("pitlight", Math.min(l.limit1 + 12, l.road1 - 3));
+    // the track's edge line stays painted where the lane runs beside it, up to where a car crosses it
+    var sa = null, sb = null;
+    for (k = 0; k < l.n; k++) if (Math.abs(l.side[k]) > TK_HALF) { if (sa === null) sa = l.s[k]; sb = l.s[k]; }
+    plan.lines = sa === null ? [0, 0, 0, 0] : [sa, l.road0 + 6, l.road1 - 6, sb];
+    // what the complex covers, so that nothing else is put there
+    var s0 = plan.wall.length ? plan.wall[0].s : l.box, s1 = plan.wall.length ? plan.wall[plan.wall.length - 1].s : l.box;
+    if (plan.pave) { s0 = Math.min(s0, plan.pave[0]); s1 = Math.max(s1, plan.pave[1]); }
+    // for the paddock behind the building (tkDress): a place, a free rectangle, the heading towards the lane
+    plan.place = place; plan.free = free; plan.lane = function (s) { return facing(spot(s), "lane"); };
+    plan.back = plan.bays.length ? TK_FRONT + 14.3 * Math.min.apply(null, plan.bays.map(function (y) { return y.deep; })) + 2 : 0;
+    plan.covers = function (x, z, more) {
+      var w = toLane(x, z); if (w.d > Math.max(40, (plan.yard || 0) + 10)) return false;
+      var p = spot(l.s[w.i]), o = ((x - p.x) * -p.hz + (z - p.z) * p.hx) * b, s = l.s[w.i];
+      return s > s0 - 12 && s < s1 + 12 && o > -TK_WALL - 3 - (more || 0) && o < (plan.pave && s > plan.pave[0] - 4 && s < plan.pave[1] + 4 ? plan.yard || TK_FRONT + 16 : 8) + (more || 0);
+    };
+    return plan;
+  }
+
+  // The crew of one stop (decoration) round the box at car.boxS: out of the garage some seconds
+  // before the car comes, waiting beside the box, at the wheels while it stands, stepping back as it
+  // leaves, then in again. Nobody stands where a car drives: the lane's side keeps to the edge of
+  // the fast lane, the jacks wait out of the way. Places in the car's frame at its box: w metres
+  // towards the garages from its middle, z forward; look: what each one faces.
+  var TK_CREW = (function () {
+    var c = [];
+    [1.8, -1.8].forEach(function (zz) {
+      [1, -1].forEach(function (sg) {
+        var lane = sg < 0;
+        function step(p, g) { return lane ? [p[0], p[1] - 0.7] : g; }
+        c.push({work: "crew_gun", wait: "crew_gun", after: "crew_stand", at: [sg * 1.78, zz], ready: lane ? [-1.85, zz + 0.3] : [2.5, zz + 0.3], look: [sg * 0.8, zz]});
+        c.push({work: "crew_wheel", wait: "crew_wheel", after: "crew_wheel", at: [sg * (lane ? 2.05 : 2.2), zz - sg * 0.95], ready: lane ? [-2.05, zz + 0.95 + 0.6] : [2.9, zz - 0.95 + 0.6], look: [sg * 0.8, zz]});
+        c.push({work: "crew_kneel", wait: "crew_stand", after: "crew_stand", at: [sg * (lane ? 1.95 : 2.0), zz + sg * 0.8], ready: lane ? [-2.05, zz - 0.8 - 0.4] : [3.0, zz + 0.8], look: [sg * 0.8, zz]});
+        c.slice(-3).forEach(function (m) { m.out = step(m.at, m.ready); });
+      });
+    });
+    c.push({work: "crew_jack", wait: "crew_jack", after: "crew_jack", at: [0, 4.45], ready: [0, 4.6], out: [2.3, 5.4], look: [0, 0]});
+    c.push({work: "crew_jack", wait: "crew_jack", after: "crew_jack", at: [0, -4.0], ready: [1.9, -4.6], out: [1.9, -4.6], look: [0, 0], aside: [1.9, 0]});
+    c.push({work: "crew_stand", wait: "crew_stand", after: "crew_stand", at: [1.6, 0.1], ready: [2.2, 0.1], out: [2.2, 0.1], look: [0, 0.1]});
+    return c;
+  })();
+  // car: {clock (its own clock time), arrive and leave (clock times in the box), boxS (lane metres)};
+  // look: {paint, second, accent}. Adds the crew to out, as tkDress's list.
+  function tkCrew(l, plan, car, look, out) {
+    var t = car.clock, A = car.arrive, L = car.leave;
+    if (!(A > 0) || !(L >= A) || t < A - 7 || t > L + 4.5) return out;
+    var p = tkAt(l, car.boxS), b = plan.b, door = TK_FRONT - TK_BOX - 0.9;
+    function world(q) { var o = TK_BOX + q[0]; return [p.x - p.hz * o * b + p.hx * q[1], p.z + p.hx * o * b + p.hz * q[1]]; }
+    function mix(a, c, u) { return [a[0] + (c[0] - a[0]) * u, a[1] + (c[1] - a[1]) * u]; }
+    TK_CREW.forEach(function (m, i) {
+      var d = (i % 5) * 0.08, home = [door, m.ready[1] * 0.6], at, mesh, face = m.look, u;
+      if (t < A - 4.4 + d) { u = tkEase((t - A + 7 - d) / 2.6); at = mix(home, m.ready, u); mesh = u < 1 ? "crew_stand" : m.wait; if (u < 1) face = m.ready; }
+      else if (t < A + 0.15 + d) { at = m.ready; mesh = m.wait; if (m.aside) face = m.aside; }
+      else if (t < L - 0.7) { u = tkEase((t - A - 0.15 - d) / 0.45); at = mix(m.ready, m.at, u); mesh = u > 0.5 ? m.work : m.wait; }
+      else if (t < L + 1.3) { u = tkEase((t - L + 0.7) / 0.5); at = mix(m.at, m.out, u); mesh = u > 0.5 ? m.after : m.work; if (m.aside && u > 0.5) face = m.aside; }
+      else { u = tkEase((t - L - 1.3 - d) / 2.6); at = mix(m.out, home, u); mesh = "crew_stand"; face = home; }
+      if (tkFar(face[0] - at[0], face[1] - at[1]) < 0.05) face = m.look;
+      var q = world(at), f = world(face);
+      out.push({mesh: mesh, x: q[0], y: p.y - 0.02 + p.slope * at[1], z: q[1], heading: Math.atan2(-(f[1] - q[1]), f[0] - q[0]), slope: 0, scale: 1,
+        paint: look.paint, second: look.second, accent: look.accent, pit: true});
+    });
+    return out;
+  }
+
+  // What stands around the circuit: a list of {mesh, x, y, z, heading, slope, scale, tint}.
+  // heading: 0 looks along +z, in radians towards +x; scale: a number or [x, y, z]; tint: [r, g, b].
+  // Parts in a team's colours take paint, second, accent and tyre ([r, g, b] each) and, for their
+  // numbers and logos, car (a team's car from teams, or a dressed car: f1sim.web_livery).
+  // Each kind of thing is one small function; add another and call it at the end.
+  // ground: tkGround's answer (near, lane, height, edge, ...). plan: tkPitPlan's, or null.
+  // teams: [{name, key, look, numbers, car}] from tkLivery, in the race's order; may be empty.
+  function tkDress(line, lanes, bend, ground, teams, plan) {
+    var out = [], rnd = tkRandom(20247), n = line.n;
+    function put(mesh, x, z, heading, more) {
+      var o = {mesh: mesh, x: x, y: ground.height(x, z), z: z, heading: heading, slope: 0, scale: 1, tint: null};
+      for (var k in more || {}) o[k] = more[k];
+      out.push(o); return o;
+    }
+    function clear(x, z, road, lane) { return ground.near(x, z).d > road && ground.lane(x, z).d > lane; }
+    function heading(i) { return Math.atan2(line.hx[i], line.hz[i]); }
+    function index(s) { return Math.floor(tkBack(line, 0, -s) * n) % n; }
+    function noise(s, seed) { return tkNoise(s / 260 + seed * 17.3, seed * 5.1); }
+
+    // The trackside cameras stand where f1sim.web_track puts them: no high fence in front of those.
+    var cams = [], count = Math.max(4, Math.round(line.length / 320));
+    for (var c = 0; c < count; c++) {
+      var cq = Math.floor(tkBack(line, 0, line.length * (1 - (c + 0.5) / count)) * n) % n, cs = bend[cq] > 0 ? -1 : 1;
+      cams.push([line.x[cq] - line.hz[cq] * cs * 14, line.z[cq] + line.hx[cq] * cs * 14]);
+    }
+    function filmed(x, z) { return cams.some(function (p) { return tkFar(p[0] - x, p[1] - z) < 40; }); }
+
+    // Barriers on both sides: pieces of exactly 4 m from one point of the edge to the next.
+    function barriers() {
+      for (var k = 0; k < 2; k++) {
+        var sg = k ? 1 : -1, path = [], i;
+        for (i = 0; i <= n; i++) path.push(ground.at(i % n, sg * ground.edge[k][i % n], 0));
+        var p = path[0], s = 0;
+        for (i = 1; i <= n;) {
+          var dx = path[i][0] - p[0], dz = path[i][2] - p[2], d = tkFar(dx, dz);
+          if (d < 4) { i++; continue; }
+          // the point 4 m away on the way to path[i]
+          var a = path[i - 1], u = 1, lo = 0, hi = 1;
+          for (var t = 0; t < 12; t++) { u = (lo + hi) / 2; if (tkFar(a[0] + (path[i][0] - a[0]) * u - p[0], a[2] + (path[i][2] - a[2]) * u - p[2]) < 4) lo = u; else hi = u; }
+          var q = [a[0] + (path[i][0] - a[0]) * u, 0, a[2] + (path[i][2] - a[2]) * u], mx = (p[0] + q[0]) / 2, mz = (p[2] + q[2]) / 2;
+          var r = i % n, y0 = ground.height(p[0], p[2]), y1 = ground.height(q[0], q[2]);
+          s += 4;
+          if (ground.edge[k][r] > TK_HALF + 1.2 && clear(mx, mz, TK_HALF + 1, 12)) {
+            var h = Math.atan2(q[0] - p[0], q[2] - p[2]), wall = (noise(s, k + 1) > 0.52 || s < 400 || s > line.length - 500) && !filmed(mx, mz);
+            if (!k) h += Math.PI;
+            // a little over 4 m long, so that the posts and walls of two pieces meet with no sky between them
+            put(wall ? "fence" : "armco", mx, mz, h, {y: (y0 + y1) / 2 - 0.03, slope: (y1 - y0) / 4 * (k ? 1 : -1), scale: [1, 1, 1.07]});
+            if (Math.max(ground.soft[k][r], ground.hard[k][r]) > 0.75 && Math.abs(bend[r]) > 1 / 130)
+              put("tyrewall", mx - sg * -line.hz[r] * 1.45, mz - sg * line.hx[r] * 1.45, h, {y: (y0 + y1) / 2 - 0.02, slope: (y1 - y0) / 4 * (k ? 1 : -1)});
+            // advertising boards in runs in front of the barrier, one kind to a run
+            else if (noise(s, k + 9) > 0.6 && ground.edge[k][r] > TK_HALF + 2.6 && ++extra)
+              put(HOARDINGS[Math.floor(s / 48 + k * 2) % 4], mx + sg * line.hz[r] * 0.95, mz - sg * line.hx[r] * 0.95, h, {y: (y0 + y1) / 2 - 0.02, slope: (y1 - y0) / 4 * (k ? 1 : -1), scale: [1, 1, 1.04]});
+          }
+          p = q;
+        }
+      }
+    }
+    var HOARDINGS = ["hoarding", "hoarding_b", "hoarding_c", "hoarding_d"], extra = 0;     // extra: boards and masts, on top of the trees' share
+    // Floodlight masts at uneven gaps well behind the barriers, and a big screen across from some stands.
+    function lights() {
+      for (var s = 40 + 60 * rnd(); s < line.length - 40; s += 70 + 90 * rnd()) {
+        var r = index(s), sg = rnd() < 0.5 ? -1 : 1, e = ground.edge[sg > 0 ? 1 : 0][r] + 9 + 8 * rnd(), p = ground.at(r, sg * e, 0);
+        // the lamps' shadow (18 m up, with the sun of f1sim.web_gl) must not fall on the road, where it reads as a car's
+        if (clear(p[0], p[2], TK_HALF + 8, 16) && clear(p[0] - 14.8, p[2] - 12.4, TK_HALF + 4, 6)) { put("lightpole", p[0], p[2], heading(r) + (sg > 0 ? 0 : Math.PI)); extra++; }
+      }
+      screens.forEach(function (c) {
+        var r = c[0], sg = -c[1], e = ground.edge[sg > 0 ? 1 : 0][r] + 11, p = ground.at(r, sg * e, 0);
+        if (clear(p[0], p[2], TK_HALF + 8, 24)) { put("screen", p[0], p[2], heading(r) + (sg > 0 ? 0 : Math.PI)); taken.push([p[0], p[2]]); }
+      });
+    }
+    // Woods: where a slow noise is high, clumps of trees of one sort with bushes under them, clearings
+    // between; out in the open a few small groups. All of it well back from the barriers.
+    function trees() {
+      var kinds = ["tree_a", "tree_b", "tree_c", "tree_d", "tree_e", "tree_f"];
+      function tree(kind, x, z, size) {
+        if (!clear(x, z, 35 + 3 * rnd(), 34)) return;
+        var tone = 0.82 + 0.3 * rnd();
+        put(kinds[kind], x, z, rnd() * 6.28, {scale: size, tint: [tone, tone * (0.94 + 0.1 * rnd()), tone * 0.92]}).y -= 0.15;
+      }
+      for (var t = 0; t < 12000 && out.length < 12000 + extra; t++) {
+        var i = Math.floor(rnd() * n), side = rnd() < 0.5 ? -1 : 1, away = 32 + 200 * Math.pow(rnd(), 2.2), p = ground.at(i, side * away, 0);
+        var wood = tkNoise(p[0] / 95, p[2] / 95) * 0.7 + tkNoise(p[0] / 31, p[2] / 31) * 0.3, pick = tkNoise(p[0] / 140 + 50, p[2] / 140);
+        var kind = Math.min(5, Math.floor((pick * 0.75 + rnd() * 0.32) * 6)), open = wood < 0.4 + 0.08 * rnd();
+        if (open && rnd() > 0.05) continue;
+        var many = open ? 1 + Math.floor(rnd() * 3) : 3 + Math.floor(rnd() * 5), reach = open ? 5 : 4 + 7 * rnd();
+        for (var k = 0; k < many; k++) {
+          var a = rnd() * 6.28, r = k ? reach * Math.sqrt(rnd()) : 0, x = p[0] + Math.cos(a) * r, z = p[2] + Math.sin(a) * r;
+          tree(rnd() < 0.8 ? kind : Math.floor(rnd() * 6), x, z, 0.55 + 0.75 * rnd() * rnd() + 0.25 * rnd());
+          if (!open && rnd() < 0.15 && clear(x, z, 34, 34)) put("bush", x + 4 * rnd() - 2, z + 4 * rnd() - 2, rnd() * 6.28, {scale: 0.7 + 0.9 * rnd()});
+        }
+      }
+    }
+    // Rows of stands: opposite the pits at the line, and outside the sharpest corners.
+    var taken = [], screens = [];
+    function stand(i, sg, count, mesh) {
+      var k = sg > 0 ? 1 : 0;
+      for (var c = 0; c < count; c++) {
+        var r = index(line.s[i] + (c - (count - 1) / 2) * 20.4), e = ground.edge[k][r] + 9, p = ground.at(r, sg * e, 0), h = heading(r) + (k ? 0 : Math.PI);
+        var ok = clear(p[0], p[2], e - 2, 26);
+        for (var m = -1; m <= 1; m += 2) { var f = ground.at(r, sg * (e + 12), 0); if (!clear(f[0] + m * 10 * line.hx[r], f[2] + m * 10 * line.hz[r], e, 26)) ok = false; }
+        if (ok) { put(mesh, p[0], p[2], h, {y: ground.at(r, 0, line.y[r])[1] - 0.6}); taken.push([p[0], p[2]]); }
+      }
+    }
+    function stands() {
+      var mid = ground.at(0, 20, 0), pitRight = ground.lane(mid[0], mid[2]).d < 20, side = pitRight ? -1 : 1;
+      stand(index(30), side, 9, "stand_a");
+      var corners = [], i;
+      for (i = 0; i < n; i++) if (Math.abs(bend[i]) > 1 / 120 && Math.abs(bend[i]) >= Math.max(Math.abs(bend[(i + 1) % n]), Math.abs(bend[(i + n - 1) % n]))) corners.push(i);
+      corners.sort(function (a, b) { return Math.abs(bend[b]) - Math.abs(bend[a]); });
+      var done = [];
+      corners.forEach(function (c) {
+        if (done.length > 5 || done.some(function (o) { return Math.abs(line.s[o] - line.s[c]) < 350; })) return;
+        done.push(c); stand(c, bend[c] > 0 ? -1 : 1, 3 + done.length % 3, done.length % 2 ? "stand_b" : "stand_a");
+        if (done.length % 2) screens.push([c, bend[c] > 0 ? -1 : 1]);
+      });
+    }
+    function corner() {                  // braking boards before the corners, marshal posts
+      var last = -1e9;
+      for (var i = 0; i < n; i++) {
+        if (ground.brake[i] < 0.5 || line.s[i] - last < 350) continue;
+        last = line.s[i];
+        var j = i; while (Math.abs(bend[j % n]) < 1 / 160 && j < i + 120) j++;       // where the corner begins
+        var sg = bend[j % n] > 0 ? -1 : 1;
+        [[150, "board_150"], [100, "board_100"], [50, "board_50"]].forEach(function (b) {
+          var r = index(line.s[j % n] - b[0]), p = ground.at(r, sg * (TK_HALF + 3), 0);
+          if (clear(p[0], p[2], TK_HALF + 1, 9)) put(b[1], p[0], p[2], heading(r) + Math.PI / 2);
+        });
+        var m = index(line.s[j % n] + 30), q = ground.at(m, sg * (ground.edge[sg > 0 ? 1 : 0][m] + 3), 0);
+        if (clear(q[0], q[2], TK_HALF + 5, 16)) put("marshal", q[0], q[2], heading(m) + (sg > 0 ? 0 : Math.PI));
+      }
+    }
+    function over() {                    // the gantry at the line, a bridge on the longest straight away from it
+      put("gantry", line.x[index(1)], line.z[index(1)], heading(index(1)), {y: line.y[0]});
+      var best = 0, at = -1;
+      for (var i = 0; i < n; i += 5) {
+        var turn = 0, p = ground.at(i, 0, 0);
+        for (var j = -40; j <= 40; j += 4) turn = Math.max(turn, Math.abs(bend[(i + j + n) % n]));
+        if (line.s[i] > 700 && line.s[i] < line.length - 700 && ground.lane(p[0], p[2]).d > 40 && ground.edge[0][i] > 12.5 && ground.edge[1][i] > 12.5 && 1 / (turn + 1e-4) > best) { best = 1 / (turn + 1e-4); at = i; }
+      }
+      if (at >= 0) put("bridge", line.x[at], line.z[at], heading(at), {y: line.y[at]});
+    }
+    // The paddock behind the pit building: paved, a truck backed up to each bay, motorhomes behind them
+    // (plain blocks; colours white, silver and dark, no team's). Only where the land is flat enough.
+    function paddock() {
+      if (!plan || !plan.bays.length) return;
+      var o0 = plan.back, rows = [], tints = [[1, 1, 1], [0.75, 0.77, 0.8], [0.25, 0.26, 0.28], [0.95, 0.95, 0.93], [0.12, 0.12, 0.13]];
+      plan.bays.forEach(function (bay, i) {
+        if (!plan.free(bay.s, o0, o0 + 40, -6.5, 6.5, TK_HALF + 9)) return;
+        var hs = [], k, q;
+        for (k = 0; k <= 4; k++) for (var m = -1; m <= 1; m++) { q = plan.place(bay.s, o0 + k * 10, m * 6); hs.push(ground.height(q[0], q[1])); }
+        var top = Math.max.apply(null, hs), low = Math.min.apply(null, hs);
+        if (top - low > 3.5) return;
+        rows.push(bay.s);
+        var h = plan.lane(bay.s), c = plan.place(bay.s, o0 + 20, 0), tint = tints[(i * 3 + 1) % tints.length];
+        put("slab", c[0], c[1], h, {y: top + 0.03, scale: [41, top - low + 1.2, 12.4]});
+        q = plan.place(bay.s, o0 + 7.4, (i % 2 ? 1.8 : -1.8)); put("truck", q[0], q[1], h, {y: top + 0.03, tint: tint});
+        if (i % 3 !== 1) { q = plan.place(bay.s, o0 + 32, 0); put("motorhome", q[0], q[1], h + Math.PI, {y: top + 0.03, tint: tints[(i + 3) % tints.length]}); }
+      });
+      if (rows.length) plan.yard = o0 + 44;
+    }
+    barriers(); stands(); corner(); over(); lights(); paddock(); trees();
+    out = out.filter(function (o) {      // no tree inside a stand, nothing inside the pit complex
+      var tree = /^(tree|bush)/.test(o.mesh);
+      if (/^(slab|truck|motorhome)$/.test(o.mesh)) return true;
+      if (plan && plan.covers(o.x, o.z, tree ? 8 : o.mesh === "stand_a" || o.mesh === "stand_b" ? 14 : o.mesh === "screen" || o.mesh === "lightpole" ? 6 : 1)) return false;
+      return !tree || !taken.some(function (t) { return tkFar(t[0] - o.x, t[1] - o.z) < 24; });
+    });
+    return plan ? out.concat(plan.items) : out;
+  }
+"""
