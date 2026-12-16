@@ -240,41 +240,87 @@ def embed_json(value) -> str:
 # --------------------------------------------------------------------------
 
 _PAGE_CSS = _CSS + """
-:root { --panel: #f4f4f4; --warn: #8a4b00; --bad: #b3261e; --good: #1d6b35; }
-@media (prefers-color-scheme: dark) {
-  :root { --panel: #242424; --warn: #f2b84b; --bad: #ff8a80; --good: #7bd88f; } }
-.about { background: var(--panel); border-left: 4px solid var(--axis); padding: 8px 12px;
-  margin: 0.8em 0; font-size: 0.92rem; }
-.panel { border: 1px solid var(--grid); border-radius: 8px; padding: 4px 14px 12px;
-  margin: 1em 0; }
-.field { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: 0.6em 0; }
-label, legend { font-weight: 600; }
-select, input, button { font: inherit; color: var(--text); background: var(--bg);
-  border: 1px solid var(--axis); border-radius: 6px; padding: 6px 8px; min-height: 40px; }
+:root, :root:root { color-scheme: dark; --bg: #0a0a0b; --text: #f3f1ec; --muted: #a09e99; --grid: #242427;
+  --axis: #5d5c5a; --s0: #9c9c9c; --s1: #4b98f2; --s2: #f2702a; --panel: #141416; --field: #1d1d20;
+  --warn: #f2b84b; --bad: #ff8a80; --good: #7bd88f;
+  --display: Bahnschrift, "DIN Alternate", "Roboto Condensed", "Arial Narrow", system-ui, sans-serif; }
+body { font-size: 15px; }
+main { max-width: 1160px; }
+h1, h2, h3, .verdict { font-family: var(--display); font-stretch: 85%; }
+h1 { font-size: 1.5rem; font-weight: 600; margin: 0; }
+h2 { font-size: 1.15rem; font-weight: 600; }
+.about, .panel { background: var(--panel); border-radius: 12px; padding: 14px 18px; margin: 1em 0; }
+.about { font-size: 0.92rem; }
+.field { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 0.6em 0; }
+label, legend { font-weight: 500; }
+select, input, button { font: inherit; color: var(--text); background: var(--field);
+  border: 1px solid transparent; border-radius: 8px; padding: 6px 10px; min-height: 38px; }
+select:hover, input:hover, button:hover { border-color: var(--axis); }
 select { max-width: 100%; }
 button { cursor: pointer; padding: 6px 14px; }
 button:disabled { opacity: 0.5; cursor: default; }
-:focus-visible { outline: 3px solid var(--s1); outline-offset: 2px; }
-input[type=number] { width: 5.5em; }
-input[type=range] { flex: 1 1 180px; min-width: 140px; padding: 0; border: 0;
+:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+input[type=number] { width: 5.2em; font-variant-numeric: tabular-nums; }
+input[type=range] { flex: 1 1 120px; min-width: 100px; padding: 0; border: 0; background: none;
   accent-color: var(--s2); min-height: 32px; }
-fieldset.stint, fieldset.weather { border: 1px solid var(--grid); border-radius: 8px;
-  margin: 8px 0; padding: 4px 12px 10px; }
-.stop { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px;
-  margin: 4px 0 4px 14px; }
-.verdict { font-size: 1.25rem; }
+fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
+fieldset.stint { border-top: 1px solid var(--grid); padding: 10px 0 4px; margin-top: 10px; }
+fieldset.stint legend { float: left; width: 100%; padding: 0; }
+fieldset.stint .field { clear: both; margin: 0; }
+fieldset.weather { border-top: 1px solid var(--grid); margin-top: 14px; padding-top: 12px; }
+fieldset.weather legend { float: left; width: 100%; padding: 0; font-weight: 600; }
+fieldset.weather .field { clear: both; justify-content: space-between; flex-wrap: nowrap; }
+.stop { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 8px 0 4px; }
+.verdict { font-size: 1.3rem; }
 .warnings, .notes { padding-left: 1.2em; }
 .warnings li { color: var(--warn); }
 .error { color: var(--bad); font-weight: 600; }
-.check { padding: 6px 10px; border-radius: 6px; }
 .check.ok { color: var(--good); }
-.check.bad { color: var(--bad); font-weight: 700; border: 2px solid var(--bad); }
+.check.bad { color: var(--bad); font-weight: 700; border: 2px solid var(--bad); padding: 6px 10px;
+  border-radius: 6px; }
 tr.diff td { font-weight: 600; }
-footer { border-top: 1px solid var(--grid); margin-top: 2em; padding-top: 0.6em; }
+footer { border-top: 1px solid var(--grid); margin-top: 2em; padding-top: 0.6em; font-size: 0.9rem; }
 td.wrap { white-space: normal; min-width: 7em; }
 td.flag { white-space: normal; color: var(--warn); }
+details.more { border-top: 1px solid var(--grid); padding: 4px 0; }
+details.more > summary, .quiet > summary { cursor: pointer; }
+details.more > summary { padding: 10px 0; }
+details.more > summary h2 { display: inline; margin: 0 0 0 4px; }
+.quiet { color: var(--muted); font-size: 0.88rem; margin: 0.5em 0; }
 @media (max-width: 600px) { th, td { padding-right: 6px; } .verdict { font-size: 1.15rem; } }
 [hidden] { display: none !important; }
+/* the dry page: the race on the left, what you change on the right */
+main.desk { max-width: 1560px; padding: 18px 24px; }
+.top { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 18px; margin-bottom: 14px; }
+.top p { margin: 0; }
+#app { display: grid; grid-template-columns: minmax(0, 1fr) 350px; gap: 24px; align-items: start; }
+#app > .panel { grid-column: 2; grid-row: 1; margin: 0; position: sticky; top: 14px;
+  max-height: calc(100vh - 28px); overflow: auto; }
+#app > .panel h2 { margin: 0 0 8px; }
+#driver { width: 100%; }
+#app > .result { grid-column: 1; grid-row: 1; min-width: 0; }
+.desk #verdict { font-size: 2.6rem; line-height: 1.05; margin: 0; letter-spacing: -0.01em; }
+.desk #verdict.slow { color: #ff9d66; } .desk #verdict.fast { color: var(--good); }
+#verdict-sub { margin: 4px 0 12px; }
+.tyre { width: 12px; height: 12px; border-radius: 50%; border: 3px solid var(--axis); }
+.SOFT { --tyre: #ef3b43; } .MEDIUM { --tyre: #f7cd21; } .HARD { --tyre: #ecebe6; }
+.INTERMEDIATE { --tyre: #35b457; } .WET { --tyre: #3a78dd; }
+.tyre[class*=" "] { border-color: var(--tyre); }
+#strip { position: relative; margin: 14px 0 4px; padding-left: 52px; touch-action: pan-y; user-select: none; }
+.lane { position: relative; height: 34px; margin-bottom: 6px; cursor: pointer; }
+.lane.real { height: 14px; }
+.lane > b { position: absolute; left: -52px; top: 50%; transform: translateY(-50%); font-size: 0.85rem; font-weight: 600; }
+.lane.mine > b { color: var(--s2); } .lane.real > b { color: var(--s1); }
+.seg { position: absolute; top: 0; bottom: 0; background: var(--field); border-bottom: 4px solid var(--tyre);
+  border-radius: 4px; overflow: hidden; white-space: nowrap; padding: 4px 9px; font-size: 0.82rem; }
+.lane.real .seg { padding: 0; }
+.grip { position: absolute; top: -5px; bottom: -5px; width: 26px; margin-left: -13px; cursor: ew-resize; touch-action: none; }
+.grip::before { content: ""; position: absolute; left: 10px; width: 6px; top: 0; bottom: 0; border-radius: 3px; background: var(--s2); }
+.grip:hover::before, .grip.on::before { left: 9px; width: 8px; background: var(--text); }
+#strip-now { position: absolute; top: -6px; bottom: 0; width: 2px; margin-left: -1px; background: var(--text); pointer-events: none; }
+@media (max-width: 1000px) { #app { display: block; } main.desk { padding: 12px; }
+  #app > .panel { position: static; max-height: none; margin-bottom: 18px; } .desk #verdict { font-size: 1.9rem; } }
+@media (prefers-reduced-motion: no-preference) { .grip::before { transition: width 0.12s, left 0.12s; } }
 """ + TRACK_CSS
 
 # The simulator below mirrors f1sim.sim.Simulator.simulate (no safety-car
@@ -654,7 +700,10 @@ _JS_BASE = r"""
       });
       sel.value = comp;
       sel.addEventListener("change", function () { state.comps[k] = sel.value; update(); });
+      var dot = el("i", "tyre " + comp);
+      sel.addEventListener("change", function () { dot.className = "tyre " + sel.value; });
       row.appendChild(lab);
+      row.appendChild(dot);
       row.appendChild(sel);
       fs.appendChild(row);
       box.appendChild(fs);
@@ -778,6 +827,7 @@ _JS_BASE = r"""
     else if (Math.abs(delta) < 0.05) verdict = "The same time as the real strategy (within 0.05 s).";
     else verdict = Math.abs(delta).toFixed(1) + " s " + (delta > 0 ? "slower" : "faster") + " than the real strategy.";
     $("verdict").textContent = verdict;
+    $("verdict").className = "verdict" + (same || Math.abs(delta) < 0.05 ? "" : delta > 0 ? " slow" : " fast");
     $("verdict-sub").textContent = "Yours minus the real strategy, both simulated for " +
       drv.code + " over " + drv.laps + " laps. A few seconds either way is inside the model's error." +
       (wear === undefined ? "" : " Both use your track temperature what-if (wear x" + wear.toFixed(2) + ").");
@@ -828,9 +878,63 @@ _JS_BASE = r"""
 
     lastRun = {drv: drv, mine: mine, real: real, pits: pits, delta: delta};
     drawChart();
+    drawStrip();
     trChanged(drv, comps, pits, ages);
     tkChanged();
   }
+
+  // ---- the race as a strip of laps: drag a stop to move it, click to go there
+  var strip = $("strip"), held = -1;
+  function lapShare(lap) { return 100 * (lap - D.startLap + 1) / (state.drv.laps - D.startLap + 1); }
+  function lane(cls, name, comps, pits) {
+    var box = el("div", "lane " + cls);
+    box.appendChild(el("b", null, name));
+    comps.forEach(function (c, k) {
+      var a = k ? lapShare(pits[k - 1]) : 0, b = k < pits.length ? lapShare(pits[k]) : 100;
+      var seg = el("div", "seg " + c, cls === "mine" ? c.charAt(0) + c.slice(1).toLowerCase() + " " + stintLaps(k).replace(/^laps /, "") : null);
+      seg.style.left = a + "%"; seg.style.width = "calc(" + (b - a) + "% - 2px)";
+      box.appendChild(seg);
+    });
+    return box;
+  }
+  function drawStrip() {
+    clear(strip);
+    var mine = lane("mine", "Yours", state.comps, state.pits);
+    state.pits.forEach(function (p, k) {
+      var g = el("div", "grip" + (k === held ? " on" : ""));
+      g.style.left = lapShare(p) + "%"; g.setAttribute("data-stop", String(k));
+      mine.appendChild(g);
+    });
+    strip.appendChild(mine);
+    strip.appendChild(lane("real", "Real", state.drv.real[0], state.drv.real[1]));
+    if (tk && tk.lap() !== null) {
+      var now = el("div"); now.id = "strip-now"; strip.appendChild(now); stripNow();
+    }
+  }
+  function stripNow() {           // the playhead, where your car is in its race
+    var now = $("strip-now");
+    if (now && tk) now.style.left = "calc(52px + (100% - 52px) * " + lapShare(tk.lap()) / 100 + ")";
+  }
+  function stripLap(e) {
+    var r = strip.getBoundingClientRect(), u = (e.clientX - r.left - 52) / Math.max(1, r.width - 52);
+    return D.startLap - 1 + Math.max(0, Math.min(1, u)) * (state.drv.laps - D.startLap + 1);
+  }
+  strip.addEventListener("pointerdown", function (e) {
+    var k = e.target.getAttribute("data-stop");
+    if (k === null) { if (tk && e.target !== strip) tk.goTo(stripLap(e)); return; }
+    held = Number(k); e.preventDefault(); strip.setPointerCapture(e.pointerId); drawStrip();
+  });
+  strip.addEventListener("pointermove", function (e) {
+    if (held < 0) return;
+    var lo = held ? state.pits[held - 1] + 1 : D.startLap, hi = held < state.pits.length - 1 ? state.pits[held + 1] - 1 : state.drv.laps - 1;
+    var lap = Math.max(lo, Math.min(hi, Math.round(stripLap(e))));
+    if (lap === state.pits[held]) return;
+    state.pits[held] = lap; inputs.num[held].value = inputs.range[held].value = String(lap);
+    update();
+  });
+  ["pointerup", "pointercancel"].forEach(function (n) {
+    strip.addEventListener(n, function () { if (held >= 0) { held = -1; drawStrip(); } });
+  });
 
   // ---- the running-gap chart (as compare._gap_chart)
   function niceStep(span, count) {
@@ -982,8 +1086,9 @@ def render_page(data: dict) -> str:
              f"<meta http-equiv=\"Content-Security-Policy\" content=\"{csp}\">\n"
              "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n"
              f"<title>Try a strategy: {_esc(race)}</title>\n<style>{css}</style>\n</head>\n"
-             "<body>\n<main>\n")
-    p.append(f"<h1>Try a strategy: {_esc(race)}</h1>\n")
+             "<body>\n<main class=\"desk\">\n")
+    p.append(f"<header class=\"top\"><h1>Try a strategy: {_esc(race)}</h1>\n"
+             "<p class=\"muted\">Change the stops, then watch both strategies race.</p></header>\n")
     first = data.get("startLap", 1)
     if first == 1:
         start_text = f"Lap 1 costs {data['start']:+.2f} s for the standing start."
@@ -992,6 +1097,69 @@ def render_page(data: dict) -> str:
                       f"and total runs from the restart on lap {first} ({_esc(data['startKind'])}"
                       f"), which costs {data['start']:+.2f} s; the first tyre is the one fitted "
                       "for the restart.")
+    p.append("<p id=\"noscript-msg\" class=\"error\">This page needs JavaScript to run the "
+             "simulator.</p>\n")
+    p.append("<div id=\"app\" hidden>\n<section class=\"panel\" aria-labelledby=\"h-edit\">\n"
+             "<h2 id=\"h-edit\">Your strategy</h2>\n"
+             "<div class=\"field\"><label for=\"driver\">Driver</label>"
+             "<select id=\"driver\"></select></div>\n"
+             "<div class=\"field\"><button type=\"button\" id=\"reset\">Reset to real</button>"
+             "<button type=\"button\" id=\"best\">Model's best</button></div>\n"
+             "<details class=\"quiet\"><summary>What those two are</summary>"
+             "<p id=\"real-line\"></p><p id=\"best-line\"></p></details>\n"
+             "<p id=\"link-msg\" class=\"error\" role=\"alert\" hidden></p>\n"
+             "<div class=\"field\"><label for=\"stops\">Pit stops</label>"
+             "<select id=\"stops\"></select></div>\n"
+             "<div id=\"stints\"></div>\n"
+             "<details class=\"quiet\"><summary>Limits on laps and tyres</summary><p>A pit lap is the in-lap, the lap that ends in the pit lane. "
+             f"Caps from the optimizer: {_esc(caps)} (the oldest tyre age on a clean lap at "
+             f"this race, plus one); its shortest stint is {data['minStint']} laps.</p></details>\n"
+             f"{_weather_html(data['weather'])}"
+             "</section>\n")
+    p.append("<section class=\"result\" aria-label=\"Result\">\n"
+             "<div id=\"invalid\" class=\"error\" role=\"alert\" hidden></div>\n"
+             "<div id=\"output\" aria-live=\"polite\">\n"
+             "<p id=\"verdict\" class=\"verdict\"></p>\n"
+             "<p id=\"verdict-sub\" class=\"muted\"></p>\n"
+             f"{track_section(data)}"
+             "<ul id=\"warnings\" class=\"warnings\" hidden></ul>\n"
+             "<details class=\"more\" open><summary><h2>Race totals</h2></summary>\n"
+             "<div class=\"scroll\"><table id=\"numbers\"></table></div>\n"
+             "<p id=\"vs-real\" class=\"note\"></p>\n"
+             "<ul id=\"driver-notes\" class=\"notes note\" hidden></ul></details>\n"
+             "<details class=\"more\" open><summary><h2>Running gap</h2></summary>\n<div class=\"legend\">"
+             "<span><i class=\"key text\"></i>Gap</span>"
+             "<span><i class=\"key s1 pit\"></i>Real strategy pit stop (triangle at the "
+             "bottom)</span>"
+             "<span><i class=\"key s2 pit\"></i>Your pit stop (triangle at the top)</span>"
+             "</div>\n<figure><svg id=\"chart\" class=\"chart wide\" viewBox=\"0 0 800 340\" "
+             "role=\"img\" aria-label=\"Running gap by lap\"></svg>"
+             "<figcaption>Your strategy minus the real strategy, both simulated, added up lap "
+             "by lap. Above zero: yours is behind. Hover or tap a point for its value."
+             "</figcaption></figure></details>\n"
+             "<details class=\"more\"><summary><h2>Stints</h2></summary>\n<div id=\"stint-tables\"></div>\n"
+             f"<p class=\"note\">Times include the {'start' if first == 1 else 'restart'} "
+             f"loss on lap {first} and the pit loss on in- "
+             "and out-laps. Tyre age is in laps; 0 is a new set.</p></details>\n"
+             f"<details class=\"more\" open><summary>{traffic_section(data).replace('</h2>', '</h2></summary>', 1)}</details>"
+             "</div>\n</section>\n</div>\n")
+    if data["warnings"] or pit["stops"] < 10:
+        p.append("<details class=\"more\"><summary><h2>Tyre model notes</h2></summary>\n<ul class=\"note\">\n")
+        if pit["stops"] < 10:
+            p.append(f"<li>The pit loss rests on only {pit['stops']} green-flag stops, so it is "
+                     "rough.</li>\n")
+        for w in data["warnings"]:
+            p.append(f"<li>{_esc(w)}</li>\n")
+        p.append("</ul></details>\n")
+    p.append("<details class=\"more\"><summary><h2>Drivers left out</h2></summary>\n")
+    if data["skipped"]:
+        p.append("<ul class=\"note\">\n")
+        for who, reason in data["skipped"]:
+            p.append(f"<li>{_esc(who)}: {_esc(reason)}</li>\n")
+        p.append("</ul>\n")
+    else:
+        p.append("<p class=\"note\">None: every classified driver is here.</p>\n")
+    p.append("</details>\n<details class=\"more\" open><summary><h2>About this page</h2></summary>\n")
     p.append(f"<p class=\"muted\">{data['raceLaps']} laps. Each stop costs {pit['total']:.2f} s "
              f"(the median of {pit['stops']} green-flag stops at this race; one stop varies by "
              f"about {pit['spread']:.1f} s). {start_text} "
@@ -1006,67 +1174,7 @@ def render_page(data: dict) -> str:
              "Race data from OpenF1 (openf1.org), licensed CC BY-NC-SA 4.0: for non-commercial "
              "use only. This page was made on your computer and loads nothing from the "
              "internet.</p></div>\n")
-    p.append("<p id=\"noscript-msg\" class=\"error\">This page needs JavaScript to run the "
-             "simulator.</p>\n")
-    p.append("<div id=\"app\" hidden>\n<section class=\"panel\" aria-labelledby=\"h-edit\">\n"
-             "<h2 id=\"h-edit\">Your strategy</h2>\n"
-             "<div class=\"field\"><label for=\"driver\">Driver</label>"
-             "<select id=\"driver\"></select></div>\n"
-             "<p id=\"real-line\" class=\"muted\"></p>\n"
-             "<div class=\"field\"><button type=\"button\" id=\"reset\">Reset to real</button>"
-             "<button type=\"button\" id=\"best\">Model's best</button></div>\n"
-             "<p id=\"best-line\" class=\"muted\"></p>\n"
-             "<p id=\"link-msg\" class=\"error\" role=\"alert\" hidden></p>\n"
-             "<div class=\"field\"><label for=\"stops\">Pit stops</label>"
-             "<select id=\"stops\"></select></div>\n"
-             "<div id=\"stints\"></div>\n"
-             "<p class=\"note\">A pit lap is the in-lap, the lap that ends in the pit lane. "
-             f"Caps from the optimizer: {_esc(caps)} (the oldest tyre age on a clean lap at "
-             f"this race, plus one); its shortest stint is {data['minStint']} laps.</p>\n"
-             f"{_weather_html(data['weather'])}"
-             "</section>\n")
-    p.append("<section aria-labelledby=\"h-result\">\n<h2 id=\"h-result\">Result</h2>\n"
-             "<div id=\"invalid\" class=\"error\" role=\"alert\" hidden></div>\n"
-             "<div id=\"output\" aria-live=\"polite\">\n"
-             "<p id=\"verdict\" class=\"verdict\"></p>\n"
-             "<p id=\"verdict-sub\" class=\"muted\"></p>\n"
-             f"{track_section(data)}"
-             "<ul id=\"warnings\" class=\"warnings\" hidden></ul>\n"
-             "<div class=\"scroll\"><table id=\"numbers\"></table></div>\n"
-             "<p id=\"vs-real\" class=\"note\"></p>\n"
-             "<ul id=\"driver-notes\" class=\"notes note\" hidden></ul>\n"
-             "<h2>Running gap</h2>\n<div class=\"legend\">"
-             "<span><i class=\"key text\"></i>Gap</span>"
-             "<span><i class=\"key s1 pit\"></i>Real strategy pit stop (triangle at the "
-             "bottom)</span>"
-             "<span><i class=\"key s2 pit\"></i>Your pit stop (triangle at the top)</span>"
-             "</div>\n<figure><svg id=\"chart\" class=\"chart wide\" viewBox=\"0 0 800 340\" "
-             "role=\"img\" aria-label=\"Running gap by lap\"></svg>"
-             "<figcaption>Your strategy minus the real strategy, both simulated, added up lap "
-             "by lap. Above zero: yours is behind. Hover or tap a point for its value."
-             "</figcaption></figure>\n"
-             "<h2>Stints</h2>\n<div id=\"stint-tables\"></div>\n"
-             f"<p class=\"note\">Times include the {'start' if first == 1 else 'restart'} "
-             f"loss on lap {first} and the pit loss on in- "
-             "and out-laps. Tyre age is in laps; 0 is a new set.</p>\n"
-             f"{traffic_section(data)}"
-             "</div>\n</section>\n</div>\n")
-    if data["warnings"] or pit["stops"] < 10:
-        p.append("<h2>Tyre model notes</h2>\n<ul class=\"note\">\n")
-        if pit["stops"] < 10:
-            p.append(f"<li>The pit loss rests on only {pit['stops']} green-flag stops, so it is "
-                     "rough.</li>\n")
-        for w in data["warnings"]:
-            p.append(f"<li>{_esc(w)}</li>\n")
-        p.append("</ul>\n")
-    p.append("<h2>Drivers left out</h2>\n")
-    if data["skipped"]:
-        p.append("<ul class=\"note\">\n")
-        for who, reason in data["skipped"]:
-            p.append(f"<li>{_esc(who)}: {_esc(reason)}</li>\n")
-        p.append("</ul>\n")
-    else:
-        p.append("<p class=\"note\">None: every classified driver is here.</p>\n")
+    p.append("</details>\n")
     p.append("<footer>\n<p id=\"selfcheck\" class=\"check bad\">Self-check: not run (JavaScript "
              "is off or failed), so the numbers cannot be trusted.</p>\n"
              "<p id=\"trafficcheck\" class=\"check bad\">Traffic self-check: not run "
@@ -1097,14 +1205,14 @@ def _weather_html(w: dict) -> str:
                 f"({w['wearYears']}): {w['wearDefault']:+g} %, 95 % range {lo:+.0f} to "
                 f"{hi:+.0f} %. You can change it.")
     return ("<fieldset class=\"weather\"><legend>Weather what-if</legend>\n"
-            f"<p class=\"note\">{_esc(ran)}The track temperature change is your setting; at "
-            f"0, the default, nothing changes. {_esc(measured)}</p>\n"
-            "<div class=\"field\"><label for=\"temp\">Track temperature change, C (your "
-            "setting)</label>"
+            "<details class=\"quiet\"><summary>Where these numbers come from</summary>"
+            f"<p>{_esc(ran)}The track temperature change is your setting; at "
+            f"0, the default, nothing changes. {_esc(measured)} The wear change is yours to "
+            "set too.</p></details>\n"
+            "<div class=\"field\"><label for=\"temp\">Track temperature change, C</label>"
             f"<input type=\"number\" id=\"temp\" value=\"0\" step=\"1\" "
             f"min=\"{-w['tempLimit']:g}\" max=\"{w['tempLimit']:g}\"></div>\n"
-            "<div class=\"field\"><label for=\"wear\">Wear change per 10 C hotter, % "
-            "(measured; change it if you like)</label>"
+            "<div class=\"field\"><label for=\"wear\">Wear change per 10 C hotter, %</label>"
             f"<input type=\"number\" id=\"wear\" value=\"{w['wearDefault']:g}\" "
             f"step=\"any\" min=\"{-w['wearLimit']:g}\" max=\"{w['wearLimit']:g}\"></div>\n"
             "<p id=\"weather-line\" class=\"note\" aria-live=\"polite\"></p>\n"

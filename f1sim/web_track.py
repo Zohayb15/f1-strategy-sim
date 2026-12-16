@@ -12,43 +12,54 @@ It is drawn with WebGL, with no libraries; without WebGL the page draws a map.
 from __future__ import annotations
 
 from f1sim.compare import _esc
+from f1sim.web_car import CAR_JS
 
 TRACK_CSS = """
-#tk-frame { height: 480px; }
-.tk { position: relative; height: 100%; border-radius: 8px; overflow: hidden; background: #10141a;
+#tk-frame { height: min(62vh, 660px); min-height: 400px; }
+.tk { position: relative; height: 100%; border-radius: 12px; overflow: hidden; background: #10141a;
   color: #f2f2f2; }
 .tk canvas { position: absolute; left: 0; top: 0; width: 100%; height: 100%; display: block; }
-.tk-card { position: absolute; top: 10px; width: 190px; padding: 6px 10px 8px; border-radius: 6px;
-  background: rgba(14, 17, 22, 0.8); font-size: 0.8rem; line-height: 1.35;
-  font-variant-numeric: tabular-nums; border-top: 3px solid; pointer-events: none; }
-.tk-card b { display: block; font-size: 0.85rem; }
-.tk-card .kmh { font-size: 1.5rem; font-weight: 700; line-height: 1.15; }
-#tk-mine { left: 10px; border-color: #e76624; }
-#tk-real { right: 10px; border-color: #338ced; }
-#tk-gap { position: absolute; left: 50%; top: 10px; transform: translateX(-50%); padding: 5px 12px;
-  border-radius: 6px; background: rgba(14, 17, 22, 0.8); font-weight: 700; text-align: center;
+.tk-card { position: absolute; top: 14px; width: 176px; padding: 9px 13px 11px; border-radius: 10px;
+  background: rgba(10, 10, 11, 0.78); font-size: 0.8rem; line-height: 1.45; color: #cfcdc8;
   font-variant-numeric: tabular-nums; pointer-events: none; }
-.tk-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: 8px 0; }
-.tk-row label { display: inline-flex; align-items: center; gap: 6px; margin: 0; }
-.tk-row input[type=checkbox] { margin: 0; }
-.tk-row input[type=range] { flex: 1 1 240px; }
+.tk-card b { display: block; font-size: 0.85rem; font-weight: 600; }
+#tk-mine b { color: #ff8a4a; } #tk-real b { color: #6fb0ff; }
+.tk-card .kmh { font-family: var(--display); font-stretch: 85%; font-size: 1.9rem; font-weight: 600;
+  line-height: 1.15; color: #fff; }
+#tk-mine { left: 14px; }
+#tk-real { right: 14px; }
+#tk-gap { position: absolute; left: 50%; top: 14px; transform: translateX(-50%); padding: 6px 15px;
+  border-radius: 10px; background: rgba(10, 10, 11, 0.78); font-weight: 600; text-align: center;
+  font-variant-numeric: tabular-nums; pointer-events: none; }
+.tk-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin: 10px 0; }
+.tk-row label { display: inline-flex; align-items: center; gap: 6px; margin: 0; color: var(--muted); }
+.tk-row input[type=checkbox] { margin: 0; min-height: 0; width: 16px; height: 16px; accent-color: var(--s2); }
+.tk-row input[type=range] { flex: 1 1 200px; accent-color: var(--text); }
+#tk-jumps button { min-height: 30px; padding: 3px 12px; font-size: 0.86rem; }
+#tk-jumps b { font-weight: 400; color: var(--muted); }
 /* in the corner while it plays and the controls are on screen instead */
-.tk.mini { position: fixed; right: 12px; bottom: 12px; z-index: 5; width: 430px; height: 260px;
-  box-shadow: 0 4px 24px rgba(0, 0, 0, 0.5); }
-.tk.mini .tk-card { width: 128px; font-size: 0.68rem; padding: 4px 8px 5px; }
-.tk.mini .tk-card .kmh { font-size: 1.05rem; }
-.tk.mini #tk-gap { top: auto; bottom: 8px; left: 8px; transform: none; font-size: 0.85rem; }
-#tk-back { position: absolute; right: 8px; bottom: 8px; padding: 3px 9px; font-size: 0.8rem; }
-#tk-play { min-width: 5.5em; font-weight: 700; }
+.tk.mini { position: fixed; right: 14px; bottom: 14px; z-index: 5; width: 430px; height: 260px;
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.6); }
+.tk.mini .tk-card { width: 128px; top: 10px; font-size: 0.68rem; padding: 5px 9px 6px; }
+.tk.mini #tk-mine { left: 10px; } .tk.mini #tk-real { right: 10px; }
+.tk.mini .tk-card .kmh { font-size: 1.1rem; }
+.tk.mini #tk-gap { top: auto; bottom: 10px; left: 10px; transform: none; font-size: 0.85rem; }
+#tk-back { position: absolute; right: 10px; bottom: 10px; padding: 3px 11px; font-size: 0.8rem; }
+#tk-play { min-width: 6em; font-weight: 600; background: var(--text); color: #0a0a0b; }
 @media (max-width: 600px) {
   #tk-frame { height: 420px; }
   .tk.mini { width: 250px; height: 165px; }
   .tk.mini .tk-card { display: none; }
-  .tk-card { width: 138px; font-size: 0.72rem; }
-  .tk-card .kmh { font-size: 1.15rem; }
+  .tk-card { width: 132px; font-size: 0.72rem; padding: 7px 10px; }
+  .tk-card .kmh { font-size: 1.3rem; }
+  #tk-mine { left: 8px; } #tk-real { right: 8px; }
   #tk-gap { top: auto; bottom: 10px; left: 10px; transform: none; font-size: 0.85rem; }
 }
 """
+
+
+# the race as a strip of laps (drawStrip in f1sim.web); the number boxes do the same for a keyboard
+STRIP = "<div id=\"strip\" aria-hidden=\"true\"></div>\n"
 
 
 def track_section(data: dict) -> str:
@@ -56,42 +67,43 @@ def track_section(data: dict) -> str:
     t = data.get("track")
     if not t:
         why = data.get("trackNote") or "no car positions"
-        return ("<h2>On track</h2>\n<p class=\"note\">Not available for this race: "
+        return (f"{STRIP}<p class=\"note\"><b>Track view.</b> Not available for this race: "
                 f"{_esc(why)}.</p>\n")
     pit = ("The pit lane is one real stop's path. " if t["pit"] else
            "No real stop shows the pit lane here, so a stop is drawn as a slow lap. ")
     return (
-        "<h2>On track</h2>\n"
         "<div id=\"tk-frame\"><div class=\"tk\" id=\"tk\"><canvas id=\"tk-gl\" role=\"img\" aria-label=\"Both "
         "strategies driving the circuit\"></canvas><canvas id=\"tk-over\" aria-hidden=\"true\">"
         "</canvas><div class=\"tk-card\" id=\"tk-mine\"></div>"
         "<div class=\"tk-card\" id=\"tk-real\"></div><div id=\"tk-gap\"></div>"
         "<button type=\"button\" id=\"tk-back\" hidden>Pause</button></div></div>\n"
         "<div class=\"tk-row\"><button type=\"button\" id=\"tk-play\">Play</button>"
-        "<label for=\"tk-time\">Race time</label><input type=\"range\" id=\"tk-time\" min=\"0\" "
-        "max=\"1\" step=\"0.1\" value=\"0\"></div>\n"
-        "<div class=\"tk-row\"><label for=\"tk-speed\">Speed</label><select id=\"tk-speed\">"
-        "<option value=\"1\">1x (real time)</option><option value=\"2\">2x</option>"
+        "<input type=\"range\" id=\"tk-time\" aria-label=\"Race time\" min=\"0\" "
+        "max=\"1\" step=\"0.1\" value=\"0\">"
+        "<label>Speed <select id=\"tk-speed\">"
+        "<option value=\"1\">1x</option><option value=\"2\">2x</option>"
         "<option value=\"5\">5x</option><option value=\"20\">20x</option>"
-        "<option value=\"60\">60x</option></select>"
-        "<label for=\"tk-view\">View</label><select id=\"tk-view\">"
-        "<option value=\"chase\">Behind the car</option><option value=\"tv\">Trackside</option>"
-        "<option value=\"high\">From above</option><option value=\"map\">Map</option></select>"
-        "<label for=\"tk-follow\">Follow</label><select id=\"tk-follow\">"
+        "<option value=\"60\">60x</option></select></label>"
+        "<label>View <select id=\"tk-view\">"
+        "<option value=\"chase\">Behind the car</option><option value=\"front\">Front of the car</option>"
+        "<option value=\"tv\">Trackside</option>"
+        "<option value=\"high\">From above</option><option value=\"map\">Map</option></select></label>"
+        "<label>Follow <select id=\"tk-follow\">"
         "<option value=\"mine\">Your strategy</option><option value=\"real\">Real strategy"
-        "</option><option value=\"both\">Side by side</option></select>"
+        "</option><option value=\"both\">Side by side</option></select></label>"
         "<label><input type=\"checkbox\" id=\"tk-field\" checked> Other cars</label></div>\n"
-        "<div class=\"tk-row\" id=\"tk-jumps\"></div>\n"
-        "<p class=\"note\">Orange is your strategy, blue the real one, both simulated. They move "
+        f"{STRIP}<div class=\"tk-row\" id=\"tk-jumps\"></div>\n"
+        "<details class=\"quiet\"><summary>How the cars move, and what is decoration</summary>"
+        "<p>Orange is your strategy, blue the real one, both simulated. They move "
         "with the simulated lap times, so a change to the stops, tyres or track temperature "
         "changes the drive. The circuit and the shape of a lap come from "
         f"{_esc(t['driver'])}'s real lap {t['lapNumber']} ({t['seconds']:.3f} s), stretched "
         f"evenly to each simulated lap time. {pit}The grey cars keep the gaps they really had to "
-        "the real car; nobody is held up here (In traffic covers that). Track width, kerbs, "
-        "barriers and trees are decoration.</p>\n")
+        "the real car; nobody is held up here (In traffic covers that). The cars' shape and "
+        "colours, the track width, kerbs, barriers, trees and sky are decoration.</p></details>\n")
 
 
-TRACK_JS = r"""
+_TRACK_JS = r"""
   // ---- on track (f1sim.track): the cars drive the real circuit with the simulated laps
   var TK = D.track || null;
   var tk = null;
@@ -269,69 +281,7 @@ TRACK_JS = r"""
       U[0] * a - R[0] * b, U[1] * a - R[1] * b, U[2] * a - R[2] * b, 0, F[0], F[1], F[2], 0, p.x, p.y, p.z, 1]);
   }
 
-  // ---- shapes: each corner is place, normal, colour and paint (0 its colour, 1 car, 2 tyre)
-  function tkMesh() {
-    var v = [];
-    function tri(a, b, c, col, paint) {
-      var ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2], wx = c[0] - a[0], wy = c[1] - a[1], wz = c[2] - a[2];
-      var n = tkUnit([uy * wz - uz * wy, uz * wx - ux * wz, ux * wy - uy * wx]), p = [a, b, c];
-      for (var i = 0; i < 3; i++) v.push(p[i][0], p[i][1], p[i][2], n[0], n[1], n[2], col[0], col[1], col[2], paint || 0);
-    }
-    function quad(a, b, c, d, col, paint) { tri(a, b, c, col, paint); tri(a, c, d, col, paint); }
-    // a block from z0 to z1 with its own [left, right, bottom, top] at each end
-    function block(z0, e0, z1, e1, col, paint) {
-      function ring(z, e) { return [[e[0], e[2], z], [e[1], e[2], z], [e[1], e[3], z], [e[0], e[3], z]]; }
-      var a = ring(z0, e0), b = ring(z1, e1);
-      quad(a[3], a[2], a[1], a[0], col, paint); quad(b[0], b[1], b[2], b[3], col, paint);
-      for (var i = 0; i < 4; i++) { var j = (i + 1) % 4; quad(a[i], a[j], b[j], b[i], col, paint); }
-    }
-    return {v: v, tri: tri, quad: quad, block: block};
-  }
-  function tkCarMesh() {
-    var m = tkMesh(), dark = [0.07, 0.07, 0.08], carbon = [0.13, 0.13, 0.15], w = [1, 1, 1];
-    m.block(-2.15, [-0.5, 0.5, 0.07, 0.14], 1.2, [-0.72, 0.72, 0.07, 0.13], carbon);              // floor
-    m.block(0.85, [-0.28, 0.28, 0.16, 0.62], 2.7, [-0.09, 0.09, 0.17, 0.3], w, 1);                // nose
-    m.block(-0.35, [-0.37, 0.37, 0.12, 0.66], 0.85, [-0.28, 0.28, 0.16, 0.62], w, 1);             // cockpit
-    m.block(-2.1, [-0.08, 0.08, 0.2, 0.5], -0.35, [-0.2, 0.2, 0.16, 0.98], w, 1);                 // engine cover
-    m.block(-2.0, [-0.2, 0.2, 0.14, 0.34], -0.35, [-0.37, 0.37, 0.12, 0.62], w, 1);
-    [-1, 1].forEach(function (s) {
-      function side(a, b, c, d) { return s > 0 ? [a, b, c, d] : [-b, -a, c, d]; }
-      m.block(-1.5, side(0.2, 0.45, 0.14, 0.3), 0.25, side(0.3, 0.78, 0.2, 0.58), w, 1);          // sidepod
-      m.block(2.3, side(0.9, 0.95, 0.08, 0.32), 2.85, side(0.9, 0.95, 0.08, 0.26), dark);         // wing ends
-      m.block(-2.55, side(0.47, 0.51, 0.35, 0.96), -2.0, side(0.47, 0.51, 0.35, 0.9), dark);
-      m.block(-0.35, side(0.24, 0.29, 0.86, 0.91), 0.5, side(0.05, 0.1, 0.9, 0.95), dark);        // halo
-      [[1.75, 0.8], [-1.75, 0.78]].forEach(function (a) {                                         // suspension
-        m.block(a[0] - 0.03, side(0.1, a[1], 0.3, 0.33), a[0] + 0.03, side(0.1, a[1], 0.3, 0.33), dark);
-        m.block(a[0] - 0.22, side(0.1, a[1], 0.42, 0.45), a[0] - 0.16, side(0.1, a[1], 0.42, 0.45), dark);
-      });
-    });
-    m.block(0.5, [-0.05, 0.05, 0.6, 0.95], 0.56, [-0.04, 0.04, 0.6, 0.95], dark);
-    m.block(-0.2, [-0.25, 0.25, 0.655, 0.672], 0.5, [-0.2, 0.2, 0.645, 0.655], dark);
-    m.block(-0.12, [-0.12, 0.12, 0.6, 0.85], 0.16, [-0.11, 0.11, 0.6, 0.83], [0.95, 0.95, 0.9]);  // helmet
-    m.block(0.1, [-0.115, 0.115, 0.7, 0.78], 0.17, [-0.1, 0.1, 0.7, 0.77], dark);
-    m.block(2.4, [-0.95, 0.95, 0.09, 0.15], 2.85, [-0.95, 0.95, 0.08, 0.11], w, 1);               // front wing
-    m.block(2.3, [-0.9, 0.9, 0.17, 0.22], 2.5, [-0.9, 0.9, 0.14, 0.18], dark);
-    m.block(-2.5, [-0.48, 0.48, 0.88, 0.95], -2.2, [-0.48, 0.48, 0.8, 0.84], w, 1);               // rear wing
-    m.block(-2.4, [-0.04, 0.04, 0.3, 0.85], -2.25, [-0.04, 0.04, 0.3, 0.82], dark);
-    m.block(-2.56, [-0.06, 0.06, 0.3, 0.42], -2.5, [-0.06, 0.06, 0.3, 0.42], [0.8, 0.08, 0.08]);
-    return new Float32Array(m.v);
-  }
-  function tkWheelMesh() {       // radius 1, x from -0.5 to 0.5; scaled for front and rear
-    var m = tkMesh(), n = 20, black = [0.08, 0.08, 0.08];
-    function at(x, r, a) { return [x, r * Math.cos(a), r * Math.sin(a)]; }
-    for (var i = 0; i < n; i++) {
-      var a = i / n * 2 * Math.PI, b = (i + 1) / n * 2 * Math.PI, g = i % 5 === 0 ? 0.15 : 0.085;
-      m.quad(at(-0.5, 1, a), at(0.5, 1, a), at(0.5, 1, b), at(-0.5, 1, b), [g, g, g]);
-      var rings = [[1, 0.9, black, 0], [0.9, 0.74, [1, 1, 1], 2], [0.74, 0.6, black, 0],
-        [0.6, 0, i % 4 < 2 ? [0.3, 0.3, 0.32] : [0.13, 0.13, 0.14], 0]];
-      for (var s = -0.5; s <= 0.5; s += 1) for (var k = 0; k < 4; k++) {
-        var r = rings[k];
-        m.quad(at(s, r[0], a), at(s, r[0], b), at(s, r[1], b), at(s, r[1], a), r[2], r[3]);
-      }
-    }
-    return new Float32Array(m.v);
-  }
-
+/*CAR*/
   var TK_HALF = 6.5;              // half the drawn track width, metres
   function tkBend(line) {         // 1 / radius along the line, positive to the right
     var n = line.n, out = [];
@@ -375,10 +325,11 @@ TRACK_JS = r"""
     function pt(j, side, drop) {           // side: metres to the right of the line
       return [line.x[j] - line.hz[j] * side, line.y[j] - drop, line.z[j] + line.hx[j] * side];
     }
-    var white = [0.88, 0.88, 0.86], red = [0.75, 0.13, 0.12], grass = [0.3, 0.42, 0.22], grass2 = [0.27, 0.385, 0.2];
+    function kind(c, k) { c.kind = k; return c; }
+    var white = [0.88, 0.88, 0.86], red = [0.75, 0.13, 0.12], grass = kind([0.3, 0.41, 0.2], 9), grass2 = kind([0.275, 0.38, 0.185], 9);
     for (i = 0; i < n; i++) {
       j = (i + 1) % n;
-      var s = line.s[i], g = Math.floor(s / 14) % 2 ? grass : grass2, road = Math.floor(s / 6) % 2 ? [0.235, 0.24, 0.26] : [0.228, 0.233, 0.252];
+      var s = line.s[i], g = Math.floor(s / 14) % 2 ? grass : grass2, road = kind([0.225, 0.228, 0.24], 8);
       var kc = Math.abs(bend[i]) > 1 / 190 ? (Math.floor(s / 3) % 2 ? red : white) : g;
       // across the track: [side here, at the next point, drop here, at the next, colour up to the next one]
       var cuts = [[-left[i], -left[j], 1.5, 1.5, g], [-TK_HALF - 1.5, -TK_HALF - 1.5, dip[i], dip[j], g], [-TK_HALF - 1.3, -TK_HALF - 1.3, 0.04, 0.04, kc],
@@ -404,7 +355,7 @@ TRACK_JS = r"""
       function strip(q, a, da, b, db, col) { m.quad(lp(q, a, da), lp(q, b, db), lp(q + 1, b, db), lp(q + 1, a, da), col); }
       for (var q = 0; q < l.n - 1; q++) {
         if (l.s[q + 1] - l.s[q] < 0.02) continue;
-        strip(q, -4.5, 0.05, 4.5, 0.05, [0.33, 0.335, 0.35]);
+        strip(q, -4.5, 0.05, 4.5, 0.05, kind([0.31, 0.314, 0.33], 8));
         strip(q, 4.5, 0.05, 8, 2.5, [0.42, 0.43, 0.44]); strip(q, -8, 2.5, -4.5, 0.05, [0.42, 0.43, 0.44]);
       }
     });
@@ -438,25 +389,25 @@ TRACK_JS = r"""
     }
     for (k = 0; k < G; k++) for (i = 0; i < G; i++) {
       var X0 = lox + i * dx, Z0 = loz + k * dz, o2 = k * (G + 1) + i, tone = 0.94 + 0.1 * rnd();
-      m.quad([X0, land[o2], Z0], [X0, land[o2 + G + 1], Z0 + dz], [X0 + dx, land[o2 + G + 2], Z0 + dz], [X0 + dx, land[o2 + 1], Z0], [0.28 * tone, 0.39 * tone, 0.21 * tone]);
+      m.quad([X0, land[o2], Z0], [X0, land[o2 + G + 1], Z0 + dz], [X0 + dx, land[o2 + G + 2], Z0 + dz], [X0 + dx, land[o2 + 1], Z0], kind([0.28 * tone, 0.385 * tone, 0.195 * tone], 9));
     }
     for (k = 0; k < 900; k++) {            // trees
       i = Math.floor(rnd() * n);
       var tp = pt(i, (rnd() < 0.5 ? -1 : 1) * (36 + 110 * rnd() * rnd()), 0), ht = 6 + 8 * rnd(), t0 = 0.8 + 0.4 * rnd();
       if (near(tp[0], tp[2]) < 33 || (lanes.length && nearLane(tp[0], tp[2]) < 25)) continue;
       var y0 = landAt(tp[0], tp[2]) - 0.5, rd = ht * 0.3;
-      for (j = 0; j < 6; j++) {
-        var a0 = j / 6 * 6.2832, a1 = (j + 1) / 6 * 6.2832;
-        m.tri([tp[0] + rd * Math.cos(a1), y0, tp[2] + rd * Math.sin(a1)], [tp[0] + rd * Math.cos(a0), y0, tp[2] + rd * Math.sin(a0)],
-          [tp[0], y0 + ht, tp[2]], [0.13 * t0, 0.27 * t0, 0.14 * t0]);
+      for (var tier = 0; tier < 3; tier++) for (j = 0; j < 7; j++) {       // three skirts of branches
+        var a0 = (j + tier * 0.4) / 7 * 6.2832, a1 = (j + 1 + tier * 0.4) / 7 * 6.2832, rr = rd * (1 - 0.27 * tier), yb = y0 + ht * (0.1 + 0.24 * tier), yt = y0 + ht * (0.55 + 0.225 * tier), tn = t0 * (0.85 + 0.13 * tier);
+        m.tri([tp[0] + rr * Math.cos(a1), yb, tp[2] + rr * Math.sin(a1)], [tp[0] + rr * Math.cos(a0), yb, tp[2] + rr * Math.sin(a0)],
+          [tp[0], yt, tp[2]], kind([0.12 * tn, 0.24 * tn, 0.12 * tn], 9));
       }
     }
-    return new Float32Array(m.v);
+    return m.v;
   }
 
-  var TK_SKY = [0.66, 0.76, 0.86];
+  var TK_SKY = [0.74, 0.81, 0.88], TK_SUN = [0.458, 0.814, 0.356];
   function tkRenderer(canvas, line, lanes, bend) {
-    var gl = canvas.getContext("webgl", {antialias: true, alpha: false});
+    var gl = canvas.getContext("webgl", {antialias: true, alpha: false, stencil: true});
     if (!gl) return null;
     var prog = gl.createProgram();
     function shader(type, src) {
@@ -464,52 +415,72 @@ TRACK_JS = r"""
       if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error("track view: " + gl.getShaderInfoLog(s));
       gl.attachShader(prog, s);
     }
-    shader(gl.VERTEX_SHADER, "attribute vec3 p; attribute vec3 n; attribute vec4 c; uniform mat4 view, model; uniform vec3 car, tyre, eye;" +
-      "varying vec3 col; varying float far; void main() { vec4 w = model * vec4(p, 1.0); vec3 N = normalize((model * vec4(n, 0.0)).xyz);" +
-      "vec3 b = c.a < 0.5 ? c.rgb : (c.a < 1.5 ? car : tyre); vec3 E = normalize(eye - w.xyz); if (dot(N, E) < 0.0) N = -N;" +
-      "vec3 S = normalize(vec3(0.45, 0.8, 0.35)); float shine = c.a > 0.5 && c.a < 1.5 ? 0.35 * pow(max(dot(N, normalize(E + S)), 0.0), 24.0) : 0.0;" +
-      "col = b * (0.5 + 0.18 * N.y + 0.5 * max(dot(N, S), 0.0)) + shine; far = distance(w.xyz, eye); gl_Position = view * w; }");
-    shader(gl.FRAGMENT_SHADER, "precision mediump float; varying vec3 col; varying float far; uniform vec3 sky; uniform float fog, alpha;" +
-      "void main() { gl_FragColor = vec4(mix(col, sky, 1.0 - exp(-far * fog)), alpha); }");
+    shader(gl.VERTEX_SHADER, TK_VERTEX); shader(gl.FRAGMENT_SHADER, TK_FRAGMENT);
     gl.linkProgram(prog);
     if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error("track view: " + gl.getProgramInfoLog(prog));
     gl.useProgram(prog);
     var U = {}, A = {};
-    ["view", "model", "car", "tyre", "eye", "sky", "fog", "alpha"].forEach(function (k) { U[k] = gl.getUniformLocation(prog, k); });
-    ["p", "n", "c"].forEach(function (k) { A[k] = gl.getAttribLocation(prog, k); gl.enableVertexAttribArray(A[k]); });
+    ["view", "model", "car", "tyre", "eye", "sky", "fog", "alpha", "only"].forEach(function (k) { U[k] = gl.getUniformLocation(prog, k); });
+    ["p", "n", "c", "o"].forEach(function (k) { A[k] = gl.getAttribLocation(prog, k); gl.enableVertexAttribArray(A[k]); });
     function buffer(v) {
       var b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, v, gl.STATIC_DRAW);
-      return {b: b, n: v.length / 10};
+      return {b: b, n: v.length / TK_SIZE};
     }
-    var shade = tkMesh();
-    shade.quad([-1, 0.035, -2.6], [-1, 0.035, 2.7], [1, 0.035, 2.7], [1, 0.035, -2.6], [0.03, 0.03, 0.04]);
-    var world = buffer(tkWorldMesh(line, lanes, bend)), car = buffer(tkCarMesh()), wheel = buffer(tkWheelMesh()), under = buffer(new Float32Array(shade.v));
+    // wheels: [side, forward, width]; drawn 0.36 m in radius
+    var WHEELS = [[0.82, 1.75, 0.32], [-0.82, 1.75, 0.32], [0.775, -1.75, 0.41], [-0.775, -1.75, 0.41]];
+    var dome = tkMesh(), ball = [];
+    for (var b = 0; b <= 12; b++) { var ring = []; for (var k = 0; k < 24; k++) { var e = -0.25 + b / 12 * 1.8, t = k / 24 * 6.28319; ring.push([4000 * Math.cos(e) * Math.cos(t), 4000 * Math.sin(e), 4000 * Math.cos(e) * Math.sin(t)]); } ball.push(ring); }
+    dome.skin(ball, [[1, 1, 1], 10]);
+    var near = tkCarMesh(true), far = tkCarMesh(false), soft = tkBake(near, WHEELS);
+    tkBake(far, WHEELS);
+    var world = buffer(new Float32Array(tkWorldMesh(line, lanes, bend))), heaven = buffer(new Float32Array(dome.v)), under = buffer(new Float32Array(soft));
+    var cars3d = [near, far].map(function (v) { return buffer(new Float32Array(v)); }), wheels3d = [true, false].map(function (f) { return buffer(new Float32Array(tkWheelMesh(f))); });
     function draw(b, model) {
       gl.bindBuffer(gl.ARRAY_BUFFER, b.b);
-      gl.vertexAttribPointer(A.p, 3, gl.FLOAT, false, 40, 0);
-      gl.vertexAttribPointer(A.n, 3, gl.FLOAT, false, 40, 12);
-      gl.vertexAttribPointer(A.c, 4, gl.FLOAT, false, 40, 24);
+      gl.vertexAttribPointer(A.p, 3, gl.FLOAT, false, 44, 0);
+      gl.vertexAttribPointer(A.n, 3, gl.FLOAT, false, 44, 12);
+      gl.vertexAttribPointer(A.c, 4, gl.FLOAT, false, 44, 24);
+      gl.vertexAttribPointer(A.o, 1, gl.FLOAT, false, 44, 40);
       gl.uniformMatrix4fv(U.model, false, model); gl.drawArrays(gl.TRIANGLES, 0, b.n);
     }
     var same = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
     gl.enable(gl.DEPTH_TEST); gl.enable(gl.SCISSOR_TEST); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    // everything pressed along the sun onto the ground under the car
+    function pressed(M) {
+      var n = tkUnit([M[4], M[5], M[6]]), S = TK_SUN, d = n[0] * S[0] + n[1] * S[1] + n[2] * S[2], h = n[0] * M[12] + n[1] * M[13] + n[2] * M[14] + 0.025, o = new Float32Array(16);
+      for (var c = 0; c < 4; c++) for (var r = 0; r < 4; r++) o[c * 4 + r] = (c === r ? 1 : 0) - (r < 3 ? S[r] / d * (c < 3 ? n[c] : -h) : 0);
+      return o;
+    }
     return function (box, cam, cars) {       // draws one picture and returns its view matrix
       gl.viewport(box[0], box[1], box[2], box[3]); gl.scissor(box[0], box[1], box[2], box[3]);
-      gl.clearColor(TK_SKY[0], TK_SKY[1], TK_SKY[2], 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+      gl.clearColor(TK_SKY[0], TK_SKY[1], TK_SKY[2], 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT | gl.STENCIL_BUFFER_BIT);
       var view = tkLook(cam.eye, cam.to, cam.fov, box[2] / box[3]);
       gl.uniformMatrix4fv(U.view, false, view); gl.uniform3fv(U.eye, cam.eye); gl.uniform3fv(U.sky, TK_SKY);
-      gl.uniform1f(U.fog, cam.fog); gl.uniform1f(U.alpha, 1);
+      gl.uniform1f(U.fog, cam.fog); gl.uniform1f(U.alpha, 1); gl.uniform1f(U.only, 0);
+      var dm = new Float32Array(same); dm[12] = cam.eye[0]; dm[13] = cam.eye[1]; dm[14] = cam.eye[2];
+      gl.depthMask(false); draw(heaven, dm); gl.depthMask(true);
       draw(world, same);
-      cars.forEach(function (c) {
-        if (tkFar(c.x - cam.eye[0], c.z - cam.eye[2]) > 2000) return;
+      var list = cars.filter(function (c) { return tkFar(c.x - cam.eye[0], c.z - cam.eye[2]) < 2000; }).map(function (c) {
         var M = tkPlace(c), steer = [Math.cos(c.steer), Math.sin(c.steer)], ca = Math.cos(c.spin) * 0.36, sa = Math.sin(c.spin) * 0.36;
-        gl.enable(gl.BLEND); gl.uniform1f(U.alpha, 0.5); draw(under, M); gl.disable(gl.BLEND); gl.uniform1f(U.alpha, 1);
-        gl.uniform3fv(U.car, c.paint); gl.uniform3fv(U.tyre, c.tyre);
-        draw(car, M);
-        [[0.79, 1.75, 0.3], [-0.79, 1.75, 0.3], [0.76, -1.75, 0.4], [-0.76, -1.75, 0.4]].forEach(function (w) {
+        return {c: c, M: M, low: tkFar(tkFar(c.x - cam.eye[0], c.z - cam.eye[2]), c.y - cam.eye[1]) * cam.fov > 40 ? 1 : 0, wheels: WHEELS.map(function (w) {
           var cs = w[1] > 0 ? steer[0] : 1, ss = w[1] > 0 ? steer[1] : 0;
-          draw(wheel, tkMul(M, [cs * w[2], 0, -ss * w[2], 0, ss * sa, ca, cs * sa, 0, ss * ca, -sa, cs * ca, 0, w[0], 0.36, w[1], 1]));
-        });
+          return tkMul(M, [cs * w[2], 0, -ss * w[2], 0, ss * sa, ca, cs * sa, 0, ss * ca, -sa, cs * ca, 0, w[0], 0.36, w[1], 1]);
+        })};
+      });
+      // shadows first: the soft one under each car, then the sun's, each spot darkened once
+      gl.enable(gl.BLEND); gl.depthMask(false); gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(-2, -4);
+      list.forEach(function (o) { draw(under, o.M); });
+      gl.enable(gl.STENCIL_TEST); gl.stencilFunc(gl.EQUAL, 0, 255); gl.stencilOp(gl.KEEP, gl.KEEP, gl.INCR);
+      gl.uniform1f(U.only, 12); gl.uniform1f(U.alpha, 0.5);
+      list.forEach(function (o) {
+        var P = pressed(o.M); draw(cars3d[1], tkMul(P, o.M));
+        o.wheels.forEach(function (w) { draw(wheels3d[1], tkMul(P, w)); });
+      });
+      gl.disable(gl.STENCIL_TEST); gl.disable(gl.POLYGON_OFFSET_FILL); gl.depthMask(true); gl.disable(gl.BLEND);
+      gl.uniform1f(U.only, 0); gl.uniform1f(U.alpha, 1);
+      list.forEach(function (o) {
+        gl.uniform3fv(U.car, o.c.paint); gl.uniform3fv(U.tyre, o.c.tyre);
+        draw(cars3d[o.low], o.M); o.wheels.forEach(function (w) { draw(wheels3d[o.low], w); });
       });
       return view;
     };
@@ -533,7 +504,7 @@ TRACK_JS = r"""
       cams.push([line.x[q] - line.hz[q] * sd * 14, line.y[q] + 4.5, line.z[q] + line.hx[q] * sd * 14]);
     }
     var TYRES = {SOFT: [0.9, 0.16, 0.18], MEDIUM: [0.97, 0.8, 0.12], HARD: [0.95, 0.95, 0.95], INTERMEDIATE: [0.2, 0.68, 0.33], WET: [0.16, 0.42, 0.85]};
-    var ORANGE = [0.93, 0.38, 0.1], BLUE = [0.14, 0.47, 0.88], GREY = [0.55, 0.57, 0.6];
+    var ORANGE = [0.95, 0.3, 0.05], BLUE = [0.07, 0.38, 0.92], GREY = [0.5, 0.52, 0.55];
     var T = 0, end = 1, playing = false, last = 0, run = null, queued = false, seen = true, mini = false;
 
     function speedAt(f) {
@@ -596,18 +567,22 @@ TRACK_JS = r"""
       });
       return out;
     }
-    function camera(p, view) {
+    function camera(p, view, wide) {
       var y = p.y;
       if (view === "high") return {eye: [p.x - p.hx * 34, y + 72, p.z - p.hz * 34], to: [p.x + p.hx * 14, y, p.z + p.hz * 14], fov: 0.85, fog: 0.0002};
+      if (view === "front") {       // low, ahead of the car and to one side, looking back at it
+        var w = 2.6 * (p.lane ? 0.8 : 1);
+        return {eye: [p.x + p.hx * 5.2 + p.hz * w, y + 1.15 + 5.2 * p.slope, p.z + p.hz * 5.2 - p.hx * w], to: [p.x + p.hx * 0.3, y + 0.42, p.z + p.hz * 0.3], fov: wide ? 0.7 : 1.1, fog: 0.0007};
+      }
       if (view === "tv") {
         var best = null, d0 = 1e12;
         cams.forEach(function (m) { var d = tkFar(m[0] - p.x - p.hx * 40, m[2] - p.z - p.hz * 40); if (d < d0) { d0 = d; best = m; } });
         return {eye: best, to: [p.x, y + 0.6, p.z], fov: Math.max(0.09, Math.min(0.95, 13 / Math.max(tkFar(best[0] - p.x, best[2] - p.z), 10))), fog: 0.0004};
       }
       var ahead = p.lane ? p : tkOn(line, (p.i + 5) / line.n), hx = p.hx + ahead.hx, hz = p.hz + ahead.hz, d = tkFar(hx, hz) || 1;
-      var fast = Math.min(1, p.kmh / 330), behind = 8.2 + fast;
+      var fast = Math.min(1, p.kmh / 330), behind = 6.4 + 0.8 * fast;
       hx /= d; hz /= d;
-      return {eye: [p.x - hx * behind, y + 2.9 - 8 * p.slope, p.z - hz * behind], to: [p.x + hx * 9, y + 0.9 + 9 * p.slope, p.z + hz * 9], fov: 0.85 + 0.2 * fast, fog: 0.0009};
+      return {eye: [p.x - hx * behind, y + 2.05 - behind * p.slope, p.z - hz * behind], to: [p.x + hx * 9, y + 0.35 + 9 * p.slope, p.z + hz * 9], fov: 0.82 + 0.2 * fast, fog: 0.0007};
     }
     function fit() {
       var r = Math.min(window.devicePixelRatio || 1, 2), w = Math.max(1, Math.round(box.clientWidth * r)), h = Math.max(1, Math.round(box.clientHeight * r));
@@ -676,19 +651,22 @@ TRACK_JS = r"""
       } else {
         var half = Math.floor(size.w / 2), panes = follow === "both" ? [[A, 0, half], [R, half, size.w - half]] : [[follow === "real" ? R : A, 0, size.w]];
         panes.forEach(function (q) {
-          var cam = camera(q[0], view), r = [q[1], 0, q[2], size.h], m = paint(r, cam, cars);
+          var cam = camera(q[0], view, q[2] > 1.3 * size.h), r = [q[1], 0, q[2], size.h], m = paint(r, cam, cars);
           tags(m, r, cars.filter(function (c) { return c !== q[0] || view !== "chase"; }), cam, s);
         });
         if (follow === "both") { ctx.fillStyle = "#10141a"; ctx.fillRect(half - s, 0, 2 * s, size.h); }
         // the small map, on the side away from the other car
         if (!mini) {
-          var mw = Math.min(190 * s, size.w * 0.34), mx = follow === "mine" || size.w < 600 * s ? size.w - mw - 10 * s : 10 * s;
-          ctx.fillStyle = "rgba(14,17,22,0.72)"; ctx.fillRect(mx, size.h - 140 * s, mw, 130 * s);
-          drawMap(mx + 12 * s, size.h - 128 * s, mw - 24 * s, 106 * s, 3.6 * s, cars, false);
+          var mw = Math.min(190 * s, size.w * 0.34), mx = follow === "mine" || size.w < 600 * s ? size.w - mw - 14 * s : 14 * s;
+          ctx.fillStyle = "rgba(10,10,11,0.72)"; ctx.beginPath();
+            if (ctx.roundRect) ctx.roundRect(mx, size.h - 144 * s, mw, 130 * s, 10 * s); else ctx.rect(mx, size.h - 144 * s, mw, 130 * s);
+            ctx.fill();
+          drawMap(mx + 12 * s, size.h - 132 * s, mw - 24 * s, 106 * s, 3.6 * s, cars, false);
         }
       }
       bar.value = String(T);
       bar.setAttribute("aria-valuetext", "Lap " + a.row.lap + ", " + text);
+      stripNow();
     }
     function ask() { if (!queued) { queued = true; window.requestAnimationFrame(draw); } }
     function tick(now) {
@@ -741,9 +719,16 @@ TRACK_JS = r"""
         $("tk").hidden = false; jumps(); ask();
       },
       hide: function () { setPlaying(false); },
+      lap: function () { if (!run) return null; var w = tkWhere(run.mine, T); return w.row.lap - 1 + (w.done ? 1 : w.f); },      // laps done, with the part of this one
+      goTo: function (lap) {
+        var i = Math.max(0, Math.min(run.mine.rows.length - 1, Math.floor(lap - run.mine.rows[0].lap + 1)));
+        T = Math.min(end, tkWhen(run.mine, i, Math.max(0, Math.min(1, lap - run.mine.rows[i].lap + 1)))); ask();
+      },
       at: function (t) { setPlaying(false); T = Math.max(0, Math.min(end, t)); draw(); }
     };
   }
-  function tkChanged() { if (tk && lastRun) tk.show(lastRun); }
+  function tkChanged() { if (tk && lastRun) { tk.show(lastRun); drawStrip(); } }
   function tkHide() { if (tk) tk.hide(); }
 """
+
+TRACK_JS = _TRACK_JS.replace("/*CAR*/\n", CAR_JS.lstrip("\n"))

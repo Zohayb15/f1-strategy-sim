@@ -470,17 +470,17 @@ Self-check, shown at the bottom of the page: for a few drivers and strategies (t
 
 ### On track
 
-The page also shows the strategies as two cars on the race's real circuit, in 3D: orange is yours, blue is the real strategy, grey are the other cars. Play it at 1x to 60x, jump to a stop, drag through the race, and watch from behind the car, from the trackside, from above or on a map. Change a stop, a tyre or the track temperature and the cars change with it: the stop moves to its new lap, the sidewall ring and the read-outs (speed, lap, tyre and age, lap time, what the wear costs) follow the new tyres, and so does the gap. While it plays, it moves to a corner of the window when you scroll up to the controls.
+The page also shows the strategies as two cars on the race's real circuit, in 3D: orange is yours, blue is the real strategy, grey are the other cars. Play it at 1x to 60x, jump to a stop, drag through the race, and watch from behind the car, from its front, from the trackside, from above or on a map. Change a stop, a tyre or the track temperature and the cars change with it: the stop moves to its new lap, the sidewall ring and the read-outs (speed, lap, tyre and age, lap time, what the wear costs) follow the new tyres, and so does the gap. Under it, the race is a strip of laps coloured by tyre: drag a stop to move it, or click a lap to go there (the number boxes do the same from the keyboard). While it plays, it moves to a corner of the window when you scroll away from it.
 
 What is real and what is not:
 
 - The circuit's shape and hills, and where a lap is fast or slow, come from one real lap: the race's fastest clean one whose car positions OpenF1 has. The pit lane is the path of one real stop.
 - The cars move with the simulated laps of the page's result. A lap is the real lap stretched evenly to the simulated time, so worn tyres make the whole lap slower, not only the corners. The pit loss is spent in the pit lane, the start loss in getting away from the line.
 - The grey cars keep the gaps they really had to the real car. Nobody is held up in this view; "In traffic" covers that.
-- Both cars are drawn side by side on one line, so it is not a racing line for either. Track width, kerbs, barriers, trees and the cars' shape are decoration.
+- Both cars are drawn side by side on one line, so it is not a racing line for either. Track width, kerbs, barriers, trees, sky and the cars' shape and colours are decoration. The car is a generic open-wheel car made for this page, not any team's.
 - Some races have no positions in OpenF1 (Monte Carlo 2026), and some have no stop that shows the pit lane (Monaco 2024: stops are then drawn as a slow lap). The page says so.
 
-It needs a few small downloads of car positions the first time (`--no-track` leaves it out). It is drawn with WebGL and no libraries (`f1sim/web_track.py`); a browser without WebGL gets the map. The wet-race page does not have it.
+It needs a few small downloads of car positions the first time (`--no-track` leaves it out). It is drawn with WebGL and no libraries (`f1sim/web_track.py`, and `f1sim/web_car.py` for the car and the lighting); a browser without WebGL gets the map. The wet-race page does not have it.
 
 ## How it works
 
