@@ -7,10 +7,9 @@ The track view's models are built in Blender by the scripts in this folder and s
     blender --background --factory-startup --python tools/blender/world.py
 
 ## Space
-Metres. Right-handed: **x right, y up, z forward** (where a car's nose points). In Blender's own
-axes that is (x, z, y) of a right-handed z-up scene mirrored back, so export with
-`x = -bx, y = bz, z = by` for a model whose nose points to Blender's +Y, and check the winding
-(counter-clockwise seen from outside) and that text is not mirrored.
+Metres. Right-handed: **y up, z forward** (where a car's nose points), so **x is the car's left**.
+In Blender, model with the nose towards -Y (Blender's "front") and export `x = bx, y = bz, z = -by`:
+a plain rotation, so nothing is mirrored. Triangles are counter-clockwise seen from outside.
 
 - Car: origin on the ground, midway between the axles. Wheels are separate meshes, origin at the hub.
 - Props: origin on the ground at the middle of the module. A module's length runs along z, and its
@@ -75,8 +74,8 @@ Material (everything optional but `kind`; colours are sRGB 0..1):
 Car: LOD 0 about 60,000 triangles with its four wheels, LOD 1 about 9,000, LOD 2 about 1,000.
 
 ## Meshes the page looks for
-Car (`car.tkm`): `body`, `wheel_front`, `wheel_rear` (the right-hand side, outside to +x; the page
-mirrors them for the left). Anchors on `body`: `hub_fl`, `hub_fr`, `hub_rl`, `hub_rr`, `eye`
+Car (`car.tkm`): `body`, `wheel_front`, `wheel_rear` (the car's left side, outside to +x; the page
+turns them round for the right). Anchors on `body`: `hub_fl`, `hub_fr`, `hub_rl`, `hub_rr`, `eye`
 (the driver's eyes), `rain_light`, `tcam`.
 
 World (`world.tkm`); lengths are along z:
