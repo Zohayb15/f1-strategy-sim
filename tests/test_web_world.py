@@ -505,7 +505,8 @@ class Real(unittest.TestCase):
     def test_real_circuits(self):
         client = CacheOnly(cache_dir=ROOT / "data")
         found = 0
-        for place in ("Monaco", "Baku", "Jeddah", "Singapore", "Las Vegas", "Sakhir", "Lusail", "Yas Marina", "Suzuka"):
+        for place in ("Monaco", "Baku", "Jeddah", "Singapore", "Las Vegas", "Sakhir", "Lusail", "Yas Marina", "Suzuka",
+                      "Montreal", "Silverstone", "Sao Paulo"):
             with self.subTest(place=place):
                 try:
                     race = load_race(2024, place, client)
@@ -533,6 +534,11 @@ class Real(unittest.TestCase):
                 if any(m.get("water") for m in setting["marks"]) or setting.get("sea"):
                     self.assertGreaterEqual(o["shoreNear"], 2)  # and never over the road, its run-off or its wall
                 if setting["around"] == "country":
+                    # the stands, pit building and town clear of the road and its run-off, on the ground
+                    self.assertEqual((o["onRoad"], o["onLane"], o["inPit"], o["touching"]), (0, 0, 0, 0), o)
+                    self.assertEqual((o["floating"], o["buried"]), (0, 0), o)
+                    if setting["blocks"]:
+                        self.assertGreater(o["buildings"], 100)      # a town round it
                     continue
                 self.assertEqual((o["onRoad"], o["onLane"], o["inPit"], o["touching"]), (0, 0, 0, 0), o)
                 self.assertEqual((o["floating"], o["buried"], o["hidden"]), (0, 0, 0), o)

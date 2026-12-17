@@ -362,8 +362,9 @@ WORLD_JS = r"""
       for (k = 0; k < 2; k++) {
         var sg = k ? 1 : -1, kk = kerb[k][r], wd = wide[k][r], kw = TK_HALF + 1.45 * kk, from = kw + 0.15, cut = [[TK_HALF, 0, 0], [TK_HALF + 0.25 * kk, 0.025 * kk, 1], [TK_HALF + 1.2 * kk, 0.07 * kk, 1], [kw, 0.055 * kk, 1]];
         ACROSS.forEach(function (f) { cut.push([from + (Math.max(wd, from + 0.5) - from) * f, -0.015, 0]); });
-        // a road well above another one close by stands on a retaining wall, not on a cliff of grass
-        var foot = at(r, sg * wd, 0), ground0 = landAt(foot[0], foot[2]), wall = deck[r] ? 0 : above[r] * tkStep(2.5, 5, line.y[r] - ground0);
+        // a road well above another one close by stands on a retaining wall, not on a cliff of grass (but in a
+        // bowl of grass banks, setting.banks, on a bank)
+        var foot = at(r, sg * wd, 0), ground0 = landAt(foot[0], foot[2]), wall = deck[r] || setting && setting.banks ? 0 : above[r] * tkStep(2.5, 5, line.y[r] - ground0);
         var hs = [], ss = [];
         cut.forEach(function (c, at0) {
           var p = at(r, sg * c[0], line.y[r] + c[1]), lane = G.lane(p[0], p[2]), e = edge[k][r];
@@ -453,8 +454,16 @@ WORLD_JS = r"""
     // stands as a wall; and the land just ashore stays above the water.
     var shore = bodies.length ? new Uint8Array(W * H) : null, sx = shore && new Float64Array(W * H), sz = shore && new Float64Array(W * H);     // shore: 1 ashore, 2 on the quay, 3 in the water
     function size(i, j) { return Math.max(nx[Math.min(W - 1, i + 1)] - nx[i], nx[i] - nx[Math.max(0, i - 1)], nz[Math.min(H - 1, j + 1)] - nz[j], nz[j] - nz[Math.max(0, j - 1)]); }
+    // a park (setting.marks {"park": true}): garden earth under it, not the town's paving, in 4 m squares
+    var parked = {};
+    marks.items.forEach(function (m) {
+      if (!m.park) return;
+      for (var s = m.s0; s <= m.s1; s += 2) for (var off = m.off[0] - 3; off <= m.off[1] + 3; off += 2) {
+        var p = at(tkIndex(line, s), m.sg * off, 0); parked[Math.floor(p[0] / 4) + "," + Math.floor(p[2] / 4)] = 1;
+      }
+    });
     for (j = 0; j < H; j++) for (i = 0; i < W; i++) {
-      var px = nx[i], pz = nz[j], py = land[j * W + i], stone = 0;
+      var px = nx[i], pz = nz[j], py = land[j * W + i], stone = 0, earth = parked[Math.floor(px / 4) + "," + Math.floor(pz / 4)] || 0;
       if (shore) {
         var cs = size(i, j), wq = water(px, pz), o1 = j * W + i;
         shore[o1] = 1;
@@ -463,7 +472,7 @@ WORLD_JS = r"""
         else if (wq.d < 2.6 * cs) py = Math.max(py, wq.level + 1);
         sx[o1] = px; sz[o1] = pz;
       }
-      corner([px, py, pz], [99, 0, 99, 0, 0, 0, stone, 0, 0, 0]);
+      corner([px, py, pz], [99, 0, 99, 0, stone ? 0 : earth, 0, stone, 0, 0, 0]);
     }
     for (var bj = 0; bj < H - 1; bj += 14) for (var bi = 0; bi < W - 1; bi += 14) {
       mark = index.length;
@@ -814,6 +823,9 @@ WORLD_JS = r"""
       return Math.min(far, line.length - far) > 90 && Math.abs(line.y[q] - line.y[r]) > 2.5;
     }
     // Barriers on both sides: pieces of exactly 4 m from one point of the edge to the next.
+    function walledAt(s) {               // a stretch walled in on both sides ("wallsAt": [[from, to], ...] shares of the lap)
+      return (setting && setting.wallsAt || []).some(function (w) { var f = s / line.length; return f >= w[0] && f <= w[1]; });
+    }
     function barriers() {
       for (var k = 0; k < 2; k++) {
         var sg = k ? 1 : -1, path = [], i;
@@ -839,7 +851,7 @@ WORLD_JS = r"""
           // (in the streets a wall runs wherever the road has an edge, but where the pit lane meets it)
           if (ground.edge[k][r] > TK_HALF + (city ? 0.5 : ground.twin[r] ? 0.9 : 1.2) && Math.abs(y1 - y0) < 0.3 * len && (crossing || clear(mx, mz, TK_HALF + (city ? 0.4 : 1), city ? 6.5 : 12))) {
             // (in the streets it is all walls and fences: their cameras stand higher)
-            var h = Math.atan2(q[0] - p[0], q[2] - p[2]), wall = city || (noise(s, k + 1) > 0.52 || s < 400 || s > line.length - 500) && !filmed(mx, mz);
+            var h = Math.atan2(q[0] - p[0], q[2] - p[2]), wall = city || (noise(s, k + 1) > 0.52 || s < 400 || s > line.length - 500 || walledAt(line.s[r])) && !filmed(mx, mz);
             if (wall && shoreAt(k, r)) wall = false;          // by the water a low rail, so the water is seen over it
             if (!k) h += Math.PI;
             // a little over 4 m long, so that the posts and walls of two pieces meet with no sky between them
@@ -869,16 +881,24 @@ WORLD_JS = r"""
     }
     // Woods: where a slow noise is high, clumps of trees of one sort with bushes under them, clearings
     // between; out in the open a few small groups. All of it well back from the barriers.
+    // Woods and groups of trees ("woods": metres from the road's middle where they may start, nearer than the
+    // usual 35 but never on the run-off; "trees": the share of them that grow, 0..1). Round a town ("blocks": how
+    // many, 0..2), blocks of flats and offices stand first, all round beyond the trees; a "skyline" far off.
     function trees() {
-      var kinds = ["tree_a", "tree_b", "tree_c", "tree_d", "tree_e", "tree_f"];
+      var st = setting || {}, kinds = ["tree_a", "tree_b", "tree_c", "tree_d", "tree_e", "tree_f"], near = st.woods || 0, share = st.trees == null ? 1 : st.trees;
+      if (st.blocks) town(st.blocks);
+      if (st.skyline) skyline(st.skyline);
       function tree(kind, x, z, size) {
-        if (!clear(x, z, 35 + 3 * rnd(), 34) || inSight(x, z, 5) || blocksView(foot(x, z, 0, 10 * size, 5 * size, 5 * size), ground.height(x, z), 16 * size)) return;
+        if (!clear(x, z, near ? near : 35 + 3 * rnd(), 34) || inSight(x, z, 5) || blocksView(foot(x, z, 0, 10 * size, 5 * size, 5 * size), ground.height(x, z), 16 * size)) return;
+        if (near) { var q = ground.near(x, z); if (q.d < ground.edge[q.side > 0 ? 1 : 0][q.i] + 3 + 5 * size) return; }
+        if (st.blocks && !roomFor(foot(x, z, 0, 6 * size, 3 * size, 3 * size), 0.5)) return;
         var tone = 0.82 + 0.3 * rnd(), mesh = kinds[kind];
         if (palms && rnd() < palms) { mesh = ["palm_a", "palm_b", "palm_c"][Math.floor(rnd() * 3)]; size = 0.6 + 0.5 * size; }      // (Miami)
         put(mesh, x, z, rnd() * 6.28, {scale: size, tint: [tone, tone * (0.94 + 0.1 * rnd()), tone * 0.92]}).y -= 0.15;
       }
       for (var t = 0; t < 12000 && out.length < 12000 + extra; t++) {
-        var i = Math.floor(rnd() * n), side = rnd() < 0.5 ? -1 : 1, away = 32 + 200 * Math.pow(rnd(), 2.2), p = ground.at(i, side * away, 0);
+        var i = Math.floor(rnd() * n), side = rnd() < 0.5 ? -1 : 1, away = (near ? near - 3 : 32) + 200 * Math.pow(rnd(), 2.2), p = ground.at(i, side * away, 0);
+        if (share < 1 && rnd() > share) continue;
         var wood = tkNoise(p[0] / 95, p[2] / 95) * 0.7 + tkNoise(p[0] / 31, p[2] / 31) * 0.3, pick = tkNoise(p[0] / 140 + 50, p[2] / 140);
         // (where palms grow there are no deep woods, only groups)
         var kind = Math.min(5, Math.floor((pick * 0.75 + rnd() * 0.32) * 6)), open = wood < 0.4 + 0.08 * rnd() + 0.3 * palms;
@@ -904,14 +924,15 @@ WORLD_JS = r"""
     }
     function stands() {
       var mid = ground.at(0, 20, 0), pitRight = ground.lane(mid[0], mid[2]).d < 20, side = pitRight ? -1 : 1;
-      stand(index(30), side, 9, "stand_a");
+      var big = setting && setting.stands || 1;      // ("stands": 2 for twice as many, and longer)
+      stand(index(30), side, 9 * big, "stand_a");
       var corners = [], i;
       for (i = 0; i < n; i++) if (Math.abs(bend[i]) > 1 / 120 && Math.abs(bend[i]) >= Math.max(Math.abs(bend[(i + 1) % n]), Math.abs(bend[(i + n - 1) % n]))) corners.push(i);
       corners.sort(function (a, b) { return Math.abs(bend[b]) - Math.abs(bend[a]); });
       var done = [];
       corners.forEach(function (c) {
-        if (done.length > 5 || done.some(function (o) { return Math.abs(line.s[o] - line.s[c]) < 350; })) return;
-        done.push(c); stand(c, bend[c] > 0 ? -1 : 1, 3 + done.length % 3, done.length % 2 ? "stand_b" : "stand_a");
+        if (done.length > 6 * big - 1 || done.some(function (o) { return Math.abs(line.s[o] - line.s[c]) < 350 / big; })) return;
+        done.push(c); stand(c, bend[c] > 0 ? -1 : 1, (3 + done.length % 3) * big, done.length % 2 ? "stand_b" : "stand_a");
         if (done.length % 2) screens.push([c, bend[c] > 0 ? -1 : 1]);
       });
     }
@@ -1316,14 +1337,29 @@ WORLD_JS = r"""
         }
       }
     }
-    // A few towers far off, close together, as a town's centre seen across open ground; not in the sea.
+    // A town round a country circuit: blocks in groups all round, 90 to 400 m out, lower near the road
+    function town(much) {
+      var groups = 0, many = Math.round(line.length / 120 * much), kinds = ["flat_a", "flat_c", "low_a", "flat_b", "flat_a", "glass_b", "low_b"];
+      for (var t = 0; t < 60 * many && groups < many; t++) {
+        var i = Math.floor(rnd() * n), k = rnd() < 0.5 ? 0 : 1, sg = k ? 1 : -1, away = ground.edge[k][i] + 90 + 310 * rnd(), h = heading(i) + (k ? 0 : Math.PI), placed = 0;
+        for (var c = 0; c < 2 + Math.floor(rnd() * 4); c++) {
+          var kind = kinds[Math.floor(rnd() * (away < 200 ? 4 : kinds.length))], p = ground.at(i, sg * (away + 30 * (c % 2)), 0), along = (Math.floor(c / 2) - 0.5) * 34;
+          if (wet && wet(p[0], p[2])) continue;
+          if (building(kind, p[0] + Math.sin(h) * along, p[2] + Math.cos(h) * along, h, 60, {tint: tint(kind), scale: [1, 0.8 + 0.5 * rnd(), 1]})) placed++;
+        }
+        if (placed) groups++;
+      }
+    }
+    // A few towers far off, close together, as a town's centre seen across open ground; not in the sea
+    // ("skylineAt": the way to it, in degrees, from +x towards +z).
     function skyline(count) {
       var mx = 0, mz = 0, R = 0, i, placed = 0, kinds = setting.glow === "white" ? ["glass_a", "glass_c"] : ["glass_b", "flat_b"];     // (cool or warm glass)
       if (!count) return;
       for (i = 0; i < n; i++) { mx += line.x[i] / n; mz += line.z[i] / n; }
       for (i = 0; i < n; i++) R = Math.max(R, tkFar(line.x[i] - mx, line.z[i] - mz));
       var toward = 6.283 * rnd();
-      if (wet && wet(mx + Math.cos(toward) * (R + 500), mz + Math.sin(toward) * (R + 500))) toward += Math.PI;
+      if (setting.skylineAt != null) toward = setting.skylineAt * Math.PI / 180;
+      if (setting.skylineAt == null && wet && wet(mx + Math.cos(toward) * (R + 500), mz + Math.sin(toward) * (R + 500))) toward += Math.PI;
       for (var t = 0; t < count * 25 && placed < count; t++) {
         var a = toward + 0.6 * (rnd() - 0.5), d = R + 350 + 300 * rnd(), x = mx + Math.cos(a) * d, z = mz + Math.sin(a) * d, kind = kinds[Math.floor(rnd() * kinds.length)];
         if (wet && wet(x, z)) continue;
