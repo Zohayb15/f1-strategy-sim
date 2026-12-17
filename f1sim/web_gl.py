@@ -793,6 +793,8 @@ _GL_JS = r"""
     var hour = tkHour(setting), SUN = hour.key;
 
     // ---- programs: started first, so the browser can build them while the rest loads
+    // (WebGL2 promises only 16 units: the light map shares 14 with depth, which only the last step reads,
+    // after the scene is drawn; every picture binds the light map again before its scene)
     var UNITS = {env: 0, irr: 1, shade0: 2, shade1: 3, noise: 4, albedo: 5, normals: 6, orm: 7, mask: 8, decals: 9, ground: 10, groundN: 11, skyMap: 12, scene: 13, depth: 14, glow: 15, lightMap: 14};
     function program(v, f, flags) {
       var p = gl.createProgram(), top = (flags || []).map(function (d) { return "#define " + d + "\n"; }).join("");
