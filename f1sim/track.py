@@ -42,6 +42,8 @@ MERGED = 3.0           # metres: the lane's path ends where it is this near to t
 HOP = 5.0              # metres sideways between two positions: a jump of the signal, not driving
 HOP_TIME = 2.5         # seconds of such positions that are left out before the lane's path ends
 BOX_TIME = 2.0         # seconds to brake from the pit limit into the box, or to get back to it
+APART = 16.2           # metres between two stretches side by side: two drawn roads and a wall fit
+LEVEL = 3.0            # metres of height between them: more is a bridge, and they may cross
 AHEAD = 9.0            # metres ahead of the pit limit: driving faster than it
 
 
@@ -180,6 +182,43 @@ def _beside(track: list, p) -> tuple[float, float]:
         if d < best[0]:
             best, side = (d, i + u), 1.0 if dx * (p[1] - a[1]) - dy * (p[0] - a[0]) >= 0 else -1.0
     return side * best[0], best[1]
+
+
+def _apart(pts: list) -> list:
+    """The lap with stretches that run side by side moved at least ``APART`` from each other.
+
+    The lap is the line that a car drove, so where two parts of a street circuit share an
+    avenue (Baku) it can run within 9 m of itself, and the roads drawn around it would
+    overlap. Each of the two gives way by half of what is missing, eased in and out. The
+    last point stays the first one again. A lap without such a place comes back as it is."""
+    n, ring = len(pts) - 1, [list(p) for p in pts[:-1]]
+    beside = [[j for j, q in enumerate(ring) if min((i - j) % n, (j - i) % n) >= 25
+               and abs(q[2] - p[2]) <= LEVEL and math.hypot(q[0] - p[0], q[1] - p[1]) < 3 * APART]
+              for i, p in enumerate(ring)]
+    for turn in range(60):
+        push = [(0.0, 0.0)] * n
+        for i, p in enumerate(ring):
+            best = None
+            for j in beside[i]:
+                a, b = ring[j], ring[(j + 1) % n]
+                dx, dy = b[0] - a[0], b[1] - a[1]
+                u = max(0.0, min(1.0, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / max(dx * dx + dy * dy, 1e-9)))
+                x, y = p[0] - a[0] - u * dx, p[1] - a[1] - u * dy
+                if best is None or math.hypot(x, y) < best[0]:
+                    best = (math.hypot(x, y), x, y)
+            if best and 1e-6 < best[0] < APART:
+                part = 0.5 * (APART + 0.1 - best[0]) / best[0]
+                push[i] = (best[1] * part, best[2] * part)
+        if not any(x or y for x, y in push):
+            if turn == 0:
+                return pts
+            break
+        for i in range(n):              # eased over 9 points, and never less than the point's own share
+            near = [push[(i + k) % n] for k in range(-4, 5)]
+            for c in range(2):
+                soft = sum(q[c] * (5 - abs(k - 4)) for k, q in enumerate(near)) / 25
+                ring[i][c] += max(soft, push[i][c], key=abs) if soft * push[i][c] >= 0 else push[i][c]
+    return ring + [list(ring[0])]
 
 
 def _pit_stop_candidates(race: Race) -> list[tuple[int, int, datetime]]:
@@ -381,6 +420,7 @@ def build_track(race: Race, client: OpenF1Client | None = None, tries: int = 3) 
             reason = reason or error
     else:
         raise reason
+    pts = _apart(pts)
     pit = None
     for driver, _, line in _pit_stop_candidates(race)[:tries]:
         pit = _pit_trace(race, client, pts, driver, line)

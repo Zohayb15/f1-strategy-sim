@@ -66,6 +66,22 @@ WORLD_JS = r"""
   // the road, braking, kerb, and paint (6). The shader draws from those, so where the pit lane
   // runs over the road or the grass they are one surface.
   // kmh: the real lap's speed at each point of the line.
+  // The places (metres along it) where the line crosses itself.
+  function tkCrossings(line) {
+    var n = line.n, out = [];
+    for (var i = 0; i < n; i++) {
+      var i1 = (i + 1) % n, ax = line.x[i], az = line.z[i], bx = line.x[i1] - ax, bz = line.z[i1] - az, long = Math.abs(bx) + Math.abs(bz);
+      for (var j = i + 2; j < n; j++) {
+        var cx = line.x[j] - ax, cz = line.z[j] - az;
+        if (Math.abs(cx) + Math.abs(cz) > 2 * long + 60) continue;
+        var j1 = (j + 1) % n, dx = line.x[j1] - line.x[j], dz = line.z[j1] - line.z[j], det = bx * dz - bz * dx;
+        if (j1 === i || Math.abs(det) < 1e-9) continue;
+        var u = (cx * dz - cz * dx) / det, v = (cx * bz - cz * bx) / det;
+        if (u >= 0 && u < 1 && v >= 0 && v < 1) out.push(line.s[i], line.s[j]);
+      }
+    }
+    return out;
+  }
   var TK_CORNER = 16;
   function tkGround(line, lanes, bend, kmh, plan) {
     var n = line.n, i, j, k, s, G = {line: line, lanes: lanes, bend: bend};
@@ -95,17 +111,20 @@ WORLD_JS = r"""
     G.at = at;
 
     // ---- how wide the verge is, where the gravel is, where the kerbs are
-    var wide = [[], []], edge = [[], []], soft = [[], []], hard = [[], []], kerb = [[], []], deck = [], brake = [];
+    var wide = [[], []], edge = [[], []], soft = [[], []], hard = [[], []], kerb = [[], []], deck = [], brake = [], above = [], twin = [];
+    var crossed = tkCrossings(line);     // where the road goes over or under itself
     for (i = 0; i < n; i += 4) {
-      var close = 1e9;                   // the nearest other stretch of track
+      var close = 1e9, up = 0, level = false;           // the nearest other stretch of track; how far this one is above any close by
       for (j = 0; j < n; j += 4) {
         var ds = Math.abs(line.s[j] - line.s[i]);
         if (Math.min(ds, line.length - ds) < 90) continue;
-        close = Math.min(close, Math.pow(line.x[j] - line.x[i], 2) + Math.pow(line.z[j] - line.z[i], 2));
+        var dq = Math.pow(line.x[j] - line.x[i], 2) + Math.pow(line.z[j] - line.z[i], 2);
+        if (dq < close) { close = dq; level = Math.abs(line.y[i] - line.y[j]) < 3; } if (dq < 5600) up = Math.max(up, line.y[i] - line.y[j]);
       }
       close = Math.sqrt(close);
+      var bridge = close < 22 && crossed.some(function (s0) { var f = Math.abs(line.s[i] - s0); return Math.min(f, line.length - f) < 90; });
       var w = Math.max(TK_HALF + 2, Math.min(32, 0.45 * close)), inner = Math.max(TK_HALF + 1.5, Math.min(w, 0.8 / Math.max(Math.abs(bend[i]), 1e-6)));
-      for (k = i; k < Math.min(n, i + 4); k++) { deck[k] = close < 22; wide[0][k] = bend[i] < 0 ? inner : w; wide[1][k] = bend[i] > 0 ? inner : w; }
+      for (k = i; k < Math.min(n, i + 4); k++) { deck[k] = bridge; twin[k] = level && close < 22; above[k] = tkStep(4, 8, up); wide[0][k] = bend[i] < 0 ? inner : w; wide[1][k] = bend[i] > 0 ? inner : w; }
     }
     for (i = 0; i < n; i++) {            // braking: how fast the speed drops over the next 30 m or so
       var ahead = kmh[(i + 8) % n], here = kmh[i];
@@ -128,6 +147,8 @@ WORLD_JS = r"""
       soft[k] = tkSmooth(soft[k], n, 6, true); hard[k] = tkSmooth(hard[k], n, 6, true);
       edge[k] = tkSmooth(edge[k], n, 10, true).map(function (e, i) { return Math.min(e, wide[k][i] - 0.8); });
     }
+    above = tkSmooth(above, n, 6, true);
+    G.twin = twin;                       // another road at the same height right beside it: only a wall fits between
     G.edge = edge; G.wide = wide; G.deck = deck; G.brake = brake; G.kerb = kerb; G.soft = soft; G.hard = hard;
 
     // ---- the land: a net that is fine near the track and coarse far away
@@ -144,7 +165,8 @@ WORLD_JS = r"""
       for (k = 0; k < n + 8; k += 4) {
         q2 = Math.pow(line.x[k % n] - gx, 2) + Math.pow(line.z[k % n] - gz, 2); wgt = 1 / (q2 * q2 + 1);
         sum += wgt * line.y[k % n]; wt += wgt;
-        if (q1 <= q2 && q1 <= q0 && q1 < 3000) low = Math.min(low, line.y[(k - 4) % n]);       // each stretch of track that passes close by
+        // each stretch of track that passes close by: no higher than it, then no steeper than a bank
+        if (q1 <= q2 && q1 <= q0 && q1 < 6400) low = Math.min(low, line.y[(k - 4) % n] + 1.3 * Math.max(0, Math.sqrt(q1) - 33));
         q0 = q1; q1 = q2;
       }
       var d = Math.min(300, toLine(gx, gz).d), l = G.lane(gx, gz), roll = tkNoise(gx / 260, gz / 260) + 0.5 * tkNoise(gx / 110 + 9, gz / 110) - 0.62;
@@ -162,18 +184,20 @@ WORLD_JS = r"""
     function corner(p, look) { verts.push(p[0], p[1], p[2], 0, 1, 0, look[0], look[1], look[2], look[3], look[4], look[5], look[6], look[7], look[8], look[9]); return verts.length / TK_CORNER - 1; }
     function chunk(from, over) { if (index.length > from) chunks.push({first: from, count: index.length - from, deck: !!over}); }     // over: part of it is a bridge
     // across one side of the road: [side, height above the road, is kerb]
-    var ACROSS = [0, 0.1, 0.22, 0.36, 0.5, 0.64, 0.8, 1], SKIRT = 4 + ACROSS.length, heights = [[], []], sides = [[], []];
+    var ACROSS = [0, 0.1, 0.22, 0.36, 0.5, 0.64, 0.8, 1], SKIRT = 5 + ACROSS.length, heights = [[], []], sides = [[], []], tall = [];
     var ring = 2 * (SKIRT + 1), rows = [];
     for (i = 0; i <= n; i++) {
       var r = i % n, along = i === n ? line.length : line.s[r], row = [];
       for (k = 0; k < 2; k++) {
         var sg = k ? 1 : -1, kk = kerb[k][r], wd = wide[k][r], kw = TK_HALF + 1.45 * kk, from = kw + 0.15, cut = [[TK_HALF, 0, 0], [TK_HALF + 0.25 * kk, 0.025 * kk, 1], [TK_HALF + 1.2 * kk, 0.07 * kk, 1], [kw, 0.055 * kk, 1]];
         ACROSS.forEach(function (f) { cut.push([from + (Math.max(wd, from + 0.5) - from) * f, -0.015, 0]); });
+        // a road well above another one close by stands on a retaining wall, not on a cliff of grass
+        var foot = at(r, sg * wd, 0), ground0 = landAt(foot[0], foot[2]), wall = deck[r] ? 0 : above[r] * tkStep(2.5, 5, line.y[r] - ground0);
         var hs = [], ss = [];
         cut.forEach(function (c, at0) {
           var p = at(r, sg * c[0], line.y[r] + c[1]), lane = G.lane(p[0], p[2]), e = edge[k][r];
           if (at0 > 3) {
-            if (!deck[r]) p[1] += (landAt(p[0], p[2]) - 0.5 - p[1]) * tkStep(e + 1.2, Math.max(wd, e + 1.3), c[0]);
+            if (!deck[r]) p[1] += (landAt(p[0], p[2]) - 0.5 - p[1]) * tkStep(e + 1.2, Math.max(wd, e + 1.3), c[0]) * (1 - wall);
             if (lane.i >= 0) p[1] += (lane.y - 0.035 - p[1]) * (1 - tkStep(7, 13, lane.d));
           }
           hs.push(p[1] - line.y[r]); ss.push(c[0]);
@@ -181,8 +205,10 @@ WORLD_JS = r"""
           row.push(corner(p, [sg * c[0], along, lane.side, lane.s, soft[k][r] * run, hard[k][r] * run, 0, brake[r], c[2] && kk > 0.02 ? kk : 0, 0]));
         });
         heights[k].push(hs); sides[k].push(ss);
-        var q = at(r, sg * wd, line.y[r] + hs[hs.length - 1] - (deck[r] ? 1.7 : 1.2));       // a skirt down, or the side of the bridge
-        row.push(corner(q, [99, along, 99, 0, 0, 0, deck[r] ? 1 : 0, 0, 0, 0]));
+        // a skirt down, or the side of the bridge, or the retaining wall
+        var top = at(r, sg * wd, line.y[r] + hs[hs.length - 1]), q = top.slice(), face = [99, along, 99, 0, 0, 0, deck[r] ? 1 : tkStep(0.02, 0.2, wall), 0, 0, 0];
+        q[1] -= deck[r] ? 1.7 : Math.max(1.2, wall > 0.02 ? top[1] - ground0 + 1 : 0); if (wall > 0.02) tall[r] = true;
+        row.push(corner(top, face), corner(q, face));
       }
       rows.push(row);
     }
@@ -199,7 +225,7 @@ WORLD_JS = r"""
           v *= TK_CORNER; return corner(verts.slice(v, v + 3), verts.slice(v + 6, v + TK_CORNER)); });
         index.push(under[0], under[3], under[1], under[0], under[2], under[3]);
       }
-      over = over || deck[i];
+      over = over || deck[i] || tall[i];
       if (i % 24 === 23 || i === n - 1) { chunk(mark, over); mark = index.length; over = false; }
     }
     lanes.forEach(function (l) {          // the pit lane where it leaves the verge; on the road it lies just under it
@@ -273,6 +299,7 @@ WORLD_JS = r"""
       c.r = tkFar(tkFar(hi[0] - lo[0], hi[1] - lo[1]), hi[2] - lo[2]) / 2;
     });
     G.verts = verts; G.index = index; G.chunks = chunks;
+    G.land = landAt;                     // the land's alone, without the verges
     G.height = function (x, z) {         // the ground's height anywhere
       var q = G.near(x, z), k = q.side > 0 ? 1 : 0, a = Math.abs(q.side);
       if (q.d > 60 || a > wide[k][q.i]) return landAt(x, z);
@@ -465,11 +492,26 @@ WORLD_JS = r"""
     function index(s) { return Math.floor(tkBack(line, 0, -s) * n) % n; }
     function noise(s, seed) { return tkNoise(s / 260 + seed * 17.3, seed * 5.1); }
 
-    // The trackside cameras stand where f1sim.web_track puts them: no high fence in front of those.
-    var cams = [], count = Math.max(4, Math.round(line.length / 320));
-    for (var c = 0; c < count; c++) {
-      var cq = Math.floor(tkBack(line, 0, line.length * (1 - (c + 0.5) / count)) * n) % n, cs = bend[cq] > 0 ? -1 : 1;
-      cams.push([line.x[cq] - line.hz[cq] * cs * 14, line.z[cq] + line.hx[cq] * cs * 14]);
+    // The trackside cameras of f1sim.web_track: no high fence in front of them, and no tree, stand or
+    // screen between them and the stretch of road that each one films.
+    var cams = tkCams(line, bend).map(function (m) {
+      var sight = [m[0], m[2]], reach = 0;
+      for (var i = 0; i < n; i++) {
+        var d = Math.abs(m[3] - line.s[i] - 40) % line.length; d = Math.min(d, line.length - d);
+        if (d < line.cams.every / 2 + 15) { sight.push(line.x[i], line.z[i]); reach = Math.max(reach, tkFar(line.x[i] - m[0], line.z[i] - m[2])); }
+      }
+      sight.reach = reach; return sight;
+    });
+    function inSight(x, z, room) {       // is it within room metres of a line from a camera to its road?
+      return cams.some(function (m) {
+        var px = x - m[0], pz = z - m[1];
+        if (tkFar(px, pz) > m.reach + room) return false;
+        for (var i = 2; i < m.length; i += 2) {
+          var dx = m[i] - m[0], dz = m[i + 1] - m[1], u = Math.max(0, Math.min(1, (px * dx + pz * dz) / (dx * dx + dz * dz)));
+          if (tkFar(px - dx * u, pz - dz * u) < room) return true;
+        }
+        return false;
+      });
     }
     function filmed(x, z) { return cams.some(function (p) { return tkFar(p[0] - x, p[1] - z) < 40; }); }
 
@@ -496,7 +538,7 @@ WORLD_JS = r"""
           var y0 = over0 ? line.y[r] : ground.height(p[0], p[2]), y1 = over1 ? line.y[r] : ground.height(q[0], q[2]);
           s += 4;
           // (a piece that would still stand steeper than any road is left out)
-          if (ground.edge[k][r] > TK_HALF + 1.2 && Math.abs(y1 - y0) < 1.2 && (crossing || clear(mx, mz, TK_HALF + 1, 12))) {
+          if (ground.edge[k][r] > TK_HALF + (ground.twin[r] ? 0.9 : 1.2) && Math.abs(y1 - y0) < 1.2 && (crossing || clear(mx, mz, TK_HALF + 1, 12))) {
             var h = Math.atan2(q[0] - p[0], q[2] - p[2]), wall = (noise(s, k + 1) > 0.52 || s < 400 || s > line.length - 500) && !filmed(mx, mz);
             if (!k) h += Math.PI;
             // a little over 4 m long, so that the posts and walls of two pieces meet with no sky between them
@@ -521,7 +563,7 @@ WORLD_JS = r"""
       }
       screens.forEach(function (c) {
         var r = c[0], sg = -c[1], e = ground.edge[sg > 0 ? 1 : 0][r] + 11, p = ground.at(r, sg * e, 0);
-        if (clear(p[0], p[2], TK_HALF + 8, 24)) { put("screen", p[0], p[2], heading(r) + (sg > 0 ? 0 : Math.PI)); taken.push([p[0], p[2]]); }
+        if (clear(p[0], p[2], TK_HALF + 8, 24) && !inSight(p[0], p[2], 7)) { put("screen", p[0], p[2], heading(r) + (sg > 0 ? 0 : Math.PI)); taken.push([p[0], p[2]]); }
       });
     }
     // Woods: where a slow noise is high, clumps of trees of one sort with bushes under them, clearings
@@ -529,7 +571,7 @@ WORLD_JS = r"""
     function trees() {
       var kinds = ["tree_a", "tree_b", "tree_c", "tree_d", "tree_e", "tree_f"];
       function tree(kind, x, z, size) {
-        if (!clear(x, z, 35 + 3 * rnd(), 34)) return;
+        if (!clear(x, z, 35 + 3 * rnd(), 34) || inSight(x, z, 5)) return;
         var tone = 0.82 + 0.3 * rnd();
         put(kinds[kind], x, z, rnd() * 6.28, {scale: size, tint: [tone, tone * (0.94 + 0.1 * rnd()), tone * 0.92]}).y -= 0.15;
       }
@@ -553,7 +595,7 @@ WORLD_JS = r"""
       for (var c = 0; c < count; c++) {
         var r = index(line.s[i] + (c - (count - 1) / 2) * 20.4), e = ground.edge[k][r] + 9, p = ground.at(r, sg * e, 0), h = heading(r) + (k ? 0 : Math.PI);
         var ok = clear(p[0], p[2], e - 2, 26);
-        for (var m = -1; m <= 1; m += 2) { var f = ground.at(r, sg * (e + 12), 0); if (!clear(f[0] + m * 10 * line.hx[r], f[2] + m * 10 * line.hz[r], e, 26)) ok = false; }
+        for (var m = -1; m <= 1; m += 2) { var f = ground.at(r, sg * (e + 12), 0); if (!clear(f[0] + m * 10 * line.hx[r], f[2] + m * 10 * line.hz[r], e, 26) || inSight(p[0] + m * 6 * line.hx[r], p[2] + m * 6 * line.hz[r], 5)) ok = false; }
         if (ok) { put(mesh, p[0], p[2], h, {y: ground.at(r, 0, line.y[r])[1] - 0.6}); taken.push([p[0], p[2]]); }
       }
     }

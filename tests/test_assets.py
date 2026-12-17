@@ -147,6 +147,53 @@ for (let i = 0; i < G.verts.length; i += TK_CORNER) if (G.verts[i + 4] < -0.9 &&
 console.log(JSON.stringify(out));
 """
 
+# Two long straights side by side: 30 m above the other, as in Monaco, or level and close, as in Baku
+_BESIDE = r"""
+const D = {track: %s};
+%s
+function circuit(apart, high) {            // 900 m straights, half circles between them, the climb near the ends
+  const points = [], half = 450, r = apart / 2, end = Math.PI * r, all = 2 * (2 * half + end), N = 480;
+  for (let i = 0; i <= N; i++) {
+    const s = all * i / N, a = s < 900 ? 0 : s < 900 + end ? (s - 900) / r : s < 1800 + end ? Math.PI : Math.PI + (s - 1800 - end) / r;
+    const x = s < 900 ? s - half : s < 900 + end ? half + r * Math.sin(a) : s < 1800 + end ? half - (s - 900 - end) : -half + r * Math.sin(a);
+    const up = Math.max(0, Math.min(1, (x < 0 ? x + half : half - x) / 200));
+    points.push([x, r - r * Math.cos(a), high / 2 + (s < 900 + end / 2 || s > all - end / 2 ? -1 : 1) * high / 2 * up, 200]);
+  }
+  const line = tkLine(points, true, 4, 1, 6), bend = tkBend(line), G = tkGround(line, [], bend, line.x.map(() => 200));
+  return {line, G, things: tkDress(line, [], bend, G)};
+}
+const out = {}, mid = p => Math.abs(p) < 150;
+{ const {line, G} = circuit(34, 30), V = G.verts;
+  const low = line.y.map((y, i) => i).filter(i => mid(line.x[i]) && line.y[i] < 1), top = line.y.map((y, i) => i).filter(i => mid(line.x[i]) && line.y[i] > 29);
+  out.rows = [low.length, top.length];
+  out.over = Math.max(...low.map(i => Math.max(G.land(line.x[i], line.z[i]) - line.y[i], G.land(...[0, 2].map(k => G.at(i, 8, 0)[k])) - line.y[i])));
+  out.verge = Math.min(...top.flatMap(i => [-12, 12].map(side => { const p = G.at(i, side, 0); return G.height(p[0], p[2]) - line.y[i]; })));
+  out.foot = 99; out.top = 0; out.stone = 0; out.loose = 0;
+  for (let i = 0; i < V.length; i += TK_CORNER) if (V[i + 12] > 0.9 && mid(V[i])) {
+    out.stone++; out.foot = Math.min(out.foot, V[i + 1]); out.top = Math.max(out.top, V[i + 1]);
+    if (V[i + 1] < 25 && V[i + 1] > G.land(V[i], V[i + 2])) out.loose++;       // a foot that hangs in the air
+  } }
+{ const {line, G, things} = circuit(16.2, 0), between = things.filter(o => ["armco", "fence"].includes(o.mesh) && Math.abs(o.x) < 400);
+  const zs = [Math.min(...line.z), Math.max(...line.z)], inside = between.filter(o => o.z > zs[0] + 6.5 && o.z < zs[1] - 6.5);
+  out.wall = inside.length; out.onRoad = between.filter(o => Math.min(Math.abs(o.z - zs[0]), Math.abs(o.z - zs[1])) < 7).length; }
+// the trackside cameras: each piece of road has one that sees it, with no tree, stand or screen in between
+for (const [k, high] of [["seen", 30], ["level", 0]]) {
+  const {line, things} = circuit(34, high), cams = tkCams(line, tkBend(line)), big = things.filter(o => /^(tree|stand|screen)/.test(o.mesh));
+  let unseen = 0, hidden = 0;
+  line.s.forEach((s, i) => {
+    const near = m => { const d = Math.abs(m[3] - s - 40) %% line.length; return Math.min(d, line.length - d); };
+    const can = cams.filter(m => !m[4][i] && near(m) < 400).sort((a, b) => near(a) - near(b)), m = can[0];
+    if (!m) { unseen++; return; }
+    if (near(m) > line.cams.every / 2) return;
+    const dx = line.x[i] - m[0], dz = line.z[i] - m[2], L = dx * dx + dz * dz;
+    if (big.some(o => { const u = Math.max(0, Math.min(1, ((o.x - m[0]) * dx + (o.z - m[2]) * dz) / L)); return Math.hypot(o.x - m[0] - dx * u, o.z - m[2] - dz * u) < 4; })) hidden++;
+  });
+  out[k] = {unseen, hidden, cams: cams.length, big: big.length, dark: cams.filter(m => m[4].some(Boolean)).length};
+}
+out.crossed = [tkCrossings(circuit(34, 30).line).length];
+console.log(JSON.stringify(out));
+"""
+
 # The pit complex round the lane, and a crew through one stop: lane space for every part and person
 _PIT = r"""
 const D = {track: %s};
@@ -208,6 +255,26 @@ class World(unittest.TestCase):
         self.assertGreater(got["down"], 4)
         self.assertEqual(got["up"] + got["down"], got["near"])
         self.assertGreater(got["under"], 0)
+
+    def test_two_roads_side_by_side(self):
+        race = circle_race()
+        world = TRACK_JS[TRACK_JS.index("  // Where a car is"):TRACK_JS.index("  var TK_SHADERS")]
+        got = json.loads(run_node(_BESIDE % (json.dumps(build_track(race, FakeClient(race))), "var TK = D.track;\n" + world)))
+        self.assertGreater(min(got["rows"]), 30)
+        self.assertLess(got["over"], 0)                    # the hill does not cover the lower road
+        self.assertGreater(got["verge"], -0.5)             # the upper road's verge is level,
+        self.assertGreater(got["stone"], 100)              # on a wall from there
+        self.assertGreater(got["top"], 29)
+        self.assertLess(got["foot"], 0)                    # to the ground beside the lower road
+        self.assertEqual(got["loose"], 0)
+        self.assertEqual(got["crossed"], [0])
+        for view in (got["seen"], got["level"]):
+            self.assertEqual((view["unseen"], view["hidden"]), (0, 0), got)
+            self.assertGreater(view["big"], 20)
+        self.assertGreater(got["seen"]["dark"], 0)         # the wall does hide road from some cameras
+        self.assertEqual(got["level"]["dark"], 0)
+        self.assertGreater(got["wall"], 300)               # two level roads: a barrier between them all the way,
+        self.assertEqual(got["onRoad"], 0)                 # and none on either
 
     def test_pit_complex(self):
         race = circle_race()

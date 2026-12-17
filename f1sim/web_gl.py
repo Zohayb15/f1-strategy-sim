@@ -226,8 +226,9 @@ void layer(float id, float size, float w, vec3 tone, float rough, float bump) { 
 }
 float band(float x, float a, float b) { float e = max(fwidth(x), 0.004) * 0.75; return smoothstep(a - e, a + e, x) * (1.0 - smoothstep(b - e, b + e, x)); }
 void main() {
-  P = W.xz; PX = dFdx(P); PY = dFdy(P); far = distance(eye.xyz, W); fade = smoothstep(40.0, 300.0, far);
   vec3 E = normalize(eye.xyz - W), n = normalize(N);
+  bool wall = K.z > 0.01 && abs(n.y) < 0.5;        // the side of a bridge or a retaining wall: its picture runs along it and up
+  P = wall ? vec2(R.y, W.y) : W.xz; PX = dFdx(P); PY = dFdy(P); far = distance(eye.xyz, W); fade = smoothstep(40.0, 300.0, far);
   vec4 big = texture(noise, P / 97.0), mid = texture(noise, P / 11.3), fine = texture(noise, P / 1.9);
   float u = R.x, v = R.y, p = R.z, au = abs(u), ap = abs(p), rag = (mid.r - 0.5) * 0.5 + (fine.r - 0.5) * 0.35;
   // what is paved: the road, the pit lane (wider on the garages' side along them: pit = side, from, to,
@@ -293,6 +294,11 @@ void main() {
     a = mix(a, k, kerb); rough = mix(rough, 0.62, kerb); bump = mix(bump, vec3(0.0), kerb);
     float det = PX.x * PY.y - PX.y * PY.x, vx = dFdx(v), vy = dFdy(v); vec2 on = vec2(PY.y * vx - PX.y * vy, PX.x * vy - PY.x * vx) / (abs(det) < 1e-9 ? 1e-9 : det);
     n = normalize(n - kerb * tooth * vec3(on.x, 0.0, on.y) / max(length(on), 0.01) * (saw < 0.8 ? 0.12 : -0.5));
+  }
+  if (wall) {                            // cast panels 6 m by 3 m, rain marks down from the top
+    vec2 j = abs(fract(vec2(v / 6.0, W.y / 3.0)) - 0.5), w = fwidth(vec2(v / 6.0, W.y / 3.0));
+    a *= 1.0 - 0.45 * clamp(max(smoothstep(0.492 - w.x, 0.498, j.x) * 0.05 / max(w.x, 0.05), smoothstep(0.485 - w.y, 0.495, j.y) * 0.1 / max(w.y, 0.1)), 0.0, 1.0);
+    a *= 0.78 + 0.3 * texture(noise, vec2(v / 23.0, W.y / 160.0)).g + 0.1 * (texture(noise, vec2(v / 5.0, W.y / 60.0)).b - 0.5); bump = vec3(0.0);
   }
   bump *= 1.0 - smoothstep(25.0, 120.0, far);
   n = normalize(n + vec3(bump.x, 0.0, bump.z) * 0.8);

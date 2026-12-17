@@ -15,7 +15,7 @@ import unittest
 from datetime import datetime, timedelta
 
 from f1sim.data import OpenF1Error
-from f1sim.track import build_track, reference_laps
+from f1sim.track import APART, _apart, build_track, reference_laps
 from f1sim.tyres import fit_tyre_model
 from f1sim.web import build_page_data, render_page
 from f1sim.web_track import TRACK_JS, track_section
@@ -174,6 +174,25 @@ class BuildTrack(unittest.TestCase):
             self.assertEqual(speed, 200)
         self.assertAlmostEqual(min(p[2] for p in t["lap"]), 0, delta=0.1)
         self.assertAlmostEqual(max(p[2] for p in t["lap"]), 20, delta=0.5)
+
+    def test_roads_side_by_side_are_moved_apart(self):
+        """Two parts of an avenue 9 m apart are drawn with room for a wall; nothing else moves."""
+        def lap(gap, high=0.0):
+            out = []                                    # two 600 m straights that close in on each other in the middle
+            for i in range(121):
+                x, side = (i * 10 - 300, -1) if i <= 60 else (300 - (i - 60) * 10, 1)
+                near = max(0.0, 1 - max(0.0, abs(x) - 100) / 100)
+                out.append([float(x), side * (gap / 2 + 40 * (1 - near) ** 2 * (3 - 2 * (1 - near))), high if side > 0 else 0.0])
+            return out + [list(out[0])]
+        pts = lap(9)
+        moved = _apart(pts)
+        middle = [p for p in moved if abs(p[0]) < 90]
+        self.assertGreaterEqual(min(p[1] for p in middle if p[1] > 0) - max(p[1] for p in middle if p[1] < 0), APART - 0.05)
+        self.assertLess(max(math.dist(a[:2], b[:2]) for a, b in zip(pts, moved)), (APART - 9) / 2 + 0.6)
+        self.assertEqual(moved[0], moved[-1])
+        self.assertEqual([p[2] for p in pts], [p[2] for p in moved])
+        for same in (lap(20), lap(9, high=8.0)):        # room enough; one above the other
+            self.assertIs(_apart(same), same)
 
     def test_pit_lane(self):
         pit = self.track["pit"]

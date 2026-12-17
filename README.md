@@ -179,7 +179,15 @@ Weather what-if, your setting: track +10 C vs the real race (which ran 43.5-51.7
 python -m f1sim.web 2024 Monza --html monza.html
 ```
 
-**Run the tests** (512, offline; the ones that run the pages' JavaScript are skipped without `node`):
+**Every race of a season in one page**: `all` instead of a place makes one file with a race menu at the top.
+
+```bash
+python -m f1sim.web 2024 all --html 2024.html
+```
+
+For 2024 that is 21 of the 24 races in under 6 MB. Montréal, Silverstone and São Paulo were wet and this page simulates dry tyres only, so they are greyed out in the menu, with the reason under "About this page" (`f1sim.wet` has its own page for a wet race). Choosing a race loads the page again on it, which takes a few seconds, and keeps the view you had; a link such as `2024.html#race=suzuka` opens on that race. The first run downloads the races that are not cached yet, so give it some minutes; after that it takes about two.
+
+**Run the tests** (567, offline; the ones that run the pages' JavaScript are skipped without `node`):
 
 ```bash
 python -m unittest
@@ -480,6 +488,7 @@ What is real and what is not:
 - Both cars are drawn side by side on one line, so it is not a racing line for either. Track width, kerbs, barriers, trees, sky and the cars' shape are decoration. The car is a generic open-wheel car made for this page, not any team's. So is everything beside the track and round the pit lane: grandstands and crowds, big screens, bridges, floodlights, marshal posts, race control, the garages and their order, the crews, the pit wall and its stands, and the boards, whose advertisers' names are invented. Only the pit lane's path and the place where the car stops come from the real stop.
 - Numbers, codes and teams come from the race data. The paint is this project's own likeness of each team's colours that season; a team it does not know gets the data's colour.
 - Some races have no positions in OpenF1 (Monte Carlo 2026), and some have no stop that shows the pit lane (Monaco 2024: stops are then drawn as a slow lap). The page says so.
+- Where a street circuit runs beside itself, the drawing makes room: Baku's two lanes of one avenue are moved up to 4 m apart so that a barrier fits between them, and where one road is high above the other (Monaco) the upper one stands on a concrete wall. No circuit has its real surroundings: Monaco, Baku, Jeddah, Singapore and Las Vegas have grass and trees here, not a city, and every race is in daylight.
 
 It needs a few small downloads of car positions the first time (`--no-track` leaves it out). It is drawn with WebGL2 and no libraries: `f1sim/web_track.py` moves the cars, `f1sim/web_world.py` makes the ground and places the scenery, `f1sim/web_gl.py` is the renderer, `f1sim/web_livery.py` has the team colours and numbers. The models and pictures in `f1sim/assets` were made for this project in Blender by the scripts in `tools/blender` (rebuild them with `blender --background --factory-startup --python tools/blender/car.py`, and the same with `world.py`; the file format is in [tools/blender/FORMAT.md](tools/blender/FORMAT.md)), and `f1sim/assets.py` packs them into the page, which stays one offline file (under 8 MB). The page works at once and shows the map until they are unpacked, a second or two later. A browser without WebGL2 keeps the map. If pictures come too slowly while it plays, the view steps down by itself (resolution, then glow and blur, simpler shadows, far shadows) and keeps that step for the next play; when pictures hold the screen's own pace again it steps back up, and a new visit starts one step finer than the last. A paused picture is always drawn in full. The wet-race page does not have it.
 
@@ -566,6 +575,7 @@ f1-strategy-sim/
 │   ├── traffic.py   # dirty air, passing, your car in the real field
 │   ├── wet.py       # wet races: conditions, switch laps
 │   ├── web.py       # browser page
+│   ├── web_season.py  # every race of a season in one page
 │   ├── web_traffic.py  # the browser page's traffic view
 │   ├── track.py     # the circuit from car positions
 │   ├── web_track.py # the browser page's track view

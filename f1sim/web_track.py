@@ -690,6 +690,7 @@ _TRACK_JS = r"""
     var q = out(s), dq = out(s + 0.5) - out(s - 0.5), turn = p.k + out(s + 1) - 2 * q + out(s - 1), hx = p.hx, hz = p.hz, d = tkFar(1, dq);
     p.x -= hz * q; p.z += hx * q; p.hx = (hx - hz * dq) / d; p.hz = (hz + hx * dq) / d;
     p.lane = m.lane && p.away > 0.5; p.away = p.away || 0; p.route = m.lane ? s : null; p.s = m.lane ? p.away < 1 ? tkNear(w.line, p.x, p.z).s : null : p.s;
+    p.place = p.s === null ? tkRouteTrack(l, s) : p.s;        // metres round the lap, in the lane too
     p.arrive = m.arrive; p.leave = m.leave; p.v = m.v; p.kmh = m.v * 3.6; p.spin = s / 0.36 % 6.283185;
     var lean = turn * m.v * m.v / 9.81 * 0.009 / 0.035, pull = (m.a || 0) / 9.81, road = p.slope;
     p.roll = -0.035 * lean / Math.sqrt(1 + lean * lean);
@@ -755,6 +756,47 @@ _TRACK_JS = r"""
       if (gap < 16) car.s += side * Math.max(0, 8 - gap / 2) * hold(car.s) * by(car.s, box) * hold(m.s) * Math.max(going, by(m.s, l.box));
     });
   }
+  // The trackside cameras, about one every 320 m on the outside of the bend: [x, y, z, metres round the lap,
+  // the points of the line that it cannot see because a higher road and its wall are in between]. One more
+  // close to the road for a stretch that none of them sees.
+  function tkCams(line, bend) {
+    if (line.cams) return line.cams;
+    var cams = line.cams = [], count = Math.max(4, Math.round(line.length / 320)), n = line.n;
+    function add(q, out) { var sd = bend[q] > 0 ? -1 : 1, m = [line.x[q] - line.hz[q] * sd * out, line.y[q] + 4.5, line.z[q] + line.hx[q] * sd * out, line.s[q], []]; look(m); cams.push(m); }
+    cams.around = line.length;
+    cams.at = function (s) { return Math.floor(tkBack(line, 0, -s) * n) % n; };       // the line's point at metre s
+    function apart(a, b) { var d = Math.abs(a - b); return Math.min(d, line.length - d); }
+    var hilly = Math.max.apply(null, line.y) - Math.min.apply(null, line.y) > 6;
+    var verge = line.x.map(function (x, i) {        // how far each side of the road its own ground reaches (as tkGround)
+      var close = 1e9;
+      for (var j = 0; hilly && j < n; j += 2) if (apart(line.s[i], line.s[j]) > 90) close = Math.min(close, tkFar(line.x[j] - x, line.z[j] - line.z[i]));
+      return Math.max(TK_HALF + 2, Math.min(12, 0.45 * close));
+    });
+    function look(m) {
+      for (var i = 0; hilly && i < n; i++) {
+        if (apart(m[3], line.s[i]) > 700) continue;
+        var dx = line.x[i] - m[0], dz = line.z[i] - m[2], y0 = line.y[i] + 0.6;
+        for (var j = 0; j < n && !m[4][i]; j++) {
+          if (Math.max(line.y[j], line.y[(j + 1) % n]) < Math.min(m[1], y0)) continue;
+          for (var e = -1; e <= 1; e++) {              // a road's middle and the edges of its verge
+            var side = e * verge[j];
+            if (!e && apart(line.s[i], line.s[j]) < 40) continue;
+            var k = (j + 1) % n, ax = line.x[j] - line.hz[j] * side, az = line.z[j] + line.hx[j] * side, bx = line.x[k] - line.hz[k] * side - ax, bz = line.z[k] + line.hx[k] * side - az;
+            var det = dx * bz - dz * bx, u = ((ax - m[0]) * bz - (az - m[2]) * bx) / det, v = ((ax - m[0]) * dz - (az - m[2]) * dx) / det;
+            if (u > 0.02 && u < 0.98 && v >= 0 && v <= 1 && line.y[j] > m[1] + (y0 - m[1]) * u) m[4][i] = true;
+          }
+        }
+      }
+    }
+    for (var c = 0; c < count; c++) add(Math.floor(tkBack(line, 0, line.length * (1 - (c + 0.5) / count)) * n) % n, 14);
+    for (var i = 0, from = -1; i <= n; i++) {
+      var dark = i < n && !cams.some(function (m) { return !m[4][i] && apart(m[3], line.s[i]) < 300; });
+      if (dark && from < 0) from = i;
+      if (!dark && from >= 0) { add(Math.floor((from + i) / 2), 8.5); from = -1; }
+    }
+    cams.every = line.length / count;
+    return cams;
+  }
   function tkCamera(p, view, wide, cams, eye) {
     var y = p.y, road = p.road, fast = Math.min(1, p.v / 92);
     // at the box the crew stands round the car: the low cameras rise over them and keep to the lane's side
@@ -770,8 +812,9 @@ _TRACK_JS = r"""
       return {eye: from, to: [from[0] + gx / g * 20, from[1] - 0.9 + 20 * (p.slope + p.ahead[4]) / 2, from[2] + gz / g * 20], fov: (wide ? 0.95 : 1.15) + 0.12 * fast, fog: 0.0007, near: 0.05};
     }
     if (view === "tv") {
-      var best = null, d0 = 1e12;
-      cams.forEach(function (m) { var d = tkFar(m[0] - p.x - p.hx * 40, m[2] - p.z - p.hz * 40); if (d < d0) { d0 = d; best = m; } });
+      // the nearest one along the road: one beside another stretch may have a stand or a hill in between
+      var best = null, d0 = 1e12, at = cams.at(p.place);
+      cams.forEach(function (m) { var d = Math.abs(m[3] - p.place - 40) % cams.around; d = Math.min(d, cams.around - d) + (m[4][at] ? cams.around : 0); if (d < d0) { d0 = d; best = m; } });
       return {eye: best, to: [p.x, y + 0.6, p.z], fov: Math.max(0.09, Math.min(0.95, 13 / Math.max(tkFar(best[0] - p.x, best[2] - p.z), 10))), fog: 0.0004};
     }
     var hx = p.hx + p.ahead[0], hz = p.hz + p.ahead[1], d = tkFar(hx, hz) || 1, behind = 6.4 + 0.8 * fast;
@@ -827,11 +870,7 @@ _TRACK_JS = r"""
     if (!window.DecompressionStream || !tkFile("car.tkm") && document.readyState !== "loading") ready(null);
     else tkGL(glCanvas, line, list, bend, kmh, livery.teams, plan).then(ready, function (e) { if (window.console) window.console.warn(String(e)); ready(null); });
     glCanvas.addEventListener("webglcontextlost", function () { paint = null; ask(); });
-    var cams = [], count = Math.max(4, Math.round(line.length / 320));
-    for (var c = 0; c < count; c++) {          // trackside cameras, outside of the bend
-      var at = tkBack(line, 0, line.length * (1 - (c + 0.5) / count)), q = Math.floor(at * line.n) % line.n, sd = bend[q] > 0 ? -1 : 1;
-      cams.push([line.x[q] - line.hz[q] * sd * 14, line.y[q] + 4.5, line.z[q] + line.hx[q] * sd * 14]);
-    }
+    var cams = tkCams(line, bend);
     var TYRES = {SOFT: [0.9, 0.16, 0.18], MEDIUM: [0.97, 0.8, 0.12], HARD: [0.95, 0.95, 0.95], INTERMEDIATE: [0.2, 0.68, 0.33], WET: [0.16, 0.42, 0.85]};
 
     var T = 0, end = 1, playing = false, last = 0, run = null, queued = false, seen = true, mini = false;

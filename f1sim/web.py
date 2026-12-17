@@ -21,6 +21,7 @@ Usage:
 Command line:
     python -m f1sim.web 2024 Monza                      # summary, writes nothing
     python -m f1sim.web 2024 Monza --html monza.html    # write the page
+    python -m f1sim.web 2024 all --html 2024.html       # one page, every race, with a menu
 """
 
 from __future__ import annotations
@@ -298,6 +299,7 @@ details.more > summary h2 { display: inline; margin: 0 0 0 4px; }
 main.desk { max-width: 1560px; padding: 18px 24px; }
 .top { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 18px; margin-bottom: 14px; }
 .top p { margin: 0; }
+.race { order: 1; margin-left: auto; color: var(--muted); } .race select { margin-left: 6px; }
 #app { display: grid; grid-template-columns: minmax(0, 1fr) 350px; gap: 24px; align-items: start; }
 #app > .panel { grid-column: 2; grid-row: 1; margin: 0; position: sticky; top: 14px;
   max-height: calc(100vh - 28px); overflow: auto; }
@@ -619,7 +621,7 @@ _JS_BASE = r"""
     $("wear").value = String(state.wear);
   }
   function writeHash() {
-    var h = "#driver=" + encodeURIComponent(state.drv.code) + "&s=" +
+    var h = "#" + (D.key ? "race=" + D.key + "&" : "") + "driver=" + encodeURIComponent(state.drv.code) + "&s=" +
       encodeURIComponent(shortText(state.comps, state.pits));
     if (state.temp !== 0 || state.wear !== WEAR_DEFAULT) h += "&t=" + state.temp + "&w=" + state.wear;
     if (h === window.location.hash) return;
@@ -1050,6 +1052,8 @@ _JS_BASE = r"""
   });
   window.addEventListener("hashchange", function () {
     if (window.location.hash === lastHash) return;
+    var h = readHash();
+    if (D.key && h && has(h, "race") && h.race !== D.key) return;     // another race: f1sim.web_season loads it
     applyHash();
   });
   var onWidth = function () { drawChart(); };
@@ -1074,25 +1078,40 @@ def _csp_hash(text: str) -> str:
     return "'sha256-" + base64.b64encode(hashlib.sha256(text.encode("utf-8")).digest()).decode() + "'"
 
 
+def page_head(title: str, js: str) -> str:
+    """The page up to its body, with a policy that allows this script and no other."""
+    css = _PAGE_CSS
+    csp = (f"default-src 'none'; script-src {_csp_hash(js)}; style-src {_csp_hash(css)}; "
+           "img-src data:; base-uri 'none'; form-action 'none'")
+    assert not set(csp) & set('"<>&')   # safe inside the attribute as it is
+    return ("<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n"
+             f"<meta http-equiv=\"Content-Security-Policy\" content=\"{csp}\">\n"
+             "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n"
+             f"<title>{_esc(title)}</title>\n<style>{css}</style>\n</head>\n<body>\n")
+
+
 def render_page(data: dict) -> str:
     """One self-contained HTML page from ``build_page_data``. Text from the data
     is escaped here or set with textContent by the script; the data itself is
     embedded with ``embed_json``."""
+    p = [page_head(f"Try a strategy: {data['race']}", _JS),
+         f"<main class=\"desk\">\n{main_html(data)}</main>\n",
+         f"<script type=\"application/json\" id=\"f1-data\">{embed_json(data)}</script>\n",
+         f"<script>{_JS}</script>\n"]
+    if data.get("track"):       # the track view's models, last: the page works before they are read
+        p.append(assets_html())
+    p.append("</body>\n</html>\n")
+    return "".join(p)
+
+
+def main_html(data: dict, menu: str = "", about: str = "") -> str:
+    """What is inside the page's <main>. ``menu`` goes beside the title and ``about`` into the
+    last part: the season page's race menu and the races it leaves out (``f1sim.web_season``)."""
     race = data["race"]
     pit = data["pit"]
     caps = ", ".join(f"{c} {n} laps" for c, n in data["caps"].items())
-    css = _PAGE_CSS
-    js = _JS
-    csp = (f"default-src 'none'; script-src {_csp_hash(js)}; style-src {_csp_hash(css)}; "
-           "img-src data:; base-uri 'none'; form-action 'none'")
-    assert not set(csp) & set('"<>&')   # safe inside the attribute as it is
     p = []
-    p.append("<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n"
-             f"<meta http-equiv=\"Content-Security-Policy\" content=\"{csp}\">\n"
-             "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n"
-             f"<title>Try a strategy: {_esc(race)}</title>\n<style>{css}</style>\n</head>\n"
-             "<body>\n<main class=\"desk\">\n")
-    p.append(f"<header class=\"top\"><h1>Try a strategy: {_esc(race)}</h1>\n"
+    p.append(f"<header class=\"top\"><h1>Try a strategy: {_esc(race)}</h1>{menu}\n"
              "<p class=\"muted\">Change the stops, then watch both strategies race.</p></header>\n")
     first = data.get("startLap", 1)
     if first == 1:
@@ -1178,7 +1197,7 @@ def render_page(data: dict) -> str:
              "<p>Unofficial fan project, not associated with Formula 1, the FIA or any team. "
              "Race data from OpenF1 (openf1.org), licensed CC BY-NC-SA 4.0: for non-commercial "
              "use only. This page was made on your computer and loads nothing from the "
-             "internet.</p></div>\n")
+             f"internet.</p>{about}</div>\n")
     p.append("</details>\n")
     p.append("<footer>\n<p id=\"selfcheck\" class=\"check bad\">Self-check: not run (JavaScript "
              "is off or failed), so the numbers cannot be trusted.</p>\n"
@@ -1191,12 +1210,7 @@ def render_page(data: dict) -> str:
              "address bar holds a link to the strategy on screen, e.g. "
              "#driver=LEC&amp;s=M-20-H.</p>\n"
              "<p class=\"note\">Unofficial fan project. Data: OpenF1, CC BY-NC-SA 4.0 "
-             "(non-commercial).</p>\n</footer>\n</main>\n")
-    p.append(f"<script type=\"application/json\" id=\"f1-data\">{embed_json(data)}</script>\n")
-    p.append(f"<script>{js}</script>\n")
-    if data.get("track"):       # the track view's models, last: the page works before they are read
-        p.append(assets_html())
-    p.append("</body>\n</html>\n")
+             "(non-commercial).</p>\n</footer>\n")
     return "".join(p)
 
 
@@ -1269,7 +1283,8 @@ def main(argv: list[str] | None = None) -> int:
         description="Write one self-contained web page to try tyre strategies for a race.",
         epilog="Example: python -m f1sim.web 2024 Monza --html monza.html")
     parser.add_argument("year", type=int)
-    parser.add_argument("place", help="race location, country or circuit (quote if spaces)")
+    parser.add_argument("place", help="race location, country or circuit (quote if "
+                        "spaces), or all: one page with every race of the year and a menu")
     parser.add_argument("--html", metavar="PATH", help="write the page here (nothing is "
                         "written without it)")
     parser.add_argument("--force", action="store_true", help="let --html overwrite a file")
@@ -1285,6 +1300,8 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     try:
         client = OpenF1Client()
+        if args.place.strip().lower() == "all":
+            return _season(args, client)
         race = load_race(args.year, args.place, client)
         model = fit_tyre_model(race)
         track, track_note = None, "left out with --no-track"
@@ -1313,6 +1330,25 @@ def main(argv: list[str] | None = None) -> int:
     except (LookupError, OpenF1Error, ValueError, OSError) as error:
         print(_ascii(str(error)))
         return 1
+    return 0
+
+
+def _season(args, client: OpenF1Client) -> int:
+    from f1sim.web_season import build_season, render_season
+    races = build_season(args.year, client, track=not args.no_track, logos=LOGO_FOLDER,
+                         say=lambda text: print(_ascii(text), flush=True))
+    logos = {n for r in races if r["data"] for n in r["data"]["livery"]["logos"]}
+    if logos:
+        print(f"team logos: {len(logos)} pictures from your logos/ folder (trademarks: do not "
+              "publish the page with them without permission)")
+    if not args.html:
+        print("\nNothing written: add --html PATH to write the page.")
+        return 0
+    page = render_season(args.year, races)
+    written = write_page(page, args.html, force=args.force)
+    print(f"\nWrote {_ascii(str(written))} ({len(page.encode('utf-8')) / 1024:.0f} KB). It is made "
+          "from your local race cache; do not commit it (OpenF1 data is CC BY-NC-SA, "
+          "non-commercial).")
     return 0
 
 
