@@ -865,11 +865,24 @@ WORLD_JS = r"""
       keepPlaced();
       if (masts) floodlights();
       pavement();
-      // the first row hard behind the pavement; then rows further back, fewer and fewer far out
+      // the first row hard behind the pavement; then rows further back, fewer and fewer far out. After the
+      // second, smaller ones fill what is left between two stretches of road close together.
       for (var r = 0; r < 12 && built < BUILT; r++) for (var k = 0; k < 2; k++) {
         var front = function (i) { return ground.edge[k][i] + 4.3 + r * pitch; };
         front.need = 4.3 + r * pitch - 0.6;
         row(k, r, front, r < 2 ? 1 : Math.max(0.2, 1 - 0.16 * (r - 1)));
+        if (r === 1 && k === 1) fill(100);
+      }
+    }
+    function fill(reach) {               // on a grid of 11 m, a small building facing the nearest road, where one fits
+      var x0 = Math.min.apply(null, line.x) - reach, z0 = Math.min.apply(null, line.z) - reach, x1 = Math.max.apply(null, line.x) + reach, z1 = Math.max.apply(null, line.z) + reach;
+      var small = setting.style === "old" ? ["old_c", "old_a", "flat_c", "low_b"] : setting.style === "glass" ? ["flat_c", "flat_a", "low_a", "glass_b"] : ["flat_c", "low_b", "flat_a", "low_a"], last = null;
+      for (var x = x0; x < x1; x += 11) for (var z = z0; z < z1; z += 11) {
+        var px = x + 6 * rnd() - 3, pz = z + 6 * rnd() - 3, q = ground.near(px, pz);
+        if (q.d > reach || q.d < ground.edge[q.side > 0 ? 1 : 0][q.i] + 6) continue;
+        var vx = line.x[q.i] - px, vz = line.z[q.i] - pz, kind = small[Math.floor(rnd() * small.length)];
+        if (kind === last) kind = small[(small.indexOf(kind) + 1) % small.length];
+        if (building(kind, px, pz, Math.atan2(-vz, vx), 3.7, {tint: tint(kind), scale: [1, 0.86 + 0.24 * rnd(), 1]})) last = kind;
       }
     }
     // The desert: sand and low dunes (tkGround), rocks and dry bushes, palms round the stands and the paddock,
