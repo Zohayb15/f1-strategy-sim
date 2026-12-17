@@ -66,6 +66,7 @@ class CityAndDesert(unittest.TestCase):
         self.assertTrue(self.materials["sphere_skin"]["sphere"])
         self.assertEqual("light", self.materials["sphere_skin"]["kind"])
         self.assertTrue(self.materials["flame_skin"]["led"])
+        self.assertTrue(self.materials["facade_hotel"]["warm"])
         self.assertTrue(self.materials["gridshell"]["glows"])
         self.assertEqual(3, len(self.materials["lattice"]["floodlit"]))
         top = self.meshes["sphere"]["lods"][0]["max"][1]

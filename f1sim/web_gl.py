@@ -270,7 +270,15 @@ void main() {
         float d = dice(vec2(5.0), B); vec3 crown = d < 0.3 ? vec3(0.2, 0.75, 1.0) : d < 0.55 ? vec3(0.95, 0.3, 0.8) : d < 0.8 ? vec3(0.4, 1.0, 0.6) : vec3(1.0, 0.75, 0.3);
         shine += crown * smoothstep(slab - 9.0, slab - 4.0, Q.y) * (1.0 - smoothstep(slab - 0.8, slab, Q.y)) * 1.1;
       }
-      if (cell.w > 0.5) {                           // LEDs over the whole skin (cell.w 1): flames rising up it, the page's clock moving them
+      if (cell.w > 1.5) {                           // a hotel's towers (cell.w 2): most rooms lit, warm, bright enough to read from far off
+        // from far off, whole blocks of rooms (4 across, 3 floors) lit or dark, so that they still read as windows
+        float most = 0.5 + 0.25 * dice(vec2(7.0), B); vec2 wb = floor(w / vec2(4.0, 3.0));
+        float blocks = smoothstep(0.6, 2.0, length(fwidth(w / vec2(4.0, 3.0)))), hb = dice(wb + 0.5, k + 21.0);
+        vec3 one = mix(vec3(1.0, 0.6, 0.28), vec3(1.0, 0.76, 0.48), step(0.5, hue)) * (0.6 + 0.8 * dice(w + 0.25, k + 9.0)) * step(r, most);
+        vec3 block = mix(vec3(1.0, 0.6, 0.28), vec3(1.0, 0.76, 0.48), step(0.5, hb)) * (0.5 + 0.9 * dice(wb + 0.25, k + 29.0)) * step(dice(wb, k + 17.0), most);
+        shine = mix(mix(one, block, even), vec3(1.0, 0.68, 0.38) * most, blocks) * pane * 1.6; b *= 1.0 - 0.6 * pane; coat *= 0.4;
+      }
+      else if (cell.w > 0.5) {                      // LEDs over the whole skin (cell.w 1): flames rising up it, the page's clock moving them
         float h = clamp(Q.y / max(slab, 1.0), 0.0, 1.0), a = atan(Q.z, Q.x) / 6.2832;
         float f1 = texture(noise, vec2(a * 4.0, h * 0.9 - air.w * 0.07)).r, f2 = texture(noise, vec2(a * 9.0 + 0.3, h * 2.0 - air.w * 0.16)).g;
         float fire = smoothstep(0.5, 0.95, (f1 * 0.7 + f2 * 0.5) * 1.2 - h * 0.5 + 0.1);
@@ -1011,7 +1019,7 @@ _GL_JS = r"""
       var c = (m.color || PLAIN[m.kind] || [1, 1, 1]).map(function (v) { return Math.pow(v, 2.2); }), place = TK_PLACES.indexOf(name.replace("decal:", ""));
       return {name: name, kind: KINDS[m.kind] || 0, base: [c[0], c[1], c[2], 0.45], pbr: [m.metal === undefined ? m.kind === "paint" ? 0.25 : m.orm ? 1 : 0 : m.metal, m.rough === undefined && m.orm ? 1 : m.rough === undefined ? ROUGH[m.kind] || 0.7 : m.rough, m.coat === undefined ? COAT[m.kind] || 0 : m.coat, m.glow === undefined ? m.kind === "light" ? 1 : 0 : m.glow],
         albedo: await picture(m.albedo, true), normals: await picture(m.normal), orm: await picture(m.orm), mask: await picture(m.mask), two: !!m.doubleSided || m.kind === "cutout",
-        repeat: m.repeat || [1, 1], cell: m.kind === "cutout" ? [m.blend ? 1 : 0].concat(m.floodlit || (m.glows ? [-1, 0, 0] : [0, 0, 0])) : m.kind === "facade" ? [(m.cells || [1, 1])[0], (m.cells || [1, 1])[1], m.wash ? 1 : 0, m.led ? 1 : 0] : m.kind === "light" ? [0, 0, 0, m.sphere ? 3 : name === "band" ? 2 : 0] : place < 0 ? null : [place % 2 / 2, Math.floor(place / 2) / 5, 0.5, 0.2],
+        repeat: m.repeat || [1, 1], cell: m.kind === "cutout" ? [m.blend ? 1 : 0].concat(m.floodlit || (m.glows ? [-1, 0, 0] : [0, 0, 0])) : m.kind === "facade" ? [(m.cells || [1, 1])[0], (m.cells || [1, 1])[1], m.wash ? 1 : 0, m.led ? 1 : m.warm ? 2 : 0] : m.kind === "light" ? [0, 0, 0, m.sphere ? 3 : name === "band" ? 2 : 0] : place < 0 ? null : [place % 2 / 2, Math.floor(place / 2) / 5, 0.5, 0.2],
         blend: !!m.blend, hidden: m.kind === "decal" && place < 0, hour: name === "neon" || name === "band" || m.sphere ? hour.lamps : undefined};
     }
     // a mesh ready to draw: for each level of detail its own buffers, with room for copies (64 bytes

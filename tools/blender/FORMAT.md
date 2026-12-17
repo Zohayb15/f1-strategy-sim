@@ -217,7 +217,9 @@ Materials:
   lights it in the placed building's `accent` colour; by day white steel.
 - `flame_skin`: kind `facade`, `"led": true`, the picture and cells of `facade_glass`, uv in metres as any facade: glass by
   day; after dark the light lane draws moving flames (or other colour) over it, the whole height (the mesh's max y).
+- `facade_hotel`: kind `facade`, `"warm": true`, the picture and cells of `facade_glass`: Singapore's three towers; after dark
+  the light lane lights most of their rooms warm, in blocks where the windows are too fine to see.
 - `limestone`: kind `solid`, picture `world_ashlar.webp` (limestone courses, 4 m, pale warm cream: a tint near white gives pale cream), uv in metres;
   Baku's wall, towers and the Maiden Tower.
 - Also used: `prop`, `concrete`, `glass`, `facade_*`, `neon` (the fairground, the casino's lamps), `band` (the big wheel's
-  rim, the sphere's base), `lamp` (the tunnel's strip lights), `grass` and `gravel` (the garden's lawns, hedges and paths). Anchors: `hub` (the axle) on `bigwheel` and `ferris`, `bridge` on `marina_hotel`, `palm_1` to `palm_4` on `garden`.
+  rim and a ring of lamps on each face of it, the terrace's lit edge on the three towers, the sphere's base), `lamp` (the tunnel's strip lights), `grass` and `gravel` (the garden's lawns, hedges and paths). Anchors: `hub` (the axle) on `bigwheel` and `ferris`, `bridge` on `marina_hotel`, `palm_1` to `palm_4` on `garden`.
