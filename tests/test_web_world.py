@@ -176,7 +176,7 @@ function run(line, lanes, plan, setting) {
   cams.forEach(function (m) {
     for (var i = 0; i < line.n; i++) {
       var d = Math.abs(m[3] - line.s[i] - 40) % line.length; d = Math.min(d, line.length - d);
-      if (d >= line.cams.every / 2 + 15) continue;
+      if (m.cover ? m[4][i] : d >= line.cams.every / 2 + 15) continue;      // (one with a cover films only that)
       var p = [m[0], m[2]], q = [line.x[i], line.z[i]];
       if (blockers.some(function (r) { return Math.abs(r[0][0] - p[0]) < 700 && hits(r, p, q); })) hidden++;
     }

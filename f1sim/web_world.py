@@ -776,8 +776,10 @@ WORLD_JS = r"""
       var sight = [m[0], m[2]], reach = 0;
       for (var i = 0; i < n; i++) {
         var d = Math.abs(m[3] - line.s[i] - 40) % line.length; d = Math.min(d, line.length - d);
-        if (d < line.cams.every / 2 + 15) { sight.push(line.x[i], line.z[i]); reach = Math.max(reach, tkFar(line.x[i] - m[0], line.z[i] - m[2])); }
+        if (m.cover ? (line.s[i] - m.cover[0] + 2 * line.length) % line.length > m.cover[1] - m.cover[0] : d >= line.cams.every / 2 + 15) continue;
+        sight.push(line.x[i], line.z[i]); reach = Math.max(reach, tkFar(line.x[i] - m[0], line.z[i] - m[2]));
       }
+      if (m.target) { sight.push(m.target[0], m.target[1]); reach = Math.max(reach, tkFar(m.target[0] - m[0], m.target[1] - m[2])); }      // (and its landmark)
       sight.reach = reach; return sight;
     });
     function inSight(x, z, room) {       // is it within room metres of a line from a camera to its road?
@@ -1361,14 +1363,18 @@ WORLD_JS = r"""
     // from the chase camera to its middle is kept clear: no building or tree taller than that line stands on it
     var views = {};
     function viewsOf(o, f, low) {        // (low: to its foot, so nothing at all stands in front of it)
-      var top = TK_MARKS[o.mesh][4] * o.scale, ty = o.y + (low ? 3 : 0.5 * top), R = Math.min(f.hx, f.hz);
+      var top = TK_MARKS[o.mesh][4] * o.scale, ty = o.y + (low ? 3 : 0.5 * top);
       for (var s = 0; s < line.length; s += 8) {
-        var r = index(s), ex = line.x[r] - line.hx[r] * 7, ez = line.z[r] - line.hz[r] * 7, ey = line.y[r] + 2.2, vx = f.cx - ex, vz = f.cz - ez, d = tkFar(vx, vz);
+        var r = index(s), ex = line.x[r] - line.hx[r] * 7, ez = line.z[r] - line.hz[r] * 7, vx = f.cx - ex, vz = f.cz - ez, d = tkFar(vx, vz);
         if (d < 30 || d > 1600 || (vx * line.hx[r] + vz * line.hz[r]) / d < Math.cos(0.52)) continue;
-        var len = d - R, g = foot(ex + vx / d * len / 2, ez + vz / d * len / 2, Math.atan2(vx, vz), len, 3, 3);
-        g.ray = [ex, ez, ey, vx / d, vz / d, len, (ty - ey) / d];
-        cellsOf(g, 0, function (c) { (views[c] = views[c] || []).push(g); });
+        sightLine(ex, ez, line.y[r] + 2.2, f, ty);
       }
+      line.cams.forEach(function (m) { if (m.aim === o.mesh) sightLine(m[0], m[2], m[1], f, o.y + 0.5 * top); });      // (a camera with it behind the cars)
+    }
+    function sightLine(ex, ez, ey, f, ty) {     // from an eye to a landmark's footprint f, ty metres up at its middle
+      var vx = f.cx - ex, vz = f.cz - ez, d = tkFar(vx, vz), len = d - Math.min(f.hx, f.hz), g = foot(ex + vx / d * len / 2, ez + vz / d * len / 2, Math.atan2(vx, vz), len, 3, 3);
+      g.ray = [ex, ez, ey, vx / d, vz / d, len, (ty - ey) / d];
+      cellsOf(g, 0, function (c) { (views[c] = views[c] || []).push(g); });
     }
     function blocksView(f, y, height) {  // would a footprint standing height metres up from y stand in such a line?
       return !cellsOf(f, 0, function (c) {
@@ -1383,7 +1389,7 @@ WORLD_JS = r"""
     function placeMarks() {
       marked.items.forEach(function (m) {
         var q, i, h;
-        if (m.water) return;
+        if (m.water || m.camera) return;
         if (m.mesh === "tunnel") {         // modules of 10 m over the road, a portal at each end
           var count = Math.max(1, Math.round((m.s1 - m.s0) / 10));
           for (var c = 0; c < count; c++) { q = tkAt(line, m.s0 + 5 + 10 * c); landmark("tunnel", q.x, q.z, Math.atan2(q.hx, q.hz), looks(m), q.y, 4.8); }

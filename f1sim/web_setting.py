@@ -62,6 +62,8 @@ SETTINGS = {
 # - a wall along the road: {"mesh", "from", "to", "side", "off" (to its front), "tower", "every": [min, max] modules}
 # - water: {"water": True, "from", "to", "side", "quay" (metres from the road's middle, or [[share, metres], ...]),
 #   "far": [[share, metres], ...] (the rest of its shore, back towards "from"), "level" (metres to the lowest road)}
+# - a low TV camera: {"camera": "low", "toward": a landmark's mesh} with it behind the cars, or {"camera": "low", "at",
+#   "side", "back" (metres of road it films, coming towards it)}
 # - jetties: {"mesh": "jetty", "from", "to", "side", "every" (metres), "long": [min, max], "yachts", "boats" (how many)}
 MARKS = {
     "Monte Carlo": [
@@ -80,6 +82,10 @@ MARKS = {
         {"mesh": "sphere", "at": 0.3017, "side": "left", "off": 105},
         {"mesh": "lattice_tower", "at": 0.758, "side": "left", "off": 72},
         {"mesh": "bigwheel", "at": 0.693, "side": "left", "off": 230},
+        # low TV cameras on the long lens: the sphere rising behind the cars, and two looking back down the Strip
+        {"camera": "low", "toward": "sphere"},
+        {"camera": "low", "at": 0.815, "side": "right", "back": 420},
+        {"camera": "low", "at": 0.69, "side": "right", "back": 260},
     ],
     "Singapore": [
         {"water": True, "from": 0.783, "to": 0.965, "side": "right", "quay": 16, "far": [[0.965, 260], [0.94, 480], [0.85, 520], [0.783, 480]]},

@@ -787,6 +787,38 @@ _TRACK_JS = r"""
       p = tkAt(line, end + 40);
       m = [p.x + p.hz * (TK_HALF + 1.2), p.y + 3.2, p.z - p.hx * (TK_HALF + 1.2), end + 30, []]; look(m); cams.push(m);
     });
+    // low cameras with a backdrop (setting.marks {"camera": "low"}), each filming only its own stretch, on the
+    // long lens: "toward" a landmark, by the road's far edge from it, where the line to it runs past the cars 40 to
+    // 100 m off, so that it rises behind them; or at "at" on "side", looking back "back" metres down a straight
+    marked.items.forEach(function (c) {
+      if (c.camera !== "low") return;
+      var e = TK_HALF + 1.6, m, p, q, s;
+      if (!c.toward) {
+        p = tkAt(line, c.at * line.length); s = p.s === undefined ? c.at * line.length : p.s; var sg = c.side === "left" ? -1 : 1;
+        m = [p.x - p.hz * sg * e, p.y + 2.6, p.z + p.hx * sg * e, s - c.back / 2 + 40, []]; m.cover = [s - c.back, s - 30]; cams.push(m);
+        return;
+      }
+      var mk = marked.items.filter(function (o) { return o.mesh === c.toward; })[0], best = null;
+      if (!mk) return;
+      q = tkAt(line, mk.s);
+      var tx = q.x - q.hz * mk.sg * mk.off, tz = q.z + q.hx * mk.sg * mk.off;
+      for (s = 0; s < line.length; s += 5) {
+        p = tkAt(line, s);
+        var side = (tx - p.x) * -p.hz + (tz - p.z) * p.hx > 0 ? -1 : 1, cx = p.x - p.hz * side * e, cz = p.z + p.hx * side * e;
+        var dx = tx - cx, dz = tz - cz, d = tkFar(dx, dz), ok = d > 250 && d < 900;
+        for (var i = 0; ok && i < n; i += 2) if (tkFar(line.x[i] - cx, line.z[i] - cz) < e - 0.5) ok = false;      // (no other road by it)
+        if (!ok) continue;
+        for (var a = -120; a <= 120; a += 4) {      // the stretch the line to it passes over
+          if (Math.abs(a) < 40) continue;
+          var r = tkAt(line, s + a), u = (r.x - cx) * dx / d + (r.z - cz) * dz / d, off = Math.abs((r.x - cx) * dz / d - (r.z - cz) * dx / d);
+          if (u < 40 || u > 100 || off > 2) continue;
+          var score = Math.abs(d - 550) / 550 + Math.abs(u - 60) / 60;
+          if (!best || score < best[0]) best = [score, cx, p.y + 2.6, cz, s + a];
+        }
+      }
+      if (!best) return;
+      m = [best[1], best[2], best[3], best[4] + 40, []]; m.cover = [best[4] - 50, best[4] + 30]; m.aim = c.toward; m.target = [tx, tz]; cams.push(m);
+    });
     cams.around = line.length; cams.line = line;
     cams.at = function (s) { return Math.floor(tkBack(line, 0, -s) * n) % n; };       // the line's point at metre s
     cams.forEach(function (m) {          // a tunnel's cameras film only their own stretch: elsewhere the car is hidden
@@ -841,7 +873,7 @@ _TRACK_JS = r"""
     if (view === "tv") {
       // the nearest one along the road: one beside another stretch may have a stand or a hill in between
       var best = null, d0 = 1e12, at = cams.at(p.place);
-      cams.forEach(function (m) { var d = Math.abs(m[3] - p.place - 40) % cams.around; d = Math.min(d, cams.around - d) + (m[4][at] ? cams.around : 0); if (d < d0) { d0 = d; best = m; } });
+      cams.forEach(function (m) { var d = Math.abs(m[3] - p.place - 40) % cams.around; d = Math.min(d, cams.around - d) + (m[4][at] ? cams.around : m.cover ? -cams.around : 0); if (d < d0) { d0 = d; best = m; } });
       return {eye: best, to: [p.x, y + 0.6, p.z], fov: Math.max(0.09, Math.min(0.95, 13 / Math.max(tkFar(best[0] - p.x, best[2] - p.z), 10))), fog: 0.0004};
     }
     var c = tkChaseAim(p, box), up = tkClear(cams && cams.line, p, c.from), u = Math.min(0.5, up / 10);
