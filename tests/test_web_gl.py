@@ -19,6 +19,7 @@ var m = tkLightMap(line, [lane], null), withMasts = tkLightMap(line, [lane], [[2
 function at(map, x, z) { var a = Math.floor((x - map.at[0]) / map.span * map.size), b = Math.floor((z - map.at[1]) / map.span * map.size); return map.data[(b * map.size + a) * 2]; }
 console.log(JSON.stringify({
   hours: [undefined, {}, {light: "day", around: "desert"}, {light: "dusk", around: "desert"}, {light: "night", around: "city", tall: 3}].map(tkHour),
+  glows: ["white", "colour", "warm", undefined, "pink"].map(function (g) { return tkHour({light: "night", glow: g}).glow; }),
   size: m.size, road: at(m, -250, 0), lane: at(m, 268, 5), off20: at(m, -278, 0), off60: at(m, -318, 0), inside: at(m, 0, 0),
   height: m.data[1], mast: at(withMasts, 250, 0), noMast: at(m, 250, 0),
 }));
@@ -104,6 +105,10 @@ class Hour(unittest.TestCase):
             self.assertGreater(h["lamps"], 0)
         self.assertGreater(dusk["sun"][1], -0.1)             # only just
         self.assertEqual([night["around"], night["tall"]], [2, 1])
+
+    def test_each_city_has_its_own_window_light(self):
+        self.assertEqual(self.o["glows"], [1, 2, 3, 0, 0])   # none or unknown: as before
+        self.assertEqual(self.o["hours"][0]["glow"], 0)
 
     def test_the_road_is_lit_and_the_rest_falls_off_into_the_dark(self):
         o = self.o

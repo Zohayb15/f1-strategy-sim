@@ -78,6 +78,7 @@ function run(line, lanes, plan, setting) {
     var size = TK_BUILDINGS[o.mesh] ? [TK_BUILDINGS[o.mesh][0], TK_BUILDINGS[o.mesh][1], TK_BUILDINGS[o.mesh][3]] : TK_FOOT[o.mesh];
     if (size) rects.push({o: o, r: rect(o, size), building: !!TK_BUILDINGS[o.mesh], size: size});
     if (/^(floodmast|palm_|streetlamp)/.test(o.mesh)) small.push(rect(o, [1, 0.5, 0.5]));
+    if (o.mesh === "raintree") small.push(rect(o, [16 * o.scale, 8 * o.scale, 8 * o.scale]));     // its crown
   });
   var houses = rects.filter(function (b) { return b.building; });
   out.buildings = houses.length; out.onRoad = 0; out.onLane = 0; out.inPit = 0; out.touching = 0; out.floating = 0; out.buried = 0; out.road = 1e9;
@@ -116,6 +117,35 @@ function run(line, lanes, plan, setting) {
   });
   out.hidden = hidden;
   // floodlight masts: their gaps along the lap
+  var sea = tkSea(line, lanes, setting), wet = 0;
+  out.inSea = sea ? things.filter(function (o) { return sea(o.x, o.z) > 0; }).length : 0;
+  for (var c = 0; c < G.verts.length; c += TK_CORNER) if (G.verts[c + 11] > 0.5) wet++;
+  out.sea = wet / (G.verts.length / TK_CORNER);
+  // the Strip's resorts along each side in lap order: no two neighbours washed or banded alike
+  var near = tkNearest(line.x, line.z), hotels = things.filter(function (o) { return /^resort_/.test(o.mesh); }).map(function (o) { var q = near(o.x, o.z), dx = o.x - line.x[q.i], dz = o.z - line.z[q.i]; return {s: line.s[q.i], side: -dx * line.hz[q.i] + dz * line.hx[q.i] > 0, o: o}; });
+  out.resorts = hotels.length; out.alike = 0;
+  [true, false].forEach(function (side) {
+    var row = hotels.filter(function (h) { return h.side === side; }).sort(function (a, b) { return a.s - b.s; });
+    for (var i = 1; i < row.length; i++) if (String(row[i].o.second) === String(row[i - 1].o.second) || String(row[i].o.accent) === String(row[i - 1].o.accent)) out.alike++;
+  });
+  // in the streets: where along the road's edges there is no wall (but where the pit lane meets
+  // the road), and what solid stands in front of the wall
+  out.gaps = []; out.inFront = [];
+  if (setting && setting.around === "city") {
+    var walls = things.filter(function (o) { return o.mesh === "fence"; }), wnear = tkNearest(walls.map(function (o) { return o.x; }), walls.map(function (o) { return o.z; }));
+    for (var k = 0; k < 2; k++) for (var i = 0, from = -1; i <= line.n; i++) {
+      var r = i % line.n, p = G.at(r, (k ? 1 : -1) * G.edge[k][r], 0), miss = i < line.n && wnear(p[0], p[2]).d > 3 && lane(p[0], p[2]) > 9;     // (the pit wall stands by the lane)
+      if (miss && from < 0) from = i;
+      if (!miss && from >= 0) { if (line.s[r] - line.s[from] > 16) out.gaps.push([k, Math.round(line.s[from]), Math.round(line.s[r] - line.s[from])]); from = -1; }
+    }
+    things.forEach(function (o) {
+      if (/^(fence|armco|tyrewall|hoarding|gantry|bridge)/.test(o.mesh)) return;      // (gantries and bridges span the road)
+      var q = G.near(o.x, o.z), dx = o.x - line.x[q.i], dz = o.z - line.z[q.i], k = -dx * line.hz[q.i] + dz * line.hx[q.i] > 0 ? 1 : 0;
+      if (q.d < G.edge[k][q.i] - 0.3 && lane(o.x, o.z) > 6.5) out.inFront.push(o.mesh + "@" + Math.round(line.s[q.i]));
+    });
+  }
+  // how near the road the nearest tower stands (glass_*, flat_b)
+  out.near = Math.min.apply(null, houses.filter(function (b) { return /^(glass_|flat_b)/.test(b.o.mesh); }).map(function (b) { return road(b.o.x, b.o.z); }).concat([1e9]));
   out.masts = things.filter(function (o) { return o.mesh === "floodmast"; }).map(function (o) { return line.s[tkNearest(line.x, line.z)(o.x, o.z).i]; }).sort(function (a, b) { return a - b; });
   return out;
 }
@@ -189,7 +219,7 @@ class Made(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.city = {**setting_for("Monte Carlo"), "light": "night"}
-        cls.got = circle([cls.city, setting_for("Sakhir"), setting_for("Miami")])
+        cls.got = circle([cls.city, setting_for("Sakhir"), setting_for("Miami"), setting_for("Jeddah")])
         race = circle_race()
         track = json.dumps(build_track(race, FakeClient(race)))
         cls.hill = json.loads(run_node(_js(_HILL.replace("__TRACK__", track).replace("__CITY__", json.dumps(setting_for("Monte Carlo"))))))
@@ -202,6 +232,7 @@ class Made(unittest.TestCase):
         self.assertEqual((o["floating"], o["buried"]), (0, 0), o)
         self.assertEqual(o["hidden"], 0)
         self.assertNotIn("tree_a", o["count"])
+        self.assertEqual((o["gaps"], o["inFront"]), ([], []))
 
     def test_city(self):
         o = self.got["circle0"]
@@ -216,6 +247,14 @@ class Made(unittest.TestCase):
             with self.subTest(case=case):
                 self.check_streets(self.hill[case])
         self.assertGreater(self.hill["hill"]["count"].get("slab", 0), 0)     # bases under some
+
+    def test_a_low_town_by_the_sea(self):
+        o = self.got["circle3"]
+        self.check_streets(o)
+        self.assertGreater(o["sea"], 0.1)                  # a plain of sea on one side,
+        self.assertEqual(o["inSea"], 0)                    # with nothing on it
+        low = sum(o["count"].get(m, 0) for m in ("low_a", "low_b"))
+        self.assertGreater(low, 0.6 * o["buildings"])
 
     def test_desert(self):
         o = self.got["circle1"]
@@ -234,12 +273,15 @@ class Made(unittest.TestCase):
             self.assertGreater(min(gaps), 45, case)
             self.assertLess(sorted(gaps)[len(gaps) // 2], 70, case)
 
-    def test_miami_has_palms_among_its_trees(self):
+    def test_miami_is_car_parks(self):
         o = self.got["circle2"]
+        self.check_streets(o)
         palms = sum(o["count"].get(p, 0) for p in ("palm_a", "palm_b", "palm_c"))
-        trees = sum(c for m, c in o["count"].items() if m.startswith("tree_"))
-        self.assertGreater(palms, trees)
-        self.assertGreater(trees, 0)
+        self.assertGreater(palms, 10)                      # a few palms,
+        self.assertFalse([m for m in o["count"] if m.startswith("tree_") or m == "bush"])     # no woods
+        low = sum(o["count"].get(m, 0) for m in ("low_a", "low_b", "flat_c"))
+        self.assertGreater(low, 0.8 * o["buildings"])      # low buildings
+        self.assertGreater(o["road"], 6.5 + 40)           # behind wide open ground
 
 
 # real circuits, from the local cache
@@ -275,6 +317,16 @@ class Real(unittest.TestCase):
                 self.assertLessEqual(o["total"], 12500)
                 if setting["around"] == "city":
                     self.assertGreater(o["buildings"], 300)
+                    self.assertEqual((o["gaps"], o["inFront"]), ([], []))     # a wall all along, nothing in front
+                if setting["resorts"]:
+                    self.assertGreater(o["resorts"], 10)
+                    self.assertEqual(o["alike"], 0)
+                if setting["town"]:
+                    self.assertGreater(o["buildings"], 100)          # a desert town
+                    self.assertGreater(o["near"], 250)               # its towers far off, none by the track
+                if setting["raintrees"]:
+                    palms = sum(o["count"].get(p, 0) for p in ("palm_a", "palm_b", "palm_c"))
+                    self.assertGreater(o["count"].get("raintree", 0), max(palms, 20))
         if not found:
             self.skipTest("no circuit in the local cache")
 
@@ -310,7 +362,7 @@ class Sizes(unittest.TestCase):
         names = set(_table("TK_BUILDINGS"))
         for kind in ("old", "flat", "glass", "low"):
             self.assertTrue(any(n.startswith(kind + "_") for n in names), kind)
-        self.assertTrue(all(setting_for(c)["style"] in ("old", "modern", "glass") for c in SETTINGS))
+        self.assertTrue(all(setting_for(c)["style"] in ("old", "modern", "glass", "low") for c in SETTINGS))
 
 
 if __name__ == "__main__":

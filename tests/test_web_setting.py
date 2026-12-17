@@ -13,10 +13,20 @@ class Settings(unittest.TestCase):
                 self.assertEqual(set(s), set(COUNTRY))
                 self.assertIn(s["around"], ("country", "desert", "city"))
                 self.assertIn(s["light"], ("day", "dusk", "night"))
-                self.assertIn(s["style"], ("old", "modern", "glass"))
-                for share in ("walls", "tall", "palms"):
+                self.assertIn(s["style"], ("old", "modern", "glass", "low"))
+                for share in ("walls", "tall", "palms", "raintrees", "town"):
                     self.assertTrue(0 <= s[share] <= 1)
                 self.assertTrue(0 <= s["open"] <= 60)
+                self.assertIn(s["sea"], (True, False))
+                self.assertIn(s["resorts"], (True, False))
+                self.assertTrue(0 <= s["skyline"] <= 40 and s["skyline"] == int(s["skyline"]))
+                self.assertIn(s["glow"], ("white", "colour", "warm", ""))
+                self.assertIn(s["stone"], ("honey", ""))
+
+    def test_the_glow_of_each_night(self):
+        want = {"Singapore": "white", "Las Vegas": "colour", "Jeddah": "warm", "Sakhir": "warm", "Lusail": "warm",
+                "Yas Marina Circuit": "warm", "Monte Carlo": "", "Baku": "", "Miami": "", "Monza": ""}
+        self.assertEqual({k: setting_for(k)["glow"] for k in want}, want)
 
     def test_a_circuit_not_in_the_table_is_country_by_day(self):
         self.assertEqual(setting_for("Nowhere"), COUNTRY)

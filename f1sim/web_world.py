@@ -83,12 +83,28 @@ WORLD_JS = r"""
     return out;
   }
   var TK_CORNER = 16;
+  // A circuit with the sea on one side (setting.sea, f1sim.web_setting): it lies past the circuit's long side
+  // away from the pits, from 40 m beyond its furthest road. Gives how much is sea at x, z (0 to 1), or null.
+  function tkSea(line, lanes, setting) {
+    if (!setting || !setting.sea) return null;
+    var n = line.n, mx = 0, mz = 0, cxx = 0, czz = 0, cxz = 0, i;
+    for (i = 0; i < n; i++) { mx += line.x[i] / n; mz += line.z[i] / n; }
+    for (i = 0; i < n; i++) { var dx = line.x[i] - mx, dz = line.z[i] - mz; cxx += dx * dx; czz += dz * dz; cxz += dx * dz; }
+    var a = 0.5 * Math.atan2(2 * cxz, cxx - czz), vx = -Math.sin(a), vz = Math.cos(a), far = -1e9;      // across the long axis
+    if (lanes.length) {
+      var l = lanes[0], lx = 0, lz = 0;
+      for (i = 0; i < l.n; i++) { lx += l.x[i] / l.n; lz += l.z[i] / l.n; }
+      if ((lx - mx) * vx + (lz - mz) * vz > 0) { vx = -vx; vz = -vz; }
+    }
+    for (i = 0; i < n; i++) far = Math.max(far, line.x[i] * vx + line.z[i] * vz);
+    return function (x, z) { return tkStep(far + 40, far + 70, x * vx + z * vz); };
+  }
   function tkGround(line, lanes, bend, kmh, plan, setting) {
     var n = line.n, i, j, k, s, G = {line: line, lanes: lanes, bend: bend};
     // a street circuit runs between walls close to the road, on paving; the desert's circuits have more
     // tarmac run-off and low dunes. Open country (no setting) is left exactly as it always was.
     var around = setting && setting.around || "country", walls = around === "city" ? (setting.walls === undefined ? 1 : setting.walls) : 0;
-    var desert = around === "desert", paved = walls > 0 ? 1 : 0;
+    var desert = around === "desert", paved = walls > 0 ? 1 : 0, sea = tkSea(line, lanes, setting);
     var lx = [], lz = [], ly = [], lh = [], ls = [], before = 0, ends = [];
     lanes.forEach(function (l) {
       for (i = 0; i < l.n; i++) {
@@ -185,6 +201,7 @@ WORLD_JS = r"""
       if (walls) lift *= 1 - 0.7 * walls;
       if (desert) { var ridge = 1 - Math.abs(2 * tkNoise(gx / 55 + 2.2 * tkNoise(gz / 170, gx / 170), gz / 140 + 7) - 1); lift = lift * 0.5 + 3.2 * ridge * ridge * tkStep(45, 160, d); }
       land[j * W + i] = Math.min(sum / wt, low) - 0.35 - 0.75 * (1 - tkStep(36, 60, Math.min(d, l.d + 14))) + lift;
+      if (sea) land[j * W + i] += (Math.min.apply(null, line.y) - 1.5 - land[j * W + i]) * sea(gx, gz);      // flat, a little below the road
     }
     function find(a, v) { var lo = 0, hi = a.length - 2; while (lo < hi) { var m = (lo + hi + 1) >> 1; if (a[m] <= v) lo = m; else hi = m - 1; } return lo; }
     function landAt(x, z) {
@@ -290,7 +307,8 @@ WORLD_JS = r"""
     chunk(mark);
     // the land, in blocks so that those out of sight can be left out
     var base = verts.length / TK_CORNER;
-    for (j = 0; j < H; j++) for (i = 0; i < W; i++) corner([nx[i], land[j * W + i], nz[j]], [99, 0, 99, 0, 0, 0, 0, 0, 0, 0]);
+    // (the sea, until there is water: a dark plain of tarmac, with nothing on it)
+    for (j = 0; j < H; j++) for (i = 0; i < W; i++) corner([nx[i], land[j * W + i], nz[j]], [99, 0, 99, 0, 0, sea ? sea(nx[i], nz[j]) : 0, 0, 0, 0, 0]);
     for (var bj = 0; bj < H - 1; bj += 14) for (var bi = 0; bi < W - 1; bi += 14) {
       mark = index.length;
       for (j = bj; j < Math.min(H - 1, bj + 14); j++) for (i = bi; i < Math.min(W - 1, bi + 14); i++) {
@@ -495,7 +513,8 @@ WORLD_JS = r"""
     old_a: [19.2, 12.6, 24.9, 1.7], old_b: [26.6, 13.3, 32.3, 0.9], old_c: [25, 12.5, 23.8, 1.7],
     flat_a: [22.2, 14.7, 35, 1.4], flat_b: [27.6, 18.3, 57.1, 0.3], flat_c: [22.2, 14.7, 26, 0.6],
     glass_a: [36.6, 30.3, 164, 1.72], glass_b: [39.6, 31.8, 115, 1.72], glass_c: [35.8, 32.3, 206.4, 1.72],
-    low_a: [24.7, 16.3, 9.3, 1.8], low_b: [21.9, 17.7, 12.5, 0.1]
+    low_a: [24.7, 16.3, 9.3, 1.8], low_b: [21.9, 17.7, 12.5, 0.1],
+    resort_a: [72, 52.1, 143, 1.6], resort_b: [72, 58.1, 152, 1.6], resort_c: [72, 46.1, 116.5, 1.6]
   };
   // what else a building keeps clear of: [length along z, depth behind the front, reach in front of it]
   var TK_FOOT = {stand_a: [20, 16.5, 1.6], stand_b: [20, 10.4, 0], screen: [9.6, 1.5, 0.6], marshal: [3.2, 2.2, 0.9]};
@@ -511,10 +530,12 @@ WORLD_JS = r"""
     var out = [], rnd = tkRandom(20247), n = line.n;
     var around = setting && setting.around || "country", city = around === "city", sand = around === "desert";
     var masts = !!setting && setting.light !== undefined && setting.light !== "day", palms = setting && setting.palms || 0;
+    var wet = tkSea(line, lanes, setting);
     function put(mesh, x, z, heading, more) {
       var o = {mesh: mesh, x: x, y: ground.height(x, z), z: z, heading: heading, slope: 0, scale: 1, tint: null};
       for (var k in more || {}) o[k] = more[k];
-      out.push(o); return o;
+      if (!wet || !wet(x, z)) out.push(o);          // nothing stands in the sea
+      return o;
     }
     function clear(x, z, road, lane) { return ground.near(x, z).d > road && ground.lane(x, z).d > lane; }
     function heading(i) { return Math.atan2(line.hx[i], line.hz[i]); }
@@ -565,9 +586,13 @@ WORLD_JS = r"""
           var q = [a[0] + (path[i][0] - a[0]) * u, 0, a[2] + (path[i][2] - a[2]) * u], mx = (p[0] + q[0]) / 2, mz = (p[2] + q[2]) / 2;
           var r = i % n, over0 = other(p[0], p[2], r), over1 = other(q[0], q[2], r), crossing = over0 || over1 || other(mx, mz, r);
           var y0 = over0 ? line.y[r] : ground.height(p[0], p[2]), y1 = over1 ? line.y[r] : ground.height(q[0], q[2]);
+          // (in the streets, where the ground there is another stretch's, the wall stands at this road's height)
+          if (city && Math.abs(y0 - line.y[r]) > 1.5) y0 = line.y[r];
+          if (city && Math.abs(y1 - line.y[r]) > 1.5) y1 = line.y[r];
           s += 4;
           // (a piece that would still stand steeper than any road is left out)
-          if (ground.edge[k][r] > TK_HALF + (ground.twin[r] ? 0.9 : 1.2) && Math.abs(y1 - y0) < 1.2 && (crossing || clear(mx, mz, TK_HALF + 1, 12))) {
+          // (in the streets a wall runs wherever the road has an edge, but where the pit lane meets it)
+          if (ground.edge[k][r] > TK_HALF + (city ? 0.5 : ground.twin[r] ? 0.9 : 1.2) && Math.abs(y1 - y0) < 1.2 && (crossing || clear(mx, mz, TK_HALF + (city ? 0.4 : 1), city ? 6.5 : 12))) {
             // (in the streets it is all walls and fences: their cameras stand higher)
             var h = Math.atan2(q[0] - p[0], q[2] - p[2]), wall = city || (noise(s, k + 1) > 0.52 || s < 400 || s > line.length - 500) && !filmed(mx, mz);
             if (!k) h += Math.PI;
@@ -745,7 +770,7 @@ WORLD_JS = r"""
       for (var u = -nu; u <= nu; u++) for (var v = -nv; v <= nv; v++) {
         if (Math.abs(u) !== nu && Math.abs(v) !== nv && (u + v) % 2) continue;      // the rim, and half of the inside
         var x = f.cx + f.ax[0] * f.hx * u / nu + f.az[0] * f.hz * v / nv, z = f.cz + f.ax[1] * f.hx * u / nu + f.az[1] * f.hz * v / nv;
-        if (seen(x, z) || ground.lane(x, z).d < 9 || (plan && plan.covers(x, z, 2))) return 99;
+        if (seen(x, z) || ground.lane(x, z).d < 9 || (plan && plan.covers(x, z, 2)) || (wet && wet(x, z) > 0)) return 99;
         var q = ground.near(x, z);
         worst = Math.max(worst, ground.edge[q.side > 0 ? 1 : 0][q.i] + need - q.d);
       }
@@ -780,11 +805,13 @@ WORLD_JS = r"""
       old: [[0.97, 0.91, 0.8], [0.94, 0.81, 0.64], [0.96, 0.86, 0.8], [0.99, 0.96, 0.9], [0.9, 0.73, 0.6], [0.98, 0.89, 0.7], [0.93, 0.9, 0.84]],
       flat: [[0.96, 0.96, 0.94], [0.86, 0.86, 0.84], [0.93, 0.89, 0.81], [0.77, 0.78, 0.8], [0.99, 0.97, 0.94], [0.88, 0.84, 0.78]],
       glass: [[0.82, 0.88, 0.93], [0.72, 0.78, 0.84], [0.9, 0.91, 0.93], [0.64, 0.7, 0.75], [0.86, 0.86, 0.82]],
-      low: [[0.94, 0.88, 0.76], [0.97, 0.95, 0.9], [0.86, 0.81, 0.71], [0.9, 0.9, 0.88]]
+      low: [[0.94, 0.88, 0.76], [0.97, 0.95, 0.9], [0.86, 0.81, 0.71], [0.9, 0.9, 0.88]],
+      // honey limestone (Baku's old town and boulevard), for "old" and "low" where the setting's stone is honey
+      honey: [[0.93, 0.79, 0.56], [0.88, 0.73, 0.5], [0.96, 0.85, 0.64], [0.84, 0.69, 0.48], [0.91, 0.78, 0.6], [0.97, 0.89, 0.72]]
     };
     var lastTint = -1;
     function tint(kind) {
-      var list = TINTS[kind.replace(/_.*/, "")], k = Math.floor(rnd() * list.length);
+      var group = kind.replace(/_.*/, ""), list = TINTS[setting.stone === "honey" && (group === "old" || group === "low") ? "honey" : group], k = Math.floor(rnd() * list.length);
       if (k === lastTint) k = (k + 1) % list.length;
       lastTint = k; var t = list[k], m = 0.95 + 0.08 * rnd();
       return [t[0] * m, t[1] * m, t[2] * m];
@@ -793,8 +820,9 @@ WORLD_JS = r"""
     function pick(row, last) {
       var style = setting.style, tall = setting.tall || 0, u = rnd(), far = row >= 3, kinds;
       // (towers mostly stand a street or two back, so that the road is not a canyon)
-      if (style === "glass") kinds = u < (far ? 0.12 * tall : row ? 0.25 + 0.35 * tall : 0.05 + 0.15 * tall) ? ["glass_a", "glass_b", "glass_c"] : far && u < 0.75 ? ["flat_c", "low_a", "flat_a"] : ["flat_a", "flat_b", "flat_c"];
-      else if (style === "old") kinds = u < (far ? 0.35 : row ? 0.62 : 0.86) ? ["old_a", "old_b", "old_c"] : u < 1 - 0.5 * tall * (row ? 1 : 0.3) ? ["flat_a", "flat_c", "old_c", "low_b"] : ["flat_b", "flat_a"];
+      if (style === "glass") kinds = u < (far ? 0.12 * tall : row ? 0.25 + 0.35 * tall : 0.05 + 0.15 * tall) ? ["glass_a", "glass_c"] : far && u < 0.75 ? ["flat_c", "low_a", "flat_a"] : ["flat_a", "flat_c"];     // (the cool towers)
+      else if (style === "low") kinds = u < 0.8 ? ["low_a", "low_b"] : u < 0.97 ? ["flat_c", "low_b"] : ["flat_a", "flat_c"];
+      else if (style === "old") kinds = u < (far ? 0.35 : row ? 0.62 : 0.86) ? (setting.stone === "honey" ? ["old_b", "old_a", "old_b", "old_c"] : ["old_a", "old_b", "old_c"]) : u < 1 - 0.5 * tall * (row ? 1 : 0.3) ? ["flat_a", "flat_c", "old_c", "low_b"] : ["flat_b", "flat_a"];
       else kinds = u < (far ? 0.6 : 0.08) ? ["flat_c", "low_a", "low_b", "old_c"] : u < 1 - 0.6 * tall ? ["flat_a", "flat_c", "flat_b"] : ["flat_b", "glass_b"];
       var k = kinds[Math.floor(rnd() * kinds.length)];
       return k === last ? kinds[(kinds.indexOf(k) + 1) % kinds.length] : k;
@@ -835,15 +863,23 @@ WORLD_JS = r"""
       var PALMS = ["palm_a", "palm_b", "palm_c"];
       for (var k = 0; k < 2; k++) {
         var sg = k ? 1 : -1, s0 = 10 * rnd();
-        for (var s = s0, c = 0; s < line.length - 8; s += 14 + 4 * rnd(), c++) {
-          var r = index(s), p = ground.at(r, sg * (ground.edge[k][r] + back), 0), q = ground.near(p[0], p[2]);
+        for (var s = s0, c = 0, steep = false; s < line.length - 8; s += steep ? 7 + 3 * rnd() : 14 + 4 * rnd(), c++) {
+          var r = index(s), p = ground.at(r, sg * (ground.edge[k][r] + back), 0), q = ground.near(p[0], p[2]), rise = 0;
+          // where the land rises hard behind the wall (a blank face of concrete), a close row of tall palms
+          // and lamps before it (trunks and posts are thin: only the cameras' own lines of sight keep them away)
+          for (var o = 6; o <= 26 && lamps && palms; o += 5) { var up = ground.at(r, sg * (ground.edge[k][r] + o), 0); rise = Math.max(rise, ground.height(up[0], up[2]) - ground.height(p[0], p[2])); }
+          steep = rise > 5;
           var lamp = lamps && c % 2 === 0, mesh = lamp ? "streetlamp" : PALMS[Math.floor(rnd() * 3)];
-          if (!lamp && rnd() > palms) continue;
+          if (!lamp && !steep && rnd() > palms) continue;
           if (masts && lamp) continue;                    // at night the masts light the road
-          var f = foot(p[0], p[2], heading(r) + (k ? 0 : Math.PI), 1.2, 1.2, 0);
-          if (q.d < ground.edge[q.side > 0 ? 1 : 0][q.i] + back - 0.6 || seen(p[0], p[2]) || ground.lane(p[0], p[2]).d < 8 || (plan && plan.covers(p[0], p[2], 2)) || !roomFor(f, 0.5)) continue;
+          // a rain tree stands further back, its wide crown clear of the wall and of the cameras' view
+          var rain = !lamp && rnd() < (setting.raintrees || 0), size = 0.6 + 0.2 * rnd();      // (crown 16 m across at full size)
+          if (rain) { p = ground.at(r, sg * (ground.edge[k][r] + 7.2), 0); q = ground.near(p[0], p[2]); }
+          var f = rain ? foot(p[0], p[2], heading(r) + (k ? 0 : Math.PI), 16 * size, 8 * size, 8 * size) : foot(p[0], p[2], heading(r) + (k ? 0 : Math.PI), 1.2, 1.2, 0);
+          if (q.d < ground.edge[q.side > 0 ? 1 : 0][q.i] + (rain ? 7.2 : back) - 0.6 || (steep ? inSight(p[0], p[2], 1.5) : seen(p[0], p[2])) || (rain && inSight(p[0], p[2], 11.4 * size)) || ground.lane(p[0], p[2]).d < (rain ? 14 : 8) || (plan && plan.covers(p[0], p[2], rain ? 8 : 2)) || !roomFor(f, 0.5)) continue;
           keep(f);
-          put(mesh, p[0], p[2], lamp ? f.h : rnd() * 6.28, lamp ? null : {scale: 0.8 + 0.4 * rnd(), tint: [0.92 + 0.12 * rnd(), 0.95 + 0.08 * rnd(), 0.9]});
+          if (rain) { put("raintree", p[0], p[2], rnd() * 6.28, {scale: size, tint: [0.9 + 0.12 * rnd(), 0.95 + 0.08 * rnd(), 0.88]}); continue; }
+          put(mesh, p[0], p[2], lamp ? f.h : rnd() * 6.28, lamp ? null : {scale: steep ? 1.05 + 0.3 * rnd() : 0.8 + 0.4 * rnd(), tint: [0.92 + 0.12 * rnd(), 0.95 + 0.08 * rnd(), 0.9]});
         }
       }
     }
@@ -867,21 +903,65 @@ WORLD_JS = r"""
       if (masts) floodlights();
       pavement(1.4, true);
       if (open > 8) pavement(4.3 + open * (0.35 + 0.3 * rnd()), false);
+      if (setting.resorts) resorts(open);
       // the first row hard behind the pavement; then rows further back, fewer and fewer far out. After the
       // second, smaller ones fill what is left between two stretches of road close together.
-      for (var r = 0; r < 12 && built < BUILT; r++) for (var k = 0; k < 2; k++) {
+      // A low town ("low") is open: plots stand empty between its buildings, and it soon thins out.
+      var low = setting.style === "low";
+      for (var r = 0; r < (low ? 5 : 12) && built < BUILT; r++) for (var k = 0; k < 2; k++) {
         var front = function (i) { return ground.edge[k][i] + 4.3 + open + r * pitch; };
         front.need = 4.3 + open + r * pitch - 0.6;
-        row(k, r, front, r < 2 ? 1 : Math.max(0.2, 1 - 0.16 * (r - 1)));
+        row(k, r, front, low ? [0.6, 0.45, 0.3, 0.2, 0.15][r] : r < 2 ? 1 : Math.max(0.2, 1 - 0.16 * (r - 1)));
         if (r === 1 && k === 1) fill(100 + open);
+      }
+      skyline(setting.skyline || 0);
+    }
+    // The Strip: on the longest straight away from the pit lane, resort hotels side by side on both sides, set back
+    // behind their forecourts, each washed in its own colour of light (second) with LED bands in another (accent).
+    var GLOWS = [[0.58, 0.22, 0.95], [1, 0.32, 0.68], [0.22, 0.46, 1], [1, 0.74, 0.26], [0.2, 0.88, 0.84]];
+    function resorts(open) {
+      var best = null, from = -1, i;
+      for (i = 0; i <= n; i++) {
+        var p = ground.at(i % n, 0, 0), straight = i < n && Math.abs(bend[i]) < 1 / 700 && ground.lane(p[0], p[2]).d > 40;
+        if (straight && from < 0) from = i;
+        if (!straight && from >= 0) { if (!best || line.s[i - 1] - line.s[from] > best[1] - best[0]) best = [line.s[from], line.s[i - 1]]; from = -1; }
+      }
+      if (!best || best[1] - best[0] < 300) return;
+      var kinds = ["resort_a", "resort_b", "resort_c"];
+      for (var k = 0; k < 2; k++) {
+        var lastWash = -1, lastBand = -1, lastKind = -1;
+        for (var s = best[0] + 30 + 40 * rnd(); s < best[1] - 110; ) {
+          var kind = Math.floor(rnd() * 3); if (kind === lastKind) kind = (kind + 1) % 3;
+          var L = TK_BUILDINGS[kinds[kind]][0], r = index(s + L / 2), sg = k ? 1 : -1, p = ground.at(r, sg * (ground.edge[k][r] + 4.3 + open + 4 * rnd()), 0), h = heading(r) + (k ? 0 : Math.PI);
+          var wash = Math.floor(rnd() * 5); if (wash === lastWash) wash = (wash + 1) % 5;
+          var band = Math.floor(rnd() * 5); while (band === wash || band === lastBand) band = (band + 1) % 5;
+          if (building(kinds[kind], p[0], p[2], h, 4.3 + open - 0.6, {tint: [0.97, 0.95, 0.9], scale: [1, 0.9 + 0.2 * rnd(), 1], second: GLOWS[wash], accent: GLOWS[band]})) {
+            lastKind = kind; lastWash = wash; lastBand = band; s += L + 16 + 20 * rnd();
+          } else s += 8;
+        }
+      }
+    }
+    // A few towers far off, close together, as a town's centre seen across open ground; not in the sea.
+    function skyline(count) {
+      var mx = 0, mz = 0, R = 0, i, placed = 0, kinds = setting.glow === "white" ? ["glass_a", "glass_c"] : ["glass_b", "flat_b"];     // (cool or warm glass)
+      if (!count) return;
+      for (i = 0; i < n; i++) { mx += line.x[i] / n; mz += line.z[i] / n; }
+      for (i = 0; i < n; i++) R = Math.max(R, tkFar(line.x[i] - mx, line.z[i] - mz));
+      var toward = 6.283 * rnd();
+      if (wet && wet(mx + Math.cos(toward) * (R + 500), mz + Math.sin(toward) * (R + 500))) toward += Math.PI;
+      for (var t = 0; t < count * 25 && placed < count; t++) {
+        var a = toward + 0.6 * (rnd() - 0.5), d = R + 350 + 300 * rnd(), x = mx + Math.cos(a) * d, z = mz + Math.sin(a) * d, kind = kinds[Math.floor(rnd() * kinds.length)];
+        if (wet && wet(x, z)) continue;
+        if (building(kind, x, z, Math.atan2(-(mz - z), mx - x), 200, {tint: tint(kind), scale: [1, 0.7 + 0.5 * rnd(), 1]})) placed++;
       }
     }
     function fill(reach) {               // on a grid of 11 m, a small building facing the nearest road, where one fits
       var open = setting.open || 0;
       var x0 = Math.min.apply(null, line.x) - reach, z0 = Math.min.apply(null, line.z) - reach, x1 = Math.max.apply(null, line.x) + reach, z1 = Math.max.apply(null, line.z) + reach;
-      var small = setting.style === "old" ? ["old_c", "old_a", "flat_c", "low_b"] : setting.style === "glass" ? ["flat_c", "flat_a", "low_a", "glass_b"] : ["flat_c", "low_b", "flat_a", "low_a"], last = null;
+      var small = setting.style === "low" ? ["low_a", "low_b", "low_b", "flat_c"] : setting.style === "old" ? ["old_c", "old_a", "flat_c", "low_b"] : setting.style === "glass" ? ["flat_c", "flat_a", "low_a", "glass_c"] : ["flat_c", "low_b", "flat_a", "low_a"], last = null;
       for (var x = x0; x < x1; x += 11) for (var z = z0; z < z1; z += 11) {
         var px = x + 6 * rnd() - 3, pz = z + 6 * rnd() - 3, q = ground.near(px, pz);
+        if (setting.style === "low" && rnd() < 0.6) continue;
         if (q.d > reach || q.d < ground.edge[q.side > 0 ? 1 : 0][q.i] + 6 + open) continue;
         var vx = line.x[q.i] - px, vz = line.z[q.i] - pz, kind = small[Math.floor(rnd() * small.length)];
         if (kind === last) kind = small[(small.indexOf(kind) + 1) % small.length];
@@ -912,18 +992,21 @@ WORLD_JS = r"""
       if (plan && plan.bays.length) plan.bays.forEach(function (bay) {
         for (var m = -1; m <= 1; m += 2) { var q = plan.place(bay.s, (plan.yard || plan.back) + 5 + 2 * rnd(), m * 3); palm(q[0], q[1]); }
       });
-      // a few low buildings in twos and threes, and for a marina some taller ones further off
-      var groups = 0, many = Math.max(6, Math.round(line.length / 600));
-      for (var t = 0; t < 400 && groups < many; t++) {
+      // a few low buildings in twos and threes, and for a marina some taller ones further off; a desert town
+      // ("town") has many more, low and modern, and its centre's towers stand far off
+      var town = setting.town || 0, groups = 0, many = Math.round(Math.max(6, Math.round(line.length / 600)) * (1 + 5 * town));
+      for (var t = 0; t < 400 * (1 + 5 * town) && groups < many; t++) {
         i = Math.floor(rnd() * n); k = rnd() < 0.5 ? 0 : 1;
-        var sg = k ? 1 : -1, away = ground.edge[k][i] + 40 + 220 * rnd(), placed = 0, h = heading(i) + (k ? 0 : Math.PI);
+        var sg = k ? 1 : -1, away = ground.edge[k][i] + 40 + (town ? 130 : 220) * rnd(), placed = 0, h = heading(i) + (k ? 0 : Math.PI);
         for (var c = 0; c < 2 + Math.floor(rnd() * 3); c++) {
-          var tall = (setting.tall || 0) > rnd() * 1.5, kind = tall ? (setting.style === "glass" && rnd() < 0.5 ? "glass_b" : "flat_b") : rnd() < 0.5 ? "low_a" : "low_b";
+          // (a town's towers are its skyline, far off, never beside the track)
+          var tall = !town && (setting.tall || 0) > rnd() * 1.5, kind = tall ? (setting.style === "glass" && rnd() < 0.5 ? "glass_b" : "flat_b") : town ? ["low_a", "low_b", "flat_c", "flat_a", "low_a"][Math.floor(rnd() * 5)] : rnd() < 0.5 ? "low_a" : "low_b";
           var p = ground.at(i, sg * (away + (tall ? 150 : 0)), 0), along = (c - 1) * 26;
-          if (building(kind, p[0] + Math.sin(h) * along, p[2] + Math.cos(h) * along, h, 30, {tint: tint(tall ? kind : "low"), scale: [1, 0.85 + 0.3 * rnd(), 1]})) placed++;
+          if (building(kind, p[0] + Math.sin(h) * along, p[2] + Math.cos(h) * along, h, 30, {tint: tint(tall || town ? kind : "low"), scale: [1, 0.85 + 0.3 * rnd(), 1]})) placed++;
         }
         if (placed) groups++;
       }
+      skyline(setting.skyline || 0);
       // rocks and dry bushes, in loose patches where a slow noise says so, well behind the barriers
       var bushes = 0, rocks = 0;
       for (t = 0; t < 30000 && bushes < 4200; t++) {
