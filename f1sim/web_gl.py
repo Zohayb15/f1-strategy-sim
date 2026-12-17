@@ -1009,6 +1009,8 @@ _GL_JS = r"""
     var PLAIN = {carbon: [0.25, 0.25, 0.26], rubber: [0.2, 0.2, 0.2], glass: [0.12, 0.13, 0.14]}, ROUGH = {paint: 0.36, carbon: 0.38, rubber: 0.86, glass: 0.05, compound: 0.75, cutout: 0.85}, COAT = {paint: 1, carbon: 0.5};
     async function material(name, m) {
       var c = (m.color || PLAIN[m.kind] || [1, 1, 1]).map(function (v) { return Math.pow(v, 2.2); }), place = TK_PLACES.indexOf(name.replace("decal:", ""));
+      // the old wall's and Maiden Tower's corners carry honey colours that turn the pale stone orange: undone
+      if (name === "limestone") c = [c[0], c[1] * 1.25, c[2] * 1.9];
       return {name: name, kind: KINDS[m.kind] || 0, base: [c[0], c[1], c[2], 0.45], pbr: [m.metal === undefined ? m.kind === "paint" ? 0.25 : m.orm ? 1 : 0 : m.metal, m.rough === undefined && m.orm ? 1 : m.rough === undefined ? ROUGH[m.kind] || 0.7 : m.rough, m.coat === undefined ? COAT[m.kind] || 0 : m.coat, m.glow === undefined ? m.kind === "light" ? 1 : 0 : m.glow],
         albedo: await picture(m.albedo, true), normals: await picture(m.normal), orm: await picture(m.orm), mask: await picture(m.mask), two: !!m.doubleSided || m.kind === "cutout",
         repeat: m.repeat || [1, 1], cell: m.kind === "cutout" ? [m.blend ? 1 : 0].concat(m.floodlit || (m.glows ? [-1, 0, 0] : [0, 0, 0])) : m.kind === "facade" ? [(m.cells || [1, 1])[0], (m.cells || [1, 1])[1], m.wash ? 1 : 0, m.led ? 1 : 0] : m.kind === "light" ? [0, 0, 0, m.sphere ? 3 : name === "band" ? 2 : 0] : place < 0 ? null : [place % 2 / 2, Math.floor(place / 2) / 5, 0.5, 0.2],
