@@ -93,6 +93,10 @@ MATERIALS.update({
                   "rough": 0.3, "glows": True},
     "flame_skin": {**MATERIALS["facade_glass"], "led": True},
     "facade_hotel": {**MATERIALS["facade_glass"], "warm": True},
+    # the three towers' terrace: its lit edge (a strip 2.6 m deep round y 199.6, never thinner than a few pixels
+    # on screen) and its underside, washed with light after dark
+    "terrace_edge": {"kind": "light", "color": [1, 0.97, 0.9], "glow": 3.5, "grow": [199.6, 1.3]},
+    "terrace_under": {"kind": "light", "color": [1, 0.96, 0.9], "glow": 1.6, "rough": 0.7, "soffit": True},
     "limestone": {"kind": "solid", "albedo": "world_ashlar.webp", "normal": "world_concrete_n.webp", "rough": 0.85,
                   "repeat": [0.25, 0.25]},
 })
