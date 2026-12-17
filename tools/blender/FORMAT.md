@@ -205,7 +205,7 @@ One of each, placed by hand per circuit (`tools/blender/world_marks.py`). Metres
 | `maiden_tower` | Baku | 29 m high, 16.5 m across, its buttress to +x | the middle of its foot |
 | `flame_tower` | Baku | 182 m high, about 46 m across at its widest | the middle of its foot; three stand together (the placement lane scales and turns them) |
 | `marina_hotel` | Yas Marina | 200 m along z, 92 m across (x = -46 to 46), the grid shell to 60 m. Two hotel blocks: x = -36 to -13.5, z = -60 to 60, 36 m high; x = 13.5 to 34, z = -55 to 55, 32 m high. A two-floor bridge between them, z = 18 to 32, y = 9 to 16 | the road's middle at road level; the road runs through it along z at x = 0. Nothing is lower than 9 m within 12 m of x = 0; the shell's ends come down to the ground at x = ±14. Anchor `bridge`: the middle of the bridge's underside, (0, 9, 25) |
-| `garden` | Monaco | 40 m along z, 30 m across (x = -15 to 15); all under 4 m but its few palms (to 7 m) | the middle at the ground; lawn beds in hedges, gravel paths, a small round pavilion in the middle, low palms at the corners |
+| `garden` | Monaco | 40 m along z, 30 m across (x = -15 to 15); all under 4 m | the middle at the ground; lawn beds in hedges, gravel paths, a small round pavilion in the middle. Anchors `palm_1` to `palm_4` at its corners, where the placement lane stands `palm_a` (low palms) |
 | `pool` | Monaco | 60 m along z, 30 m across (x = -15 to 15); all under 5 m | the middle at the ground; the open-air pool (water 50 m by 18 m, 0.3 m below the deck) nearer +x, low stands along -x, small white buildings at both ends |
 
 Materials:
@@ -220,4 +220,4 @@ Materials:
 - `limestone`: kind `solid`, picture `world_ashlar.webp` (limestone courses, 4 m, pale warm cream: a tint near white gives pale cream), uv in metres;
   Baku's wall, towers and the Maiden Tower.
 - Also used: `prop`, `concrete`, `glass`, `facade_*`, `neon` (the fairground, the casino's lamps), `band` (the big wheel's
-  rim, the sphere's base), `lamp` (the tunnel's strip lights), `grass` and `gravel` (the garden's lawns, hedges and paths), `trunk` and `frond` (its palms). Anchors: `hub` (the axle) on `bigwheel` and `ferris`, `bridge` on `marina_hotel`.
+  rim, the sphere's base), `lamp` (the tunnel's strip lights), `grass` and `gravel` (the garden's lawns, hedges and paths). Anchors: `hub` (the axle) on `bigwheel` and `ferris`, `bridge` on `marina_hotel`, `palm_1` to `palm_4` on `garden`.

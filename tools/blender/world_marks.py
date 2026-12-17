@@ -637,6 +637,88 @@ def marina_hotel(lod):
     return k
 
 
+def garden(lod):
+    """A formal garden 40 m by 30 m: lawn beds in clipped hedges, gravel paths, flowers, a round
+    pavilion in the middle; anchors palm_1 to palm_4 for low palms at its corners."""
+    k = Kit(317)
+    k.plate("gravel", [(15, 0.02, 20), (15, 0.02, -20), (-15, 0.02, -20), (-15, 0.02, 20)], (0, 1, 0), METRES, (1.0, 0.97, 0.9))
+    hedge = (0.55, 0.75, 0.5)
+    beds = [(sx * 2.0, sx * 13.5, sz * 8.0, sz * 18.5) for sx in (-1, 1) for sz in (-1, 1)] + [(sx * 8.0, sx * 13.5, -5.0, 5.0) for sx in (-1, 1)]
+    for bed in beds:
+        x0, x1 = sorted(bed[:2])
+        z0, z1 = sorted(bed[2:])
+        k.box("grass", (x0, 0.0, z0), (x1, 0.12, z1), METRES, (1.05, 1.1, 1.0), skip="y")
+        if lod == 2:
+            continue
+        for q in ((x0, z0, x1, z0 + 0.6), (x0, z1 - 0.6, x1, z1), (x0, z0 + 0.6, x0 + 0.6, z1 - 0.6), (x1 - 0.6, z0 + 0.6, x1, z1 - 0.6)):
+            k.box("grass", (q[0], 0.12, q[1]), (q[2], 0.95, q[3]), METRES, hedge, skip="y")
+        for i, c in enumerate(((0.9, 0.45, 0.55),) if lod == 0 else ()):   # rings of flowers, flat
+            e = 1.4 + 1.1 * i
+            xa, xb, za, zb = x0 + e, x1 - e, z0 + e, z1 - e
+            if xb - xa < 1.6 or zb - za < 1.6:
+                break
+            for q in ((xa, za, xb, za + 0.7), (xa, zb - 0.7, xb, zb), (xa, za + 0.7, xa + 0.7, zb - 0.7), (xb - 0.7, za + 0.7, xb, zb - 0.7)):
+                k.quad("prop", (q[2], 0.2, q[3]), (q[2], 0.2, q[1]), (q[0], 0.2, q[1]), (q[0], 0.2, q[3]), R["plain"], c, normal=(0, 1, 0))
+    # the round middle: a gravel circle, a ring of hedge, a pavilion of eight columns under a dome
+    if lod < 2:
+        k.lathe("grass", [(6.0, 0.0), (6.0, 0.9), (5.3, 0.9), (5.3, 0.12)], (24, 12)[lod], METRES, hedge)
+        k.lathe("gravel", [(5.3, 0.13), (0.0, 0.13)], (24, 12)[lod], METRES, (1.02, 1.0, 0.94))
+    stone = (0.95, 0.93, 0.88)
+    k.lathe("prop", [(3.4, 0.0), (3.4, 0.45), (0.0, 0.45)], (16, 10, 6)[lod], R["plain"], stone)
+    if lod < 2:
+        for i in range(8):
+            t = i * math.pi / 4
+            k.rod("prop", (2.9 * math.cos(t), 0.45, 2.9 * math.sin(t)), (2.9 * math.cos(t), 2.9, 2.9 * math.sin(t)), 0.16, 6, R["plain"], stone)
+    k.lathe("prop", [(3.3, 2.9), (3.3, 3.2), (2.6, 3.4), (1.6, 3.8), (0.2, 3.95)], (16, 10, 6)[lod], R["slats"], COPPER)
+    for i, (x, z) in enumerate(((-14.3, -19.3), (14.3, 19.3), (14.3, -19.3), (-14.3, 19.3))):
+        k.anchors[f"palm_{i + 1}"] = np.array([x, 0.0, z])                # low palms (palm_a) stand here
+    return k
+
+
+def pool(lod):
+    """The harbour's open-air pool, 60 m by 30 m: blue water in a white deck, low stands along -x,
+    small white buildings at both ends."""
+    k = Kit(318)
+    white = (0.95, 0.95, 0.94)
+    x0, x1, z0, z1 = -5.0, 13.0, -25.0, 25.0                            # the water
+    d = 0.3
+    for lo, hi in (((-15, 0, -30), (x0, d, 30)), ((x1, 0, -30), (15, d, 30)), ((x0, 0, -30), (x1, d, z0)), ((x0, 0, z1), (x1, d, 30))):
+        k.box("concrete", lo, hi, METRES, (1.12, 1.12, 1.1), skip="y")
+    blue = (0.22, 0.62, 0.82)
+    k.quad("prop", (x1, 0.02, z1), (x1, 0.02, z0), (x0, 0.02, z0), (x0, 0.02, z1), R["plain"], blue, normal=(0, 1, 0))
+    if lod < 2:                                                         # the basin's inner walls, the lane lines
+        for a, b in (((x0, z0), (x0, z1)), ((x1, z1), (x1, z0)), ((x1, z0), (x0, z0)), ((x0, z1), (x1, z1))):
+            A, B = np.array([a[0], 0, a[1]], float), np.array([b[0], 0, b[1]], float)
+            k.quad("prop", B + [0, 0.02, 0], A + [0, 0.02, 0], A + [0, d, 0], B + [0, d, 0], R["plain"], (0.7, 0.88, 0.95))
+        if lod == 0:
+            for i in range(1, 8):
+                x = x0 + i * (x1 - x0) / 8
+                k.quad("prop", (x + 0.12, 0.03, z1 - 2), (x + 0.12, 0.03, z0 + 2), (x - 0.12, 0.03, z0 + 2), (x - 0.12, 0.03, z1 - 2),
+                       R["plain"], (0.1, 0.3, 0.55), normal=(0, 1, 0))
+            for z in (z0 + 0.4, z1 - 0.4):                              # rope lines of floats at the ends
+                k.box("prop", (x0, 0.02, z - 0.08), (x1, 0.12, z + 0.08), R["plain"], (0.9, 0.3, 0.2), skip="y")
+    # low stands along -x: four steps, a thin roof on posts
+    for i in range(4):
+        k.box("prop", (-15.0, d, -18.0), (-7.0 - 1.6 * i, d + 0.5 * (i + 1), 18.0), R["plain"], white, skip="y")
+    if lod < 2:
+        for z in np.linspace(-18, 18, 5):
+            k.rod("prop", (-14.6, d + 2.0, z), (-14.6, 4.4, z), 0.1, 4, R["metal"], white)
+        k.box("prop", (-15.2, 4.4, -18.5), (-8.5, 4.6, 18.5), R["plain"], white)
+    # small white buildings across both ends: glass below, a flat roof
+    for za, zb in ((-30.0, -26.5), (26.5, 30.0)):
+        k.box("prop", (-15.0, 0.0, za), (15.0, 4.6, zb), R["plain"], white, skip="y")
+        if lod < 2:
+            zf = zb if za < 0 else za
+            sgn = 1 if za < 0 else -1
+            for xa in np.arange(-13.0, 13.0, 4.0):
+                p = [(xa + 3.0, 0.6, zf + 0.02 * sgn), (xa, 0.6, zf + 0.02 * sgn), (xa, 3.4, zf + 0.02 * sgn), (xa + 3.0, 3.4, zf + 0.02 * sgn)]
+                if sgn > 0:
+                    p = [p[1], p[0], p[3], p[2]]
+                k.quad("glass", *p, R["plain"])
+            k.box("prop", (-15.2, 4.6, za - 0.2), (15.2, 4.9, zb + 0.2), R["plain"], (0.88, 0.88, 0.86))
+    return k
+
+
 # ---- pictures
 
 def paint_lattice():
@@ -716,4 +798,6 @@ MARKS = {
     "maiden_tower": (maiden_tower, 3, None, SHADE),
     "flame_tower": (flame_tower, 3, None, None),
     "marina_hotel": (marina_hotel, 3, None, None),
+    "garden": (garden, 3, None, None),
+    "pool": (pool, 3, None, SHADE),
 }
