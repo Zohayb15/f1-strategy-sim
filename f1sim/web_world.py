@@ -1443,6 +1443,17 @@ WORLD_JS = r"""
           t += beam + 1.6;
         }
       }
+      // between the jetties, big yachts moored stern-to along the quay itself, close under the road
+      if (m.yachts) for (var sq = m.s0 + 14; sq < m.s1 - 14; ) {
+        var qq = tkAt(line, sq), ux0 = -qq.hz * m.sg, uz0 = qq.hx * m.sg, r1 = TK_HALF + 2;
+        while (r1 < 60 && ground.water(qq.x + ux0 * r1, qq.z + uz0 * r1) > -1) r1 += 0.5;
+        var yk = mrnd() < 0.6 ? "yacht_a" : "yacht_b", sc = yk === "yacht_a" ? 1.1 + 0.25 * mrnd() : 1.3 + 0.2 * mrnd(), YB = TK_MARKS[yk];
+        var back = 2 - YB[2] * sc, yx = qq.x + ux0 * (r1 + back), yz = qq.z + uz0 * (r1 + back), hq = Math.atan2(ux0, uz0), fq = markFoot(yk, yx, yz, hq, sc);
+        if (r1 < 60 && mrnd() < 0.8 && inWater(fq, 0.6) && roomFor(fq, 1.2)) {
+          landmark(yk, yx, yz, hq, {scale: sc, tint: [0.98 + 0.02 * mrnd(), 0.98, 0.97]}, ground.waterAt(yx, yz).level, 0.6);
+          sq += (YB[1] - YB[0]) * sc + 2.5;
+        } else sq += 6;
+      }
       for (var b = 0, boats = 0; b < 6 * (m.boats || 0) && boats < m.boats; b++) {      // small boats by the quay
         var qb = tkAt(line, m.s0 + (m.s1 - m.s0) * mrnd()), ux = -qb.hz * m.sg, uz = qb.hx * m.sg, d = TK_HALF + 2;
         while (d < 120 && ground.water(qb.x + ux * d, qb.z + uz * d) > -2) d += 1;
