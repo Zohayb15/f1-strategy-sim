@@ -37,7 +37,7 @@ COUNTRY_GROUND, COUNTRY_DRESS = "831c9a0f", "eb3d0c7"
 _CHECK = r"""
 var D = {track: null}, TK;
 __PURE__
-// (what goes into a digest is rounded to the millimetre: the last digits of a sine differ between versions of Node)
+// (what goes into a digest is rounded, the ground to the centimetre and the scenery to the millimetre: the last digits of a sine differ between versions of Node)
 function digest(s) { var h = 2166136261; for (var i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0).toString(16); }
 // Exact distance from a point to a polyline, near the point the grid gives
 function closest(l, near) {
@@ -403,7 +403,7 @@ class Made(unittest.TestCase):
         self.assertGreater(o["count"].get("fence", 0), 100)
         self.assertNotIn("armco", o["count"])
         self.assertNotIn("lightpole", o["count"])
-        self.assertLess(o["dress"], 500)
+        self.assertLess(o["dress"], 1500)                 # (about 250 ms here; slower CI machines need room)
 
     def test_a_city_up_a_hill_and_back(self):
         for case in ("hill", "close"):
