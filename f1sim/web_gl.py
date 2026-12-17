@@ -378,8 +378,8 @@ vec3 dark(vec3 d, vec3 S) {                         // the sky after sunset: dus
     vec3 rim = mix(vec3(0.3, 0.24, 0.32), vec3(1.25, 0.5, 0.17), pow(toward, 2.5));
     return mix(z, rim, low * mix(0.45, 1.0, pow(toward, 2.0)));
   }
-  vec3 glow = look.y > 1.5 ? vec3(0.075, 0.052, 0.034) : vec3(0.045, 0.038, 0.032);
-  return mix(vec3(0.0035, 0.0055, 0.012), vec3(0.007, 0.009, 0.016), exp(-h * 4.0)) + glow * exp(-h * 14.0);
+  vec3 glow = look.y > 1.5 ? vec3(0.06, 0.042, 0.028) : vec3(0.03, 0.027, 0.025);
+  return mix(vec3(0.0012, 0.0019, 0.0045), vec3(0.003, 0.0042, 0.0085), exp(-h * 4.0)) + glow * exp(-h * 16.0);
 }
 // a skyline round the horizon at x (0..1 round it): the height of its roofs, and which building
 vec2 skyline(float x, float n, float o) {
@@ -491,8 +491,10 @@ vec3 first(vec3 d) {
   s = mix(edge * dim, s, smoothstep(trees - 0.004, trees + 0.006, d.y));
   ground *= look.x < 0.5 ? 1.0 : 0.2;
   if (look.x > 0.5) {                               // the floodlights round the track: bright spots for paint and glass to mirror
-    float k = t * 56.0, m = fract(k) - 0.5, e = d.y - (0.07 + 0.08 * hash(vec2(floor(k), 7.0)));
-    s += vec3(1.0, 0.98, 0.94) * 40.0 * exp(-m * m * 700.0 - e * e * 60000.0) * step(0.3, hash(vec2(floor(k), 9.0)));
+    for (int i = 0; i < 3; i++) {                   // far masts low down, near ones higher up
+      float o = float(i), k = t * (60.0 - 18.0 * o) + 0.37 * o, m = fract(k) - 0.5, e = d.y - (0.06 + 0.12 * o + 0.06 * hash(vec2(floor(k), 7.0 + o)));
+      s += vec3(1.0, 0.98, 0.95) * (40.0 - 10.0 * o) * exp(-m * m * (700.0 - 200.0 * o) - e * e * (60000.0 - 25000.0 * o)) * step(0.35, hash(vec2(floor(k), 9.0 + o)));
+    }
   }
   return mix(ground, s, smoothstep(-0.012, 0.012, d.y));
 }
@@ -547,7 +549,7 @@ void main() {
 
 # the last step: blur of what rushes past, glow, and the small faults of a camera
 _LAST_FS = """#version 300 es
-precision highp float; in vec2 at; out vec4 color; uniform sampler2D scene, depth, glow, noise; uniform mat4 then; uniform vec4 part; uniform vec2 pixel; uniform float rush, grain;
+precision highp float; in vec2 at; out vec4 color; uniform sampler2D scene, depth, glow, noise; uniform mat4 then; uniform vec4 part; uniform vec2 pixel; uniform float rush, grain, bloom;
 void main() {
   vec2 lim = part.xy - pixel * 0.5, uv = min((at * 0.5 + 0.5) * part.xy, lim); vec4 c = texture(scene, uv); vec3 s = c.rgb;
   if (rush > 0.0 && c.a > 0.02) {
@@ -562,7 +564,7 @@ void main() {
     vec3 a = texture(scene, uv + vec2(pixel.x, 0.0)).rgb + texture(scene, uv - vec2(pixel.x, 0.0)).rgb + texture(scene, uv + vec2(0.0, pixel.y)).rgb + texture(scene, uv - vec2(0.0, pixel.y)).rgb;
     s += clamp(s - a * 0.25, -0.06, 0.06) * 0.45;
   }
-  s += texture(glow, uv).rgb * 0.35;
+  s += texture(glow, uv).rgb * bloom;
   s *= 1.0 - 0.13 * dot(at, at) * 0.5;
   s += (texture(noise, gl_FragCoord.xy / 256.0 + grain).rgb - 0.5) * 0.018;
   color = vec4(s, 1.0);
@@ -1412,7 +1414,7 @@ _GL_JS = r"""
       var then = tkTimes(tkEye(cam.still ? eye : [eye[0] - back[0], eye[1] - back[1], eye[2] - back[2]], [cam.to[0] - back[0], cam.to[1] - back[1], cam.to[2] - back[2]], cam.fov, aspect, cam.near), undo);
       gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(box[0], box[1], box[2], box[3]); gl.useProgram(G.last.p);
       bind(UNITS.scene, gl.TEXTURE_2D, T.scene); bind(UNITS.depth, gl.TEXTURE_2D, T.depth); bind(UNITS.glow, gl.TEXTURE_2D, q[3] ? T.glow[0].t : black);
-      gl.uniformMatrix4fv(G.last.U.then, false, new Float32Array(then)); gl.uniform4f(G.last.U.part, pw, 1, 0, 0); gl.uniform2f(G.last.U.pixel, 1 / T.w, 1 / T.h); gl.uniform1f(G.last.U.rush, go); gl.uniform1f(G.last.U.grain, (focus ? Math.abs(focus.x * 7.13 + focus.z * 3.7) : 0) % 1);
+      gl.uniformMatrix4fv(G.last.U.then, false, new Float32Array(then)); gl.uniform4f(G.last.U.part, pw, 1, 0, 0); gl.uniform2f(G.last.U.pixel, 1 / T.w, 1 / T.h); gl.uniform1f(G.last.U.rush, go); gl.uniform1f(G.last.U.bloom, hour.light ? 0.7 : 0.35); gl.uniform1f(G.last.U.grain, (focus ? Math.abs(focus.x * 7.13 + focus.z * 3.7) : 0) % 1);
       whole();
       return view;
     }
