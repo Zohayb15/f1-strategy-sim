@@ -29,7 +29,7 @@ uniform samplerCube env, irr; uniform sampler2DShadow shade0, shade1; uniform sa
 float flood(vec3 P) {                               // how much of the floodlights reaches P: 1 by day
   if (lamp.w < 0.5) return 1.0;
   vec2 m = texture(lightMap, (P.xz - lamp.xy) * lamp.z).rg;          // how lit, and the road's height there
-  return m.r * exp2(-max(P.y - m.g - 8.0, 0.0) / 22.0);
+  return m.r * exp2(-max(P.y - m.g - 6.0, 0.0) / 14.0);
 }
 float near9(sampler2DShadow m, vec3 p) {            // nine looks that cover a soft 5 x 5 patch
   float S = float(textureSize(m, 0).x); vec2 q = p.xy * S, b = floor(q + 0.5), f = q + 0.5 - b; b -= 0.5;
@@ -191,7 +191,7 @@ void main() {
   else if (kind == 8) b *= mix(vec3(1.0), A3.rgb, has.x > 0.5 ? texture(albedo, uv).a : 1.0);     // the picture's alpha: where the compound's colour goes
   vec3 shine = vec3(0.0);
   if (kind == 9) {                                  // a building: tinted walls, and windows whose glass mirrors the sky
-    b = mix(b * tint, vec3(0.2, 0.24, 0.28), pane); metal = mix(metal, 0.6, pane); rough = mix(rough, 0.07, pane);
+    b = mix(b * tint, vec3(0.16, 0.2, 0.25), pane); metal = mix(metal, 0.85, pane); rough = mix(rough, 0.07, pane);
     if (lamp.w > 0.5) {
       // after dark a share of the windows is lit, chosen by window and building; warm and cool; where
       // windows are finer than a few dots, only their average (no shimmer)
@@ -485,7 +485,7 @@ vec3 first(vec3 d) {
     ground = vec3(0.17, 0.17, 0.175);
     if (look.x > 0.5) {                             // lit windows
       vec2 q = vec2(t * 160.0 * 6.0, d.y * 140.0), id = floor(q), f = fract(q);
-      edge += step(hash(id), 0.3) * step(0.25, f.x) * step(f.x, 0.75) * step(0.3, f.y) * step(f.y, 0.75) * mix(vec3(1.0, 0.65, 0.32), vec3(0.65, 0.8, 1.0), step(0.6, hash(id.yx))) * 0.6 / dim;
+      edge += step(hash(id), 0.3) * step(0.25, f.x) * step(f.x, 0.75) * step(0.3, f.y) * step(f.y, 0.75) * mix(vec3(1.0, 0.65, 0.32), vec3(0.65, 0.8, 1.0), step(0.6, hash(id.yx))) * 0.25 / dim;
     }
   }
   s = mix(edge * dim, s, smoothstep(trees - 0.004, trees + 0.006, d.y));
