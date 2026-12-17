@@ -1504,11 +1504,12 @@ _GL_JS = r"""
     gl.deleteSync(fence); gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.deleteFramebuffer(warm); gl.deleteTexture(dot);
     if (gone) return null;
 
+    // the page's own clock (seconds of the race) for what moves on its own: water, lit skins; it stands still
+    // while paused, and a capture taken frame by frame repeats exactly. (The track view gives it as cam.t; the
+    // slider is for a caller that does not.)
+    var slider = document.getElementById("tk-time");
     paint.eye = things.body.anchors.eye;      // the driver's eyes, for the onboard camera
     return paint;
-    // the page's own clock (seconds of the race) for what moves on its own: water, lit skins; it stands still
-    // while paused, and a capture taken frame by frame repeats exactly
-    var slider = document.getElementById("tk-time");
     function clock(cam) { return (cam.t !== undefined ? +cam.t : slider ? +slider.value : 0) % 3600 || 0; }
     function paint(box, cam, cars, focus, live, now) {
       live = live && !paint.steady && !window.TK_STEADY;
