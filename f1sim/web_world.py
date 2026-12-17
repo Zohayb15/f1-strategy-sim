@@ -85,6 +85,10 @@ WORLD_JS = r"""
   var TK_CORNER = 16;
   function tkGround(line, lanes, bend, kmh, plan, setting) {
     var n = line.n, i, j, k, s, G = {line: line, lanes: lanes, bend: bend};
+    // a street circuit runs between walls close to the road, on paving; the desert's circuits have more
+    // tarmac run-off and low dunes. Open country (no setting) is left exactly as it always was.
+    var around = setting && setting.around || "country", walls = around === "city" ? (setting.walls === undefined ? 1 : setting.walls) : 0;
+    var desert = around === "desert", paved = walls > 0 ? 1 : 0;
     var lx = [], lz = [], ly = [], lh = [], ls = [], before = 0, ends = [];
     lanes.forEach(function (l) {
       for (i = 0; i < l.n; i++) {
@@ -137,11 +141,16 @@ WORLD_JS = r"""
         var most = 0, turn = 0;          // the sharpest bend to this outside, from 25 points back to 12 ahead
         for (j = -25; j <= 12; j++) { var b = bend[(i + j + n) % n] * out; if (b > most) { most = b; turn = (i + j + n) % n; } }
         var off = Math.max(0, Math.min(1, (most - 1 / 300) * 400));
-        var tar = most > 1 / 75 || tkNoise(Math.round(turn / 60) * 7.3, 3.7) > 0.72;      // sharp corners have tarmac run-off
+        var tar = most > 1 / 75 || tkNoise(Math.round(turn / 60) * 7.3, 3.7) > (desert ? 0.4 : 0.72);      // sharp corners have tarmac run-off
         soft[k].push(tar ? 0 : off); hard[k].push(tar ? off : 0);
-        edge[k].push(13.5 + 9.5 * off);
         var p7 = at(i, (k ? 1 : -1) * (TK_HALF + 1), 0), lane = G.lane(p7[0], p7[2]);
         kerb[k].push(lane.d < 11 ? 0 : Math.abs(bend[i]) > 1 / 210 ? 1 : 0);
+        if (!walls) { edge[k].push(13.5 + 9.5 * off); continue; }
+        // in the streets the wall stands just behind the kerb; only the sharpest corners have a little
+        // run-off, at the end of a straight (where it is braked for), and there is no gravel
+        var room = most > 1 / 40 && tkNoise(Math.round(turn / 60) * 7.3, 3.7) > 0.35 ? 5.5 * off : 0;
+        edge[k].push((13.5 + 9.5 * off) * (1 - walls) + (TK_HALF + 2.6 + room) * walls);
+        soft[k][i] *= 1 - walls; hard[k][i] = hard[k][i] * (1 - walls) + walls;
       }
       wide[k] = tkSmooth(wide[k], n, 6, true); kerb[k] = tkSmooth(kerb[k], n, 3, true);
       soft[k] = tkSmooth(soft[k], n, 6, true); hard[k] = tkSmooth(hard[k], n, 6, true);
@@ -171,7 +180,11 @@ WORLD_JS = r"""
       }
       var d = Math.min(300, toLine(gx, gz).d), l = G.lane(gx, gz), roll = tkNoise(gx / 260, gz / 260) + 0.5 * tkNoise(gx / 110 + 9, gz / 110) - 0.62;
       if (l.d < 40) low = Math.min(low, l.y);
-      land[j * W + i] = Math.min(sum / wt, low) - 0.35 - 0.75 * (1 - tkStep(36, 60, Math.min(d, l.d + 14))) + hills * roll * tkStep(60, 300, d);
+      // a city is built on level terraces, so it rolls less; the desert has low dunes, long ridges that wander
+      var lift = hills * roll * tkStep(60, 300, d);
+      if (walls) lift *= 1 - 0.7 * walls;
+      if (desert) { var ridge = 1 - Math.abs(2 * tkNoise(gx / 55 + 2.2 * tkNoise(gz / 170, gx / 170), gz / 140 + 7) - 1); lift = lift * 0.5 + 3.2 * ridge * ridge * tkStep(45, 160, d); }
+      land[j * W + i] = Math.min(sum / wt, low) - 0.35 - 0.75 * (1 - tkStep(36, 60, Math.min(d, l.d + 14))) + lift;
     }
     function find(a, v) { var lo = 0, hi = a.length - 2; while (lo < hi) { var m = (lo + hi + 1) >> 1; if (a[m] <= v) lo = m; else hi = m - 1; } return lo; }
     function landAt(x, z) {
@@ -201,8 +214,10 @@ WORLD_JS = r"""
             if (lane.i >= 0) p[1] += (lane.y - 0.035 - p[1]) * (1 - tkStep(7, 13, lane.d));
           }
           hs.push(p[1] - line.y[r]); ss.push(c[0]);
-          var run = tkStep(kw + 0.8, kw + 4.5, c[0]) * (1 - tkStep(e - 0.5, e + 2, c[0]));
-          row.push(corner(p, [sg * c[0], along, lane.side, lane.s, soft[k][r] * run, hard[k][r] * run, 0, brake[r], c[2] && kk > 0.02 ? kk : 0, 0]));
+          var run = tkStep(kw + 0.8, kw + 4.5, c[0]) * (1 - tkStep(e - 0.5, e + 2, c[0])), behind = 0;
+          // tarmac up to the wall, a pavement behind it, then the streets' tarmac again
+          if (paved) { behind = tkStep(e - 0.2, e + 0.6, c[0]) * (1 - tkStep(e + 4.6, e + 5.4, c[0])); run = 1 - behind; }
+          row.push(corner(p, [sg * c[0], along, lane.side, lane.s, soft[k][r] * run, hard[k][r] * run, behind, brake[r], c[2] && kk > 0.02 ? kk : 0, 0]));
         });
         heights[k].push(hs); sides[k].push(ss);
         // a skirt down, or the side of the bridge, or the retaining wall
@@ -275,7 +290,7 @@ WORLD_JS = r"""
     chunk(mark);
     // the land, in blocks so that those out of sight can be left out
     var base = verts.length / TK_CORNER;
-    for (j = 0; j < H; j++) for (i = 0; i < W; i++) corner([nx[i], land[j * W + i], nz[j]], [99, 0, 99, 0, 0, 0, 0, 0, 0, 0]);
+    for (j = 0; j < H; j++) for (i = 0; i < W; i++) corner([nx[i], land[j * W + i], nz[j]], [99, 0, 99, 0, 0, paved, 0, 0, 0, 0]);
     for (var bj = 0; bj < H - 1; bj += 14) for (var bi = 0; bi < W - 1; bi += 14) {
       mark = index.length;
       for (j = bj; j < Math.min(H - 1, bj + 14); j++) for (i = bi; i < Math.min(W - 1, bi + 14); i++) {
@@ -473,6 +488,17 @@ WORLD_JS = r"""
     return out;
   }
 
+  // The city's and the desert's buildings (tools/blender/FORMAT.md, "The city and the desert"), in metres:
+  // [length along z, depth behind the front wall, height]. tests/test_assets.py checks them against world.tkm.
+  var TK_BUILDINGS = {
+    old_a: [18, 14, 22], old_b: [22, 15, 25], old_c: [16, 12, 18],
+    flat_a: [24, 16, 22], flat_b: [28, 18, 40], flat_c: [20, 14, 14],
+    glass_a: [36, 32, 120], glass_b: [32, 30, 90], glass_c: [40, 34, 170],
+    low_a: [22, 16, 8], low_b: [16, 12, 6]
+  };
+  // what else a building keeps clear of: [length along z, depth behind the front, reach in front of it]
+  var TK_FOOT = {stand_a: [20, 16.5, 1.6], stand_b: [20, 10.4, 0], screen: [9.6, 1.5, 0.6], marshal: [3.2, 2.2, 0.9]};
+  var TK_STANDIN = true;           // until the buildings are in world.tkm: grey blocks of their size, to look at
   // What stands around the circuit: a list of {mesh, x, y, z, heading, slope, scale, tint}.
   // heading: 0 looks along +z, in radians towards +x; scale: a number or [x, y, z]; tint: [r, g, b].
   // Parts in a team's colours take paint, second, accent and tyre ([r, g, b] each) and, for their
@@ -483,6 +509,8 @@ WORLD_JS = r"""
   // setting: where the circuit lies (f1sim.web_setting), or nothing for open country by day.
   function tkDress(line, lanes, bend, ground, teams, plan, setting) {
     var out = [], rnd = tkRandom(20247), n = line.n;
+    var around = setting && setting.around || "country", city = around === "city", sand = around === "desert";
+    var masts = !!setting && setting.light !== undefined && setting.light !== "day", palms = setting && setting.palms || 0;
     function put(mesh, x, z, heading, more) {
       var o = {mesh: mesh, x: x, y: ground.height(x, z), z: z, heading: heading, slope: 0, scale: 1, tint: null};
       for (var k in more || {}) o[k] = more[k];
@@ -495,7 +523,7 @@ WORLD_JS = r"""
 
     // The trackside cameras of f1sim.web_track: no high fence in front of them, and no tree, stand or
     // screen between them and the stretch of road that each one films.
-    var cams = tkCams(line, bend).map(function (m) {
+    var cams = tkCams(line, bend, setting).map(function (m) {
       var sight = [m[0], m[2]], reach = 0;
       for (var i = 0; i < n; i++) {
         var d = Math.abs(m[3] - line.s[i] - 40) % line.length; d = Math.min(d, line.length - d);
@@ -540,11 +568,12 @@ WORLD_JS = r"""
           s += 4;
           // (a piece that would still stand steeper than any road is left out)
           if (ground.edge[k][r] > TK_HALF + (ground.twin[r] ? 0.9 : 1.2) && Math.abs(y1 - y0) < 1.2 && (crossing || clear(mx, mz, TK_HALF + 1, 12))) {
-            var h = Math.atan2(q[0] - p[0], q[2] - p[2]), wall = (noise(s, k + 1) > 0.52 || s < 400 || s > line.length - 500) && !filmed(mx, mz);
+            // (in the streets it is all walls and fences: their cameras stand higher)
+            var h = Math.atan2(q[0] - p[0], q[2] - p[2]), wall = city || (noise(s, k + 1) > 0.52 || s < 400 || s > line.length - 500) && !filmed(mx, mz);
             if (!k) h += Math.PI;
             // a little over 4 m long, so that the posts and walls of two pieces meet with no sky between them
             put(wall ? "fence" : "armco", mx, mz, h, {y: (y0 + y1) / 2 - 0.03, slope: (y1 - y0) / 4 * (k ? 1 : -1), scale: [1, 1, 1.07]});
-            if (Math.max(ground.soft[k][r], ground.hard[k][r]) > 0.75 && Math.abs(bend[r]) > 1 / 130)
+            if (Math.max(ground.soft[k][r], ground.hard[k][r]) > 0.75 && Math.abs(bend[r]) > 1 / 130 && (!city || ground.edge[k][r] > TK_HALF + 4.5))
               put("tyrewall", mx - sg * -line.hz[r] * 1.45, mz - sg * line.hx[r] * 1.45, h, {y: (y0 + y1) / 2 - 0.02, slope: (y1 - y0) / 4 * (k ? 1 : -1)});
             // advertising boards in runs in front of the barrier, one kind to a run
             else if (noise(s, k + 9) > 0.6 && ground.edge[k][r] > TK_HALF + 2.6 && ++extra)
@@ -557,7 +586,7 @@ WORLD_JS = r"""
     var HOARDINGS = ["hoarding", "hoarding_b", "hoarding_c", "hoarding_d"], extra = 0;     // extra: boards and masts, on top of the trees' share
     // Floodlight masts at uneven gaps well behind the barriers, and a big screen across from some stands.
     function lights() {
-      for (var s = 40 + 60 * rnd(); s < line.length - 40; s += 70 + 90 * rnd()) {
+      for (var s = 40 + 60 * rnd(); s < line.length - 40 && !masts && !city; s += 70 + 90 * rnd()) {      // (streets have their own lamps)
         var r = index(s), sg = rnd() < 0.5 ? -1 : 1, e = ground.edge[sg > 0 ? 1 : 0][r] + 9 + 8 * rnd(), p = ground.at(r, sg * e, 0);
         // the lamps' shadow (18 m up, with the sun of f1sim.web_gl) must not fall on the road, where it reads as a car's
         if (clear(p[0], p[2], TK_HALF + 8, 16) && clear(p[0] - 14.8, p[2] - 12.4, TK_HALF + 4, 6)) { put("lightpole", p[0], p[2], heading(r) + (sg > 0 ? 0 : Math.PI)); extra++; }
@@ -657,10 +686,251 @@ WORLD_JS = r"""
       });
       if (rows.length) plan.yard = o0 + 44;
     }
-    barriers(); stands(); corner(); over(); lights(); paddock(); trees();
+    // ---- the city and the desert
+    // The cameras' lines of sight as a grid of 3 m squares (each line widened by 3 to 4.5 m), so that the
+    // many things of a city or a desert can be checked quickly; inSight is kept for the rest.
+    var sight = null, S3 = 3;
+    function seen(x, z) {
+      if (!sight) {
+        var x0 = Math.min.apply(null, line.x) - 700, z0 = Math.min.apply(null, line.z) - 700;
+        sight = {x0: x0, z0: z0, w: Math.ceil((Math.max.apply(null, line.x) + 700 - x0) / S3), h: Math.ceil((Math.max.apply(null, line.z) + 700 - z0) / S3)};
+        sight.on = new Uint8Array(sight.w * sight.h);
+        cams.forEach(function (m) {
+          for (var i = 2; i < m.length; i += 2) {
+            var dx = m[i] - m[0], dz = m[i + 1] - m[1], steps = Math.ceil(tkFar(dx, dz) / 1.5);
+            for (var t = 0; t <= steps; t++) {
+              var a = Math.floor((m[0] + dx * t / steps - x0) / S3), b = Math.floor((m[1] + dz * t / steps - z0) / S3);
+              for (var u = a - 1; u <= a + 1; u++) for (var v = b - 1; v <= b + 1; v++) if (u >= 0 && v >= 0 && u < sight.w && v < sight.h) sight.on[v * sight.w + u] = 1;
+            }
+          }
+        });
+      }
+      var a = Math.floor((x - sight.x0) / S3), b = Math.floor((z - sight.z0) / S3);
+      return a >= 0 && b >= 0 && a < sight.w && b < sight.h && sight.on[b * sight.w + a] === 1;
+    }
+    // Footprints: a rectangle from "back" metres behind the front (x = 0 of the model) to "ahead" in front of it,
+    // "long" metres along its z. Kept in squares of 48 m, so that a new one is checked only against its neighbours.
+    var feet = {}, FEET = 48;
+    function foot(x, z, h, long, back, ahead) {
+      var ax = [Math.cos(h), -Math.sin(h)], az = [Math.sin(h), Math.cos(h)], mid = (ahead - back) / 2;
+      var f = {x: x, z: z, h: h, ax: ax, az: az, cx: x + ax[0] * mid, cz: z + ax[1] * mid, hx: (ahead + back) / 2, hz: long / 2};
+      f.r = tkFar(f.hx, f.hz); return f;
+    }
+    function apart(a, b, gap) {          // two rectangles more than gap apart? (separating axes)
+      var dx = b.cx - a.cx, dz = b.cz - a.cz;
+      if (tkFar(dx, dz) > a.r + b.r + gap) return true;
+      return [a.ax, a.az, b.ax, b.az].some(function (u) {
+        var reach = a.hx * Math.abs(a.ax[0] * u[0] + a.ax[1] * u[1]) + a.hz * Math.abs(a.az[0] * u[0] + a.az[1] * u[1]) + b.hx * Math.abs(b.ax[0] * u[0] + b.ax[1] * u[1]) + b.hz * Math.abs(b.az[0] * u[0] + b.az[1] * u[1]);
+        return Math.abs(dx * u[0] + dz * u[1]) > reach + gap;
+      });
+    }
+    function cellsOf(f, gap, each) {
+      var r = f.r + gap;
+      for (var a = Math.floor((f.cx - r) / FEET); a <= Math.floor((f.cx + r) / FEET); a++) for (var b = Math.floor((f.cz - r) / FEET); b <= Math.floor((f.cz + r) / FEET); b++) if (each(a + "," + b) === false) return false;
+      return true;
+    }
+    function roomFor(f, gap) { return cellsOf(f, gap, function (c) { return !(feet[c] || []).some(function (g) { return !apart(f, g, gap); }); }); }
+    function keep(f) { cellsOf(f, 0, function (c) { (feet[c] = feet[c] || []).push(f); }); return f; }
+    // the footprints of what is already there: stands, screens, marshals' posts
+    function keepPlaced() {
+      out.forEach(function (o) { var s = TK_FOOT[o.mesh]; if (s) keep(foot(o.x, o.z, o.heading, s[0], s[1], s[2])); });
+    }
+    // Does a footprint stand on land of its own: every part at least "need" metres behind the wall of the
+    // road nearest it, off the pit lane and its complex, and out of the cameras' sight? Gives how many metres
+    // too close it is (0 or less: far enough), or 99 where it can never stand.
+    function short(f, need) {
+      var worst = -99, nu = Math.max(1, Math.ceil(f.hx / 3)), nv = Math.max(1, Math.ceil(f.hz / 3));
+      for (var u = -nu; u <= nu; u++) for (var v = -nv; v <= nv; v++) {
+        if (Math.abs(u) !== nu && Math.abs(v) !== nv && (u + v) % 2) continue;      // the rim, and half of the inside
+        var x = f.cx + f.ax[0] * f.hx * u / nu + f.az[0] * f.hz * v / nv, z = f.cz + f.ax[1] * f.hx * u / nu + f.az[1] * f.hz * v / nv;
+        if (seen(x, z) || ground.lane(x, z).d < 9 || (plan && plan.covers(x, z, 2))) return 99;
+        var q = ground.near(x, z);
+        worst = Math.max(worst, ground.edge[q.side > 0 ? 1 : 0][q.i] + need - q.d);
+      }
+      return worst;
+    }
+    // How high it stands: on a slope its walls (2 m into the ground) reach the lowest corner and the high side
+    // is dug in by up to a floor; on a steeper one it stands on a concrete base. Null where it is a cliff.
+    function level(f) {
+      var lo = 1e9, hi = -1e9;
+      [[-1, -1], [-1, 1], [1, -1], [1, 1], [0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]].forEach(function (c) {
+        var y = ground.height(f.cx + f.ax[0] * f.hx * c[0] + f.az[0] * f.hz * c[1], f.cz + f.ax[1] * f.hx * c[0] + f.az[1] * f.hz * c[1]);
+        lo = Math.min(lo, y); hi = Math.max(hi, y);
+      });
+      if (hi - lo > 14) return null;
+      return {y: hi - lo <= 1.7 ? hi : Math.max(lo + 1.7, hi - 2.8), lo: lo, hi: hi};
+    }
+    var built = 0, BUILT = 1500;
+    // Puts up one building whose front's middle is at x, z, looking along heading's +x; null if it does not fit.
+    function building(kind, x, z, h, need, more) {
+      var size = TK_BUILDINGS[kind], f = foot(x, z, h, size[0], size[1], 0);
+      if (built >= BUILT || !roomFor(f, 0.4)) return null;
+      var miss = short(f, need);
+      if (miss > 0 && miss < 9) { x -= f.ax[0] * (miss + 0.3); z -= f.ax[1] * (miss + 0.3); f = foot(x, z, h, size[0], size[1], 0); if (!roomFor(f, 0.4)) return null; miss = short(f, need); }
+      if (miss > 0) return null;
+      var at = level(f);
+      if (!at) return null;
+      if (at.y - at.lo > 1.95) put("slab", f.cx, f.cz, h, {y: at.y + 0.05, scale: [f.hx * 2 + 0.6, at.y - at.lo + 0.6, f.hz * 2 + 0.6], tint: [0.9, 0.88, 0.84]});
+      keep(f); built++;
+      return put(kind, x, z, h, Object.assign({y: at.y, building: true}, more || {}));
+    }
+    var TINTS = {
+      old: [[0.97, 0.91, 0.8], [0.94, 0.81, 0.64], [0.96, 0.86, 0.8], [0.99, 0.96, 0.9], [0.9, 0.73, 0.6], [0.98, 0.89, 0.7], [0.93, 0.9, 0.84]],
+      flat: [[0.96, 0.96, 0.94], [0.86, 0.86, 0.84], [0.93, 0.89, 0.81], [0.77, 0.78, 0.8], [0.99, 0.97, 0.94], [0.88, 0.84, 0.78]],
+      glass: [[0.82, 0.88, 0.93], [0.72, 0.78, 0.84], [0.9, 0.91, 0.93], [0.64, 0.7, 0.75], [0.86, 0.86, 0.82]],
+      low: [[0.94, 0.88, 0.76], [0.97, 0.95, 0.9], [0.86, 0.81, 0.71], [0.9, 0.9, 0.88]]
+    };
+    var lastTint = -1;
+    function tint(kind) {
+      var list = TINTS[kind.replace(/_.*/, "")], k = Math.floor(rnd() * list.length);
+      if (k === lastTint) k = (k + 1) % list.length;
+      lastTint = k; var t = list[k], m = 0.95 + 0.08 * rnd();
+      return [t[0] * m, t[1] * m, t[2] * m];
+    }
+    // which building: the setting's own kind near the road, a few of the others mixed in, cheaper ones far out
+    function pick(row, last) {
+      var style = setting.style, tall = setting.tall || 0, u = rnd(), far = row >= 3, kinds;
+      if (style === "glass") kinds = u < (far ? 0.12 * tall : row ? 0.3 + 0.4 * tall : 0.15 + 0.35 * tall) ? ["glass_a", "glass_b", "glass_c"] : far && u < 0.75 ? ["flat_c", "low_a", "flat_a"] : ["flat_a", "flat_b", "flat_c"];
+      else if (style === "old") kinds = u < (far ? 0.35 : row ? 0.62 : 0.86) ? ["old_a", "old_b", "old_c"] : u < 1 - 0.5 * tall * (row ? 1 : 0.3) ? ["flat_a", "flat_c", "old_c", "low_b"] : ["flat_b", "flat_a"];
+      else kinds = u < (far ? 0.6 : 0.08) ? ["flat_c", "low_a", "low_b", "old_c"] : u < 1 - 0.6 * tall ? ["flat_a", "flat_c", "flat_b"] : ["flat_b", "glass_b"];
+      var k = kinds[Math.floor(rnd() * kinds.length)];
+      return k === last ? kinds[(kinds.indexOf(k) + 1) % kinds.length] : k;
+    }
+    // One row of buildings along a side of the road: fronts towards it, "front" metres from its middle (a
+    // number for each point of the line), side by side with small gaps and now and then a side street.
+    function row(k, r, front, keepShare) {
+      var sg = k ? 1 : -1, pts = [], acc = [0], i;
+      for (i = 0; i <= n; i++) {
+        var p = ground.at(i % n, sg * front(i % n), 0); pts.push(p);
+        if (i) acc.push(acc[i - 1] + tkFar(p[0] - pts[i - 1][0], p[2] - pts[i - 1][2]));
+      }
+      var j = 0;
+      function point(a) {                // the place a metres along the row
+        while (j > 0 && acc[j] > a) j--;
+        while (j < n - 1 && acc[j + 1] < a) j++;
+        var u = Math.max(0, Math.min(1, (a - acc[j]) / Math.max(acc[j + 1] - acc[j], 1e-6)));
+        return [pts[j][0] + (pts[j + 1][0] - pts[j][0]) * u, pts[j][2] + (pts[j + 1][2] - pts[j][2]) * u];
+      }
+      var a = 12 * rnd(), last = null, block = 0, end = acc[n] - 6;
+      while (a < end && built < BUILT) {
+        var kind = pick(r, last), L = TK_BUILDINGS[kind][0], p0 = point(a), p1 = point(a + L), tx = p1[0] - p0[0], tz = p1[1] - p0[1], len = tkFar(tx, tz);
+        if (len < 0.8 * L) { a += 4; continue; }          // round the inside of a tight bend: no straight front fits
+        if (rnd() > keepShare) { a += L + 3; continue; }  // an empty lot
+        var h = k ? Math.atan2(tx, tz) : Math.atan2(-tx, -tz), back = r ? 2.5 * rnd() : 1.2 * rnd() * rnd();
+        var x = (p0[0] + p1[0]) / 2 - Math.cos(h) * back, z = (p0[1] + p1[1]) / 2 + Math.sin(h) * back;
+        var b = building(kind, x, z, h, front.need + back, {tint: tint(kind), scale: [1, 0.86 + 0.24 * rnd() + 0.2 * (setting.tall || 0) * rnd(), 1]});
+        if (!b) { a += 3; continue; }
+        last = kind; block++;
+        // terraced in the old towns, a little apart elsewhere; a side street every few
+        a += L * 1.02 + (block > 2 + 4 * rnd() ? (block = 0, 8 + 6 * rnd()) : setting.style === "old" ? 0.5 + 0.8 * rnd() : 1.5 + 3 * rnd());
+      }
+    }
+    // Street lamps (and palms) on the pavement just behind the wall; at night, rows of floodlight masts.
+    function pavement() {
+      var PALMS = ["palm_a", "palm_b", "palm_c"];
+      for (var k = 0; k < 2; k++) {
+        var sg = k ? 1 : -1, s0 = 10 * rnd();
+        for (var s = s0, c = 0; s < line.length - 8; s += 14 + 4 * rnd(), c++) {
+          var r = index(s), p = ground.at(r, sg * (ground.edge[k][r] + 1.4), 0), q = ground.near(p[0], p[2]);
+          var lamp = c % 2 === 0, mesh = lamp ? "streetlamp" : PALMS[Math.floor(rnd() * 3)];
+          if (!lamp && rnd() > palms) continue;
+          if (masts && lamp) continue;                    // at night the masts light the road
+          var f = foot(p[0], p[2], heading(r) + (k ? 0 : Math.PI), 1.2, 1.2, 0);
+          if (q.d < ground.edge[q.side > 0 ? 1 : 0][q.i] + 0.8 || seen(p[0], p[2]) || ground.lane(p[0], p[2]).d < 8 || (plan && plan.covers(p[0], p[2], 2)) || !roomFor(f, 0.5)) continue;
+          keep(f);
+          put(mesh, p[0], p[2], lamp ? f.h : rnd() * 6.28, lamp ? null : {scale: 0.8 + 0.4 * rnd(), tint: [0.92 + 0.12 * rnd(), 0.95 + 0.08 * rnd(), 0.9]});
+        }
+      }
+    }
+    function floodlights() {             // evenly spaced, one side of the road at a time, leaning over it
+      var s = 25, gap = 55;
+      while (s < line.length - 25) {
+        var r = index(s), first = noise(s, 31) > 0.5 ? 1 : 0;
+        for (var t = 0; t < 2; t++) {
+          var k = t ? 1 - first : first, sg = k ? 1 : -1, e = ground.edge[k][r] + (city ? 1.0 : 2.4), p = ground.at(r, sg * e, 0), q = ground.near(p[0], p[2]);
+          var other = Math.abs(line.s[q.i] - line.s[r]), f = foot(p[0], p[2], heading(r) + (k ? 0 : Math.PI), 2.4, 1.6, 0.8);
+          if (Math.min(other, line.length - other) > 40 || q.d < e - 1 || seen(p[0], p[2]) || ground.lane(p[0], p[2]).d < 9 || (plan && plan.covers(p[0], p[2], 3)) || !roomFor(f, 1)) continue;
+          keep(f); put("floodmast", p[0], p[2], f.h); extra++;
+          break;
+        }
+        s += gap + 4 * rnd();
+      }
+    }
+    function streets() {
+      var pitch = setting.style === "glass" ? 46 : setting.style === "old" ? 26 : 31;
+      keepPlaced();
+      if (masts) floodlights();
+      pavement();
+      // the first row hard behind the pavement; then rows further back, fewer and fewer far out
+      for (var r = 0; r < 12 && built < BUILT; r++) for (var k = 0; k < 2; k++) {
+        var front = function (i) { return ground.edge[k][i] + 4.3 + r * pitch; };
+        front.need = 4.3 + r * pitch - 0.6;
+        row(k, r, front, r < 2 ? 1 : Math.max(0.2, 1 - 0.16 * (r - 1)));
+      }
+    }
+    // The desert: sand and low dunes (tkGround), rocks and dry bushes, palms round the stands and the paddock,
+    // and a few low buildings.
+    function desert() {
+      var PALMS = ["palm_a", "palm_b", "palm_c"], i, k;
+      keepPlaced();
+      if (masts) floodlights();
+      function palm(x, z) {
+        var q = ground.near(x, z), f = foot(x, z, 0, 2, 1, 1);
+        if (q.d < ground.edge[q.side > 0 ? 1 : 0][q.i] + 4 || seen(x, z) || ground.lane(x, z).d < 10 || (plan && plan.covers(x, z, 3)) || !roomFor(f, 0.5)) return;
+        keep(f); put(PALMS[Math.floor(rnd() * 3)], x, z, rnd() * 6.28, {scale: 0.75 + 0.5 * rnd(), tint: [0.9 + 0.15 * rnd(), 0.95 + 0.1 * rnd(), 0.88]});
+      }
+      // groups round the ends and the backs of the stands
+      out.filter(function (o) { return o.mesh === "stand_a" || o.mesh === "stand_b"; }).forEach(function (o) {
+        var f = foot(o.x, o.z, o.heading, 20, TK_FOOT[o.mesh][1], 0);
+        for (var c = 0; c < 4; c++) {
+          var u = rnd() * 2 - 1, back = f.hx * 2 + 3 + 6 * rnd(), x = o.x - f.ax[0] * back + f.az[0] * u * 12, z = o.z - f.ax[1] * back + f.az[1] * u * 12;
+          palm(x, z);
+          if (c < 2) { var end = (c ? 1 : -1) * (10 + 3 + 3 * rnd()), d = f.hx * 2 * rnd(); palm(o.x - f.ax[0] * d + f.az[0] * end, o.z - f.ax[1] * d + f.az[1] * end); }
+        }
+      });
+      // a row along the back of the paddock
+      if (plan && plan.bays.length) plan.bays.forEach(function (bay) {
+        for (var m = -1; m <= 1; m += 2) { var q = plan.place(bay.s, (plan.yard || plan.back) + 5 + 2 * rnd(), m * 3); palm(q[0], q[1]); }
+      });
+      // a few low buildings in twos and threes, and for a marina some taller ones further off
+      var groups = 0, many = Math.max(6, Math.round(line.length / 600));
+      for (var t = 0; t < 400 && groups < many; t++) {
+        i = Math.floor(rnd() * n); k = rnd() < 0.5 ? 0 : 1;
+        var sg = k ? 1 : -1, away = ground.edge[k][i] + 40 + 220 * rnd(), placed = 0, h = heading(i) + (k ? 0 : Math.PI);
+        for (var c = 0; c < 2 + Math.floor(rnd() * 3); c++) {
+          var tall = (setting.tall || 0) > rnd() * 1.5, kind = tall ? (setting.style === "glass" && rnd() < 0.5 ? "glass_b" : "flat_b") : rnd() < 0.5 ? "low_a" : "low_b";
+          var p = ground.at(i, sg * (away + (tall ? 150 : 0)), 0), along = (c - 1) * 26;
+          if (building(kind, p[0] + Math.sin(h) * along, p[2] + Math.cos(h) * along, h, 30, {tint: tint(tall ? kind : "low"), scale: [1, 0.85 + 0.3 * rnd(), 1]})) placed++;
+        }
+        if (placed) groups++;
+      }
+      // rocks and dry bushes, in loose patches where a slow noise says so, well behind the barriers
+      var bushes = 0, rocks = 0;
+      for (t = 0; t < 30000 && bushes < 4200; t++) {
+        i = Math.floor(rnd() * n); k = rnd() < 0.5 ? 0 : 1;
+        var e = ground.edge[k][i] + 4 + 320 * Math.pow(rnd(), 1.7), p2 = ground.at(i, (k ? 1 : -1) * e, 0), patch = tkNoise(p2[0] / 70, p2[2] / 70);
+        if (patch < 0.38) continue;
+        for (c = 0; c < 1 + Math.floor(rnd() * 4); c++) {
+          var x = p2[0] + 9 * (rnd() - 0.5), z = p2[2] + 9 * (rnd() - 0.5), q = ground.near(x, z);
+          if (q.d < ground.edge[q.side > 0 ? 1 : 0][q.i] + 3 || ground.lane(x, z).d < 12 || (plan && plan.covers(x, z, 4))) continue;
+          var rock = tkNoise(x / 23 + 40, z / 23) > 0.62 && rocks < 1500;
+          if (rock) rocks++; else bushes++;
+          var tone = 0.85 + 0.25 * rnd();
+          put(rock ? "rock" : "scrub", x, z, rnd() * 6.28, {scale: rock ? 0.5 + 1.1 * rnd() * rnd() : 0.6 + 0.8 * rnd(), tint: rock ? [tone, tone * 0.95, tone * 0.88] : [tone, tone, tone * 0.9]});
+        }
+      }
+    }
+    barriers(); stands(); corner(); over(); lights(); paddock();
+    if (city) streets(); else if (sand) desert(); else trees();
+    if (TK_STANDIN) out = out.map(function (o) {        // grey blocks of each building's size, until the models come
+      var size = TK_BUILDINGS[o.mesh];
+      if (!size) return o;
+      var ys = typeof o.scale === "number" ? o.scale : o.scale[1], h = size[2] * ys, f = foot(o.x, o.z, o.heading, size[0], size[1], 0);
+      return {mesh: "slab", x: f.cx, y: o.y + h, z: f.cz, heading: o.heading, slope: 0, scale: [size[1], h + 2, size[0]], tint: o.tint, building: o.mesh};
+    });
     out = out.filter(function (o) {      // no tree inside a stand, nothing inside the pit complex
       var tree = /^(tree|bush)/.test(o.mesh);
-      if (/^(slab|truck|motorhome)$/.test(o.mesh)) return true;
+      if (/^(slab|truck|motorhome)$/.test(o.mesh) || o.building) return true;
       if (plan && plan.covers(o.x, o.z, tree ? 8 : o.mesh === "stand_a" || o.mesh === "stand_b" ? 14 : o.mesh === "screen" || o.mesh === "lightpole" ? 6 : 1)) return false;
       return !tree || !taken.some(function (t) { return tkFar(t[0] - o.x, t[1] - o.z) < 24; });
     });
