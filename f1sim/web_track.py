@@ -830,6 +830,10 @@ _TRACK_JS = r"""
       if (!best) return;
       m = [best[1], best[2], best[3], best[4] + 40, []]; m.cover = [best[4] - 50, best[4] + 30]; m.aim = c.toward; m.target = [tx, tz]; cams.push(m);
     });
+    marked.across.forEach(function (a) {   // a landmark across the road: one camera low before its near end, filming the cars
+      var p = tkAt(line, a[0] - 5), m = [p.x - p.hz * (TK_HALF + 1.6), p.y + 2.2, p.z + p.hx * (TK_HALF + 1.6), a[0] - 5, []];      // as they draw away under it
+      m.cover = [a[0] - 5, a[1]]; cams.push(m);      // (under its bridges, between its blocks; from past its far end it is a wall of glass)
+    });
     cams.around = line.length; cams.line = line;
     cams.frame = sand ? 8.5 : 13;        // how many metres high its picture is at the car (in the desert tighter: less sand in front)
     cams.at = function (s) { return Math.floor(tkBack(line, 0, -s) * n) % n; };       // the line's point at metre s

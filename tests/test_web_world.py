@@ -135,6 +135,7 @@ function run(line, lanes, plan, setting) {
   var bend = tkBend(line), kmh = line.x.map(function () { return 200; });
   line.cams = null;
   var t0 = Date.now(), G = tkGround(line, lanes, bend, kmh, plan, setting), t1 = Date.now(), things = tkDress(line, lanes, bend, G, [], plan, setting), t2 = Date.now();
+  LAST = things;
   var out = {ground: t1 - t0, dress: t2 - t1, total: things.length, count: {}, gd: digest(Array.from(G.verts, v => Math.round(v * 100)).join(",")), dd: digest(JSON.stringify(things, (k, v) => typeof v === "number" ? Math.round(v * 1000) / 1000 : v))};
   things.forEach(function (o) { out.count[o.mesh] = (out.count[o.mesh] || 0) + 1; });
   var road = closest(line, tkNearest(line.x, line.z)), lane = lanes.length ? closest(Object.assign({closed: false}, lanes[0]), tkNearest(lanes[0].x, lanes[0].z)) : function () { return 1e9; };
@@ -235,9 +236,9 @@ function run(line, lanes, plan, setting) {
     if (bad) out.markOnRoad.push(o.mesh + "@" + Math.round(line.s[G.near(o.x, o.z).i]));
     if (o.mesh === "marina_hotel") {   // across the road: its walls short of its blocks, nothing else under it
       out.hotel = {walls: 0, under: [], cams: []};
-      tkCams(line, tkBend(line), setting).forEach(function (m) {       // no TV camera in its shell or just off its glass ends
+      tkCams(line, tkBend(line), setting).forEach(function (m) {       // no TV camera in its shell
         var dx = m[0] - o.x, dz = m[2] - o.z, ax = (dx * c - dz * s) / sc, az = (dx * s + dz * c) / sc;
-        if (Math.abs(ax) < B[1] + 5 && Math.abs(az) < B[3] + 15) out.hotel.cams.push(Math.round(m[3]));
+        if (Math.abs(ax) < B[1] + 3 && Math.abs(az) < B[3] + 3) out.hotel.cams.push(Math.round(m[3]));
       });
       for (var i = 0; i < line.n; i++) for (var k = 0; k < 2; k++) {
         var e = G.at(i, (k ? 1 : -1) * G.edge[k][i], 0), dx = e[0] - o.x, dz = e[2] - o.z, ax = (dx * c - dz * s) / sc, az = (dx * s + dz * c) / sc;
@@ -324,6 +325,28 @@ function tunnelTV(w, setting) {
       for (var u = 0.05; u < 1; u += 0.05) if (Math.abs(side(e[0] + (p.x - e[0]) * u, e[2] + (p.z - e[2]) * u)) > 6.6) { out.push("car hidden " + s); break; }
     }
   });
+  return out;
+}
+// The TV view round the lap, every 2 m: the line from its camera to the car never through a big landmark (its
+// model's box; under the hotel the road between its blocks, below its bridges, is open)
+var LAST = [];
+function marksTV(w, setting) {
+  var line = w.line, cams = tkCams(line, tkBend(line), setting), out = {};
+  var big = LAST.filter(function (o) { return o.mark && SIGHT.test(o.mesh) && BOUNDS[o.mesh]; });
+  if (!big.length) return out;
+  for (var s = 0; s < line.length; s += 2) {
+    var i = tkIndex(line, s), p = tkPose(w, {s: s, v: line.v[i] / TK.seconds, lane: false}, 1.7, 0, null), e = tkCamera(p, "tv", true, cams).eye;
+    big.forEach(function (o) {
+      var B = BOUNDS[o.mesh], sc = typeof o.scale === "number" ? o.scale : 1, c = Math.cos(o.heading), si = Math.sin(o.heading);
+      for (var u = 0; u < 0.97; u += 0.01) {
+        var x = e[0] + (p.x - e[0]) * u, z = e[2] + (p.z - e[2]) * u, y = e[1] + (p.y + 0.6 - e[1]) * u, dx = x - o.x, dz = z - o.z;
+        var ax = (dx * c - dz * si) / sc, az = (dx * si + dz * c) / sc, ay = (y - o.y) / sc;
+        if (ax < B[0][0] || ax > B[1][0] || az < B[0][2] || az > B[1][2] || ay < B[0][1] || ay > B[1][1]) continue;
+        if (o.mesh === "marina_hotel" && Math.abs(ax) < 12.5 && ay < 5.4) continue;
+        out[o.mesh] = (out[o.mesh] || []).concat([Math.round(s)]); break;
+      }
+    });
+  }
   return out;
 }
 var res = {};
@@ -470,6 +493,7 @@ D.track = TK = __TRACK__;
   res.real = run(w.line, lanes, plan, __SETTING__);
   res.real.chase = chase(w, __SETTING__);
   res.real.tunnelTV = tunnelTV(w, __SETTING__);
+  res.real.marksTV = marksTV(w, __SETTING__);
 })();
 """
 
@@ -494,6 +518,7 @@ class Real(unittest.TestCase):
                 self.assertEqual((o["markOnRoad"], o["wetRoad"], o["wetHouse"], o["wetCorner"]), ([], 0, 0, 0))
                 if any(m.get("mesh") == "marina_hotel" for m in setting["marks"]):
                     self.assertEqual(o["hotel"], {"walls": 0, "under": [], "cams": []})      # across the road, clear under it, no camera in it
+                    self.assertEqual(o["marksTV"].get("marina_hotel"), None)      # and the TV view never through it
                 self.assertEqual(o["marks"] > 0, any(m.get("mesh") for m in setting["marks"]))
                 self.assertEqual(o["chase"], [])      # the chase camera never in or behind a wall
                 for mark, seconds in o["sights"].items():      # every landmark in the picture, unhidden, 3 s of a lap
