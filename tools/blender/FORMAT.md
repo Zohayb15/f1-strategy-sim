@@ -204,7 +204,7 @@ One of each, placed by hand per circuit (`tools/blender/world_marks.py`). Metres
 | `oldwall_tower` | Baku | a round tower 10 m across, 12.5 m high, in the wall's line, `length` 8 | as `oldwall` |
 | `maiden_tower` | Baku | 29 m high, 16.5 m across, its buttress to +x | the middle of its foot |
 | `flame_tower` | Baku | 182 m high, about 46 m across at its widest | the middle of its foot; three stand together (the placement lane scales and turns them) |
-| `marina_hotel` | Yas Marina | 200 m along z, a hotel 40 m high under a grid shell to 60 m, 34 m deep | the front's middle at the ground; front (the road) +x at x = 0 |
+| `marina_hotel` | Yas Marina | 200 m along z (the hotel 140 m), a hotel 40 m high under a grid shell to 60 m that closes down at both ends, 34 m deep | the front's middle at the ground; front (the road) +x at x = 0 |
 
 Materials:
 - `sphere_skin`: kind `light`, `"sphere": true`, white, glow 1. Its uv is longitude (u, 0 to 1 once round, from +x

@@ -11,7 +11,7 @@ import math
 import numpy as np
 
 from world_atlas import R
-from world_city import DEEP, CORNICE, ledges, mansard, ring, wall
+from world_city import DEEP, CORNICE, face, ledges, mansard, rail, ring, wall
 from world_desert import P as PALM
 from world_kit import METRES, WHITE, Kit, unit
 from world_paint import RNG, Sheet, fbm
@@ -325,7 +325,6 @@ def tunnel(lod):
     k.box("prop", (-7.8, 17.1, -5), (-1.0, 17.3, 5), R["plain"], (0.5, 0.5, 0.5), skip="zZy")
     k.box("prop", (-1.0, 9.9, -5), (0.4, 10.1, 5), R["plain"], (0.93, 0.92, 0.88), skip="zZ")
     k.box("prop", (7.2, 7.2, -5), (7.8, 7.9, 5), R["plain"], (0.88, 0.86, 0.82), skip="zZy")       # the terrace's edge
-    from world_city import rail
     rail(k, (7.5, 5.0), (7.5, -5.0), 7.9, 1.0, PALM["rail_iron"])
     return k
 
@@ -370,35 +369,53 @@ def hull(k, L, B, D, fb, tint, lod, sheer=0.6, stripe=None):
     return P
 
 
-def _cabin(k, z0, z1, w, y0, h, rake, lod, tint=WHITE, glass=True):
-    """A deckhouse: straight sides, a raked and rounded front, a dark band of windows, an overhanging roof."""
-    plan = [(w, z0), (w, z1 - rake), (w * 0.55, z1), (-w * 0.55, z1), (-w, z1 - rake), (-w, z0)]
-    extrude(k, plan, y0, y0 + h, "prop", R["plain"], tint, top_tint=(0.92, 0.92, 0.92))
-    if glass:
-        P = np.asarray(plan, float)
-        if np.sum(P[:, 0] * np.roll(P[:, 1], -1) - np.roll(P[:, 0], -1) * P[:, 1]) > 0:
-            P = P[::-1]
-        for i in range(len(P)):
-            p0, p1 = P[i], P[(i + 1) % len(P)]
-            if abs(p0[1] - z0) < 1e-6 and abs(p1[1] - z0) < 1e-6:
-                continue
-            n = _out(p0, p1) * 0.03
-            a, b = np.array([p0[0], 0, p0[1]]) + n, np.array([p1[0], 0, p1[1]]) + n
-            k.quad("glass", a + [0, y0 + h * 0.3, 0], b + [0, y0 + h * 0.3, 0], b + [0, y0 + h * 0.85, 0], a + [0, y0 + h * 0.85, 0], R["plain"])
+def _cabin(k, z0, z1, w, y0, h, rake, lod, tint=WHITE, aft=2.5):
+    """A deckhouse whose sides lean in and whose front rakes back, a dark band of windows round it,
+    its roof running on aft over an open deck."""
+    def plan(w_, zb, zf, r):
+        return np.array([(w_, zb), (w_, zf - r), (w_ * 0.45, zf), (-w_ * 0.45, zf), (-w_, zf - r), (-w_, zb)], float)
+    lo = plan(w, z0, z1, rake)
+    hi = plan(w - 0.3, z0, z1 - rake * 0.8, rake * 0.7)
+    y1 = y0 + h
+    for i in range(len(lo)):
+        j = (i + 1) % len(lo)
+        out = np.array([lo[i][1] - lo[j][1], 0, lo[j][0] - lo[i][0]])  # (dz, -dx) turned: checked below
+        if np.dot(out, [lo[i][0] + lo[j][0], 0, lo[i][1] + lo[j][1] - (z0 + z1)]) < 0:
+            out = -out
+        q = lambda f: [np.array([lo[i][0] + (hi[i][0] - lo[i][0]) * f, y0 + h * f, lo[i][1] + (hi[i][1] - lo[i][1]) * f]),
+                       np.array([lo[j][0] + (hi[j][0] - lo[j][0]) * f, y0 + h * f, lo[j][1] + (hi[j][1] - lo[j][1]) * f])]
+        a0, b0 = q(0.0)
+        a1, b1 = q(1.0)
+        face(k, "prop", [a0, b0, b1, a1], out, R["plain"], tint)
+        if i == len(lo) - 1:                                            # no windows on its back
+            continue
+        g0, h0 = q(0.32)
+        g1, h1 = q(0.86)
+        o = unit(out) * 0.03
+        face(k, "glass", [g0 + o, h0 + o, h1 + o, g1 + o], out, R["plain"])
+    roof = [(x, y1, z) for x, z in hi]
+    roof[0] = (hi[0][0] + 0.2, y1, z0 - aft)
+    roof[-1] = (hi[-1][0] - 0.2, y1, z0 - aft)
+    k.plate("prop", roof, (0, 1, 0), R["plain"], (0.93, 0.93, 0.93))
+    k.plate("prop", [(x, y1 - 0.15, z) for x, y_, z in roof], (0, -1, 0), R["plain"], (0.8, 0.8, 0.8))
+    k.plate("prop", [(x, y0 + 0.01, z) for x, z in [(w, z0), (w, z0 - aft), (-w, z0 - aft), (-w, z0)]], (0, 1, 0), R["plain"], (0.72, 0.6, 0.45))
     if lod == 0:
-        k.box("prop", (-w - 0.25, y0 + h, z0 - 0.3), (w + 0.25, y0 + h + 0.18, z1 - rake * 0.4), R["plain"], (0.95, 0.95, 0.95))
+        for s_ in (-1, 1):                                              # posts under the roof's aft corners
+            k.rod("prop", (s_ * (w - 0.5), y0, z0 - aft + 0.4), (s_ * (w - 0.5), y1 - 0.1, z0 - aft + 0.4), 0.06, 4, R["metal"], (0.85, 0.85, 0.86))
 
 
 def yacht(L, B, D, fb, decks, hull_tint, seed):
     def build(lod):
         k = Kit(seed)
-        hull(k, L, B, D, fb, hull_tint, lod)
+        hull(k, L, B, D, fb, hull_tint, lod, sheer=L * 0.025)
         y = fb + 0.1
+        if decks and lod < 2:                                           # a swim platform at the stern
+            k.box("prop", (-B / 2 * 0.85, 0.25, -L / 2 - 1.6), (B / 2 * 0.85, 0.55, -L / 2 + 0.05), R["plain"], (0.72, 0.6, 0.45))
         for i in range(decks):
             z0 = -L * (0.36 - 0.05 * i)
             z1 = L * (0.22 - 0.07 * i)
             w = B / 2 * (0.86 - 0.1 * i)
-            _cabin(k, z0, z1, w, y + i * 2.7, 2.7, L * 0.06, lod)
+            _cabin(k, z0, z1, w, y + i * 2.7, 2.7, L * (0.1 + 0.03 * i), lod, aft=L * 0.06)
         if decks and lod < 2:                                           # a radar arch on the top deck
             yt = y + decks * 2.7
             w = B / 2 * (0.86 - 0.1 * (decks - 1)) * 0.7
@@ -578,7 +595,7 @@ def marina_hotel(lod):
     """A long hotel under a grid shell of diamond panels that rises over it and comes down to the ground."""
     k = Kit(316)
     L, H = 140.0, 40.0
-    C = ring(-28.0, -7.5, -L / 2, L / 2)
+    C = ring(-26.0, -7.5, -L / 2, L / 2)
     for i in range(4):
         wall(k, "facade_glass", C[i], C[(i + 1) % 4], DEEP, H, 0.0, 0.0, "glass", seg=1e9 if lod == 2 else 24.0, tint=(0.95, 0.97, 1.0))
     k.plate("prop", [(x, H, z) for x, z in C[::-1]], (0, 1, 0), R["plain"], (0.5, 0.5, 0.52))
@@ -592,8 +609,8 @@ def marina_hotel(lod):
     rows = []
     for z in zs:
         e = (1 - abs(z) ** 3.0) ** 0.5
-        span = 17.0 * (0.45 + 0.55 * e)
-        top = 60.0 * (0.35 + 0.65 * e)
+        span = 17.0 * (0.06 + 0.94 * e)
+        top = 60.0 * (0.06 + 0.94 * e)
         rows.append([(-17.0 + span * math.cos(t), top * math.sin(t) ** 0.5, z * 100.0) for t in a])
     P = np.array(rows)
     arc = np.concatenate([np.zeros((P.shape[0], 1)), np.cumsum(np.linalg.norm(np.diff(P, axis=1), axis=2), 1)], 1)

@@ -880,6 +880,25 @@ def scene_asia(m, cars):
     look((60, 10, -330), (-120, 80, 60), 0.85)
 
 
+def scene_yachts(m, cars):
+    """The yachts at their jetty, from the quay 20 m away."""
+    ground("concrete", -8, -300, 300, 300, -0.02)
+    strip(-300, -300, -8.0, 300, -0.4, (0.06, 0.12, 0.14), 0.08)
+    for i in range(3):
+        m.place("jetty", (-30, -0.4, -30 + 20 * i), 0)
+    m.place("yacht_a", (-22, -0.4, 0), 0)
+    m.place("yacht_b", (-37, -0.4, -12), 180)
+    m.place("boat", (-27, -0.4, -30), 0)
+    look((-2, 3.0, -38), (-25, 2, 0), 0.9)
+
+
+def scene_yas(m, cars):
+    """Yas Marina's hotel from the road beside it."""
+    city_ground()
+    m.place("marina_hotel", (-6, 0, 0), 0, tint=(0.95, 0.96, 0.98))
+    look((12, 2.0, -140), (-20, 25, 0), 0.95)
+
+
 def scene_lods(m, cars):
     """Each building in its three levels, side by side."""
     city_ground()
@@ -895,7 +914,7 @@ def scene_lods(m, cars):
 SCENES = {"street": scene_street, "shops": scene_shops, "streetup": scene_streetup, "skyline": scene_skyline, "towers": scene_towers, "desert": scene_desert,
           "palms": scene_palms, "palmclose": scene_palmclose, "lods": scene_lods, "strip": scene_strip,
           "stripclose": scene_stripclose, "raintrees": scene_raintrees, "vegas": scene_vegas, "tunnel": scene_tunnel,
-          "inside": scene_inside, "harbour": scene_harbour, "baku": scene_baku, "asia": scene_asia,
+          "inside": scene_inside, "harbour": scene_harbour, "baku": scene_baku, "asia": scene_asia, "yachts": scene_yachts, "yas": scene_yas,
           "crew": scene_crew, "crewback": scene_crewback, "crewfar": scene_crewfar, "pitlane": scene_pitlane, "pitstop": scene_pitstop, "pithigh": scene_pithigh, "garagefront": scene_garage,
           "pitprops": scene_pitprops, "straight": scene_straight, "corner": scene_corner, "trees": scene_trees, "treeclose": scene_treeclose,
           "dressing": scene_dressing, "stand": scene_stand}
