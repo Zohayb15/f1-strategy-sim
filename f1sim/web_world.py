@@ -722,13 +722,13 @@ WORLD_JS = r"""
     resort_a: [72, 52.1, 143, 1.6], resort_b: [72, 58.1, 152, 1.6], resort_c: [72, 46.1, 116.5, 1.6]
   };
   // The landmarks' footprints, as their models in world.tkm measure (tests/test_web_world.py checks): [x from, x to,
-  // z from, z to] in the model's own space (+x its front, z along it)
+  // z from, z to, height] in the model's own space (+x its front, z along it)
   var TK_MARKS = {
-    sphere: [-78.5, 78.5, -78.5, 78.5], lattice_tower: [-31.1, 31.1, -31.1, 31.1], bigwheel: [-16, 16, -80.2, 80.2],
-    ferris: [-15, 19.6, -23.5, 23.5], three_towers: [-60, 0, -125, 215], tunnel: [-7.8, 7.8, -5, 5], tunnel_end: [-10.8, 10.8, -1.7, 0.3],
-    yacht_a: [-4.4, 4.4, -24.1, 22.5], yacht_b: [-3.1, 3.1, -14.1, 12.5], boat: [-1.5, 1.5, -5.1, 4.5], jetty: [-1.5, 1.5, -10, 10],
-    casino: [-32.5, 1.6, -30.8, 30.8], oldwall: [-3, 0.6, -4, 4], oldwall_tower: [-7.1, 4.1, -5.6, 5.6], maiden_tower: [-8.5, 12.2, -8.5, 8.5],
-    flame_tower: [-27, 28.2, -27, 27], marina_hotel: [-46, 46, -100, 100]
+    sphere: [-78.5, 78.5, -78.5, 78.5, 112], lattice_tower: [-31.1, 31.1, -31.1, 31.1, 165], bigwheel: [-16, 16, -80.2, 80.2, 168.2],
+    ferris: [-15, 19.6, -23.5, 23.5, 48.9], three_towers: [-60, 0, -125, 215, 201], tunnel: [-7.8, 7.8, -5, 5, 17.5], tunnel_end: [-10.8, 10.8, -1.7, 0.3, 9.5],
+    yacht_a: [-4.4, 4.4, -24.1, 22.5, 15.9], yacht_b: [-3.1, 3.1, -14.1, 12.5, 6.6], boat: [-1.5, 1.5, -5.1, 4.5, 2.5], jetty: [-1.5, 1.5, -10, 10, 1.4],
+    casino: [-32.5, 1.6, -30.8, 30.8, 36.5], oldwall: [-3, 0.6, -4, 4, 10.2], oldwall_tower: [-7.1, 4.1, -5.6, 5.6, 13.7], maiden_tower: [-8.5, 12.2, -8.5, 8.5, 29],
+    flame_tower: [-27, 28.2, -27, 27, 182], marina_hotel: [-46, 46, -100, 100, 60]
   };
   // what else a building keeps clear of: [length along z, depth behind the front, reach in front of it]
   var TK_FOOT = {stand_a: [20, 16.5, 1.6], stand_b: [20, 10.4, 0], screen: [9.6, 1.5, 0.6], marshal: [3.2, 2.2, 0.9]};
@@ -841,7 +841,7 @@ WORLD_JS = r"""
     function trees() {
       var kinds = ["tree_a", "tree_b", "tree_c", "tree_d", "tree_e", "tree_f"];
       function tree(kind, x, z, size) {
-        if (!clear(x, z, 35 + 3 * rnd(), 34) || inSight(x, z, 5)) return;
+        if (!clear(x, z, 35 + 3 * rnd(), 34) || inSight(x, z, 5) || blocksView(foot(x, z, 0, 10 * size, 5 * size, 5 * size), ground.height(x, z), 16 * size)) return;
         var tone = 0.82 + 0.3 * rnd(), mesh = kinds[kind];
         if (palms && rnd() < palms) { mesh = ["palm_a", "palm_b", "palm_c"][Math.floor(rnd() * 3)]; size = 0.6 + 0.5 * size; }      // (Miami)
         put(mesh, x, z, rnd() * 6.28, {scale: size, tint: [tone, tone * (0.94 + 0.1 * rnd()), tone * 0.92]}).y -= 0.15;
@@ -1007,11 +1007,12 @@ WORLD_JS = r"""
     function building(kind, x, z, h, need, more) {
       var size = TK_BUILDINGS[kind], f = foot(x, z, h, size[0], size[1], size[3]);
       if (built >= BUILT || !roomFor(f, 0.4) || onShore(f)) return null;
+      var tall = size[2] * (more && Array.isArray(more.scale) ? more.scale[1] : 1);
       var miss = short(f, need);
       if (miss > 0 && miss < 9) { x -= f.ax[0] * (miss + 0.3); z -= f.ax[1] * (miss + 0.3); f = foot(x, z, h, size[0], size[1], size[3]); if (!roomFor(f, 0.4)) return null; miss = short(f, need); }
       if (miss > 0) return null;
       var at = level(f);
-      if (!at) return null;
+      if (!at || blocksView(f, at.y, tall)) return null;
       if (at.y - at.lo > 1.95) put("slab", f.cx, f.cz, h, {y: at.y + 0.05, scale: [f.hx * 2 + 0.6, at.y - at.lo + 0.6, f.hz * 2 + 0.6], tint: [0.9, 0.88, 0.84]});
       keep(f); built++;
       return put(kind, x, z, h, Object.assign({y: at.y, building: true}, more || {}));
@@ -1095,7 +1096,7 @@ WORLD_JS = r"""
           var rain = !lamp && rnd() < (setting.raintrees || 0), size = 0.6 + 0.2 * rnd();      // (crown 16 m across at full size)
           if (rain) { p = ground.at(r, sg * (ground.edge[k][r] + 7.2), 0); q = ground.near(p[0], p[2]); }
           var f = rain ? foot(p[0], p[2], heading(r) + (k ? 0 : Math.PI), 16 * size, 8 * size, 8 * size) : foot(p[0], p[2], heading(r) + (k ? 0 : Math.PI), 1.2, 1.2, 0);
-          if (q.d < ground.edge[q.side > 0 ? 1 : 0][q.i] + (rain ? 7.2 : back) - 0.6 || (steep ? inSight(p[0], p[2], 1.5) : seen(p[0], p[2])) || (rain && inSight(p[0], p[2], 11.4 * size)) || ground.lane(p[0], p[2]).d < (rain ? 14 : 8) || (plan && plan.covers(p[0], p[2], rain ? 8 : 2)) || !roomFor(f, 0.5)) continue;
+          if (q.d < ground.edge[q.side > 0 ? 1 : 0][q.i] + (rain ? 7.2 : back) - 0.6 || (steep ? inSight(p[0], p[2], 1.5) : seen(p[0], p[2])) || (rain && inSight(p[0], p[2], 11.4 * size)) || ground.lane(p[0], p[2]).d < (rain ? 14 : 8) || (plan && plan.covers(p[0], p[2], rain ? 8 : 2)) || !roomFor(f, 0.5) || (rain && blocksView(f, ground.height(p[0], p[2]), 13 * size))) continue;
           keep(f);
           if (rain) { put("raintree", p[0], p[2], rnd() * 6.28, {scale: size, tint: [0.9 + 0.12 * rnd(), 0.95 + 0.08 * rnd(), 0.88]}); continue; }
           put(mesh, p[0], p[2], lamp ? f.h : rnd() * 6.28, lamp ? null : {scale: steep ? 1.05 + 0.3 * rnd() : 0.8 + 0.4 * rnd(), tint: [0.92 + 0.12 * rnd(), 0.95 + 0.08 * rnd(), 0.9]});
@@ -1342,6 +1343,28 @@ WORLD_JS = r"""
       return o;
     }
     function looks(m) { return {scale: m.scale, tint: m.tint, second: m.second, accent: m.accent}; }
+    // From wherever the road runs towards a landmark (it within 30 degrees ahead, 30 m to 1.6 km off), the line
+    // from the chase camera to its middle is kept clear: no building or tree taller than that line stands on it
+    var views = {};
+    function viewsOf(o, f) {
+      var top = TK_MARKS[o.mesh][4] * o.scale, ty = o.y + 0.5 * top, R = Math.min(f.hx, f.hz);
+      for (var s = 0; s < line.length; s += 8) {
+        var r = index(s), ex = line.x[r] - line.hx[r] * 7, ez = line.z[r] - line.hz[r] * 7, ey = line.y[r] + 2.2, vx = f.cx - ex, vz = f.cz - ez, d = tkFar(vx, vz);
+        if (d < 30 || d > 1600 || (vx * line.hx[r] + vz * line.hz[r]) / d < Math.cos(0.52)) continue;
+        var len = d - R, g = foot(ex + vx / d * len / 2, ez + vz / d * len / 2, Math.atan2(vx, vz), len, 3, 3);
+        g.ray = [ex, ez, ey, vx / d, vz / d, len, (ty - ey) / d];
+        cellsOf(g, 0, function (c) { (views[c] = views[c] || []).push(g); });
+      }
+    }
+    function blocksView(f, y, height) {  // would a footprint standing height metres up from y stand in such a line?
+      return !cellsOf(f, 0, function (c) {
+        return !(views[c] || []).some(function (g) {
+          if (apart(f, g, 0)) return false;
+          var a = g.ray, u = Math.max(0, Math.min(a[5], (f.cx - a[0]) * a[3] + (f.cz - a[1]) * a[4]));
+          return y + height > a[2] + a[6] * u - 1;
+        });
+      });
+    }
     function inWater(f, by) { var ok = true; corners(f, function (a, b) { ok = ok && ground.water(a, b) < -by; }); return ok; }
     function placeMarks() {
       marked.items.forEach(function (m) {
@@ -1377,6 +1400,7 @@ WORLD_JS = r"""
           h = Math.atan2(line.hx[i], line.hz[i]) + (m.sg > 0 ? 0 : Math.PI) + (m.turn || 0) * Math.PI / 180;
           var o = landmark(m.mesh, q[0], q[2], h, looks(m));
           o.y += m.y || 0;
+          if (TK_MARKS[m.mesh][4] > 25) viewsOf(o, markFoot(m.mesh, o.x, o.z, h, o.scale));
         }
       });
     }

@@ -72,6 +72,65 @@ function cross(p, q, a, b) {           // do segments pq and ab cross?
 function hits(r, p, q) { return inside(r, p[0], p[1]) || inside(r, q[0], q[1]) || r.some(function (a, i) { return cross(p, q, a, r[(i + 1) % 4]); }); }
 function overlap(r1, r2) { return r1.some(function (p) { return inside(r2, p[0], p[1]); }) || r2.some(function (p) { return inside(r1, p[0], p[1]); }) || r1.some(function (a, i) { return r2.some(function (b, j) { return cross(a, r1[(i + 1) % 4], b, r2[(j + 1) % 4]); }); }); }
 
+// How many seconds of a lap each landmark is in the chase camera's picture with a clear line to it: from the
+// camera to points up its middle, past the buildings, trees and other landmarks (as boxes, from BOUNDS: the
+// models' own sizes) in the way; within 2.5 km. A landmark of several pieces counts once.
+var BOUNDS = null, SIGHT = /^(sphere|lattice_tower|bigwheel|ferris|three_towers|casino|maiden_tower|flame_tower|marina_hotel)$/;
+function sights(line, G, things, why) {      // why: a list to note, every 20 m, what hides each landmark
+  var w = {line: line}, cams = tkCams(line, tkBend(line), null), boxes = {}, CELL = 40, out = {};
+  function box(o) {                  // the model's bounds, turned and scaled, as a frame and half sizes
+    var b = BOUNDS[o.mesh]; if (!b) return null;
+    var sc = typeof o.scale === "number" ? [o.scale, o.scale, o.scale] : o.scale || [1, 1, 1], c = Math.cos(o.heading), s = Math.sin(o.heading);
+    var mx = (b[0][0] + b[1][0]) / 2 * sc[0], mz = (b[0][2] + b[1][2]) / 2 * sc[2];
+    return {o: o, x: o.x + mx * c + mz * s, z: o.z - mx * s + mz * c, y0: o.y + b[0][1] * sc[1], y1: o.y + b[1][1] * sc[1], c: c, s: s,
+      hx: (b[1][0] - b[0][0]) / 2 * sc[0], hz: (b[1][2] - b[0][2]) / 2 * sc[2]};
+  }
+  things.forEach(function (o) {
+    if (!(o.building || o.mark || /^(tree_|raintree|stand_)/.test(o.mesh)) || /^(tunnel|jetty|yacht|boat)/.test(o.mesh)) return;
+    var b = box(o); if (!b) return;
+    var r = tkFar(b.hx, b.hz);
+    for (var a = Math.floor((b.x - r) / CELL); a <= Math.floor((b.x + r) / CELL); a++) for (var d = Math.floor((b.z - r) / CELL); d <= Math.floor((b.z + r) / CELL); d++) (boxes[a + "," + d] = boxes[a + "," + d] || []).push(b);
+  });
+  function blocked(e, t, self) {     // does a box other than the landmark's own stand between e and t?
+    var dx = t[0] - e[0], dz = t[2] - e[2], len = tkFar(dx, dz), n = Math.ceil(len / (CELL / 2)), seen = [];
+    for (var k = 0; k <= n; k++) {
+      var key = Math.floor((e[0] + dx * k / n) / CELL) + "," + Math.floor((e[2] + dz * k / n) / CELL), list = boxes[key] || [];
+      for (var j = 0; j < list.length; j++) {
+        var b = list[j]; if (b.o === self || seen.indexOf(b) >= 0) continue; seen.push(b);
+        // the line in the box's frame: x along (c, -s), z along (s, c); clip it to the box and the heights
+        var px = (e[0] - b.x) * b.c - (e[2] - b.z) * b.s, pz = (e[0] - b.x) * b.s + (e[2] - b.z) * b.c, vx = dx * b.c - dz * b.s, vz = dx * b.s + dz * b.c, lo = 0, hi = 1;
+        [[px, vx, b.hx], [pz, vz, b.hz], [e[1] - (b.y0 + b.y1) / 2, t[1] - e[1], (b.y1 - b.y0) / 2]].forEach(function (q) {
+          if (Math.abs(q[1]) < 1e-9) { if (Math.abs(q[0]) > q[2]) hi = -1; return; }
+          var u0 = (-q[2] - q[0]) / q[1], u1 = (q[2] - q[0]) / q[1]; lo = Math.max(lo, Math.min(u0, u1)); hi = Math.min(hi, Math.max(u0, u1));
+        });
+        if (lo < hi && hi > 0 && lo < 0.98) return b.o.mesh + "@" + Math.round(line.s[G.near(b.o.x, b.o.z).i]);
+      }
+    }
+    return "";
+  }
+  var marks = things.filter(function (o) { return o.mark && SIGHT.test(o.mesh); }).map(box).filter(Boolean);
+  marks.forEach(function (m) { out[m.o.mesh] = 0; });
+  for (var s = 0; s < line.length; s += 2) {
+    var i = tkIndex(line, s), v = line.v[i] / TK.seconds, p = tkPose(w, {s: s, v: v, lane: false}, 0, 0, null), c = tkCamera(p, "chase", true, cams);
+    var e = c.eye, fx = c.to[0] - e[0], fy = c.to[1] - e[1], fz = c.to[2] - e[2], fl = Math.hypot(fx, fy, fz), half = Math.atan(Math.tan(c.fov / 2) * 16 / 9), got = {};
+    fx /= fl; fy /= fl; fz /= fl;
+    marks.forEach(function (m) {
+      if (got[m.o.mesh]) return;
+      for (var u = 0.3; u < 0.95; u += 0.2) {
+        var t = [m.x, m.y0 + (m.y1 - m.y0) * u, m.z], dx = t[0] - e[0], dy = t[1] - e[1], dz = t[2] - e[2], d = Math.hypot(dx, dy, dz);
+        if (d > 2500 || d < 1) continue;
+        var ahead = (dx * fx + dz * fz) / Math.hypot(fx, fz), aside = Math.abs(dx * fz - dz * fx) / Math.hypot(fx, fz), up = dy / d;
+        if (ahead <= 0 || Math.atan2(aside, ahead) > half * 0.92 || Math.abs(Math.asin(up) - Math.asin(fy)) > c.fov / 2 * 0.92) continue;
+        var by = blocked(e, t, m.o);
+        if (why && s % 20 === 0) why.push([s, m.o.mesh, Math.round(u * 10) / 10, by]);
+        if (!by) { got[m.o.mesh] = true; out[m.o.mesh] += 2 / Math.max(v, 1); break; }
+      }
+    });
+  }
+  for (var k in out) out[k] = Math.round(out[k] * 10) / 10;
+  return out;
+}
+
 function run(line, lanes, plan, setting) {
   var bend = tkBend(line), kmh = line.x.map(function () { return 200; });
   line.cams = null;
@@ -195,6 +254,7 @@ function run(line, lanes, plan, setting) {
   }
   // how near the road the nearest tower stands (glass_*, flat_b)
   out.near = Math.min.apply(null, houses.filter(function (b) { return /^(glass_|flat_b)/.test(b.o.mesh); }).map(function (b) { return road(b.o.x, b.o.z); }).concat([1e9]));
+  if (BOUNDS) out.sights = sights(line, G, things);
   out.masts = things.filter(function (o) { return o.mesh === "floodmast"; }).map(function (o) { return line.s[tkNearest(line.x, line.z)(o.x, o.z).i]; }).sort(function (a, b) { return a - b; });
   return out;
 }
@@ -372,6 +432,7 @@ _REAL = r"""
 D.track = TK = __TRACK__;
 (function () {
   var w = tkWorld(), plan = tkPitPlan(w.line, w.lane, 10), lanes = w.lane ? [w.lane] : [];
+  BOUNDS = __BOUNDS__;
   res.real = run(w.line, lanes, plan, __SETTING__);
   res.real.chase = chase(w, __SETTING__);
 })();
@@ -392,13 +453,16 @@ class Real(unittest.TestCase):
                     continue
                 found += 1
                 setting = setting_for(str(race.session.get("circuit_short_name") or ""))
-                case = _REAL.replace("__TRACK__", json.dumps(track)).replace("__SETTING__", json.dumps(setting))
+                bounds = {k: [m["lods"][0]["min"], m["lods"][0]["max"]] for k, m in _world_meshes().items()}
+                case = _REAL.replace("__TRACK__", json.dumps(track)).replace("__SETTING__", json.dumps(setting)).replace("__BOUNDS__", json.dumps(bounds))
                 o = json.loads(run_node(_js(case)))["real"]
                 self.assertEqual((o["markOnRoad"], o["wetRoad"], o["wetHouse"], o["wetCorner"]), ([], 0, 0, 0))
                 if any(m.get("mesh") == "marina_hotel" for m in setting["marks"]):
                     self.assertEqual(o["hotel"], {"walls": 0, "under": []})      # across the road, clear under it
                 self.assertEqual(o["marks"] > 0, bool(setting["marks"]))
                 self.assertEqual(o["chase"], [])      # the chase camera never in or behind a wall
+                for mark, seconds in o["sights"].items():      # every landmark in the picture, unhidden, 3 s of a lap
+                    self.assertGreaterEqual(seconds, 3, (mark, o["sights"]))
                 if any(m.get("mesh") == "tunnel" for m in setting["marks"]):
                     self.assertGreater(o["tunnelWall"], 6.5 + 0.1)      # the tunnel's walls clear of the road
                 if setting["around"] == "country":
@@ -459,7 +523,7 @@ class Sizes(unittest.TestCase):
             with self.subTest(mesh=name):
                 self.assertIn(name, meshes)
                 lo, hi = meshes[name]["lods"][0]["min"], meshes[name]["lods"][0]["max"]
-                for got, want in zip(box, (lo[0], hi[0], lo[2], hi[2])):
+                for got, want in zip(box, (lo[0], hi[0], lo[2], hi[2], hi[1])):      # (and its height)
                     self.assertAlmostEqual(got, want, delta=0.6)
 
     def test_every_setting_has_its_buildings(self):

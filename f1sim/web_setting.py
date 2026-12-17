@@ -77,9 +77,9 @@ MARKS = {
         {"mesh": "bigwheel", "at": 0.693, "side": "left", "off": 230},
     ],
     "Singapore": [
-        {"water": True, "from": 0.783, "to": 0.939, "side": "right", "quay": 16, "far": [[0.939, 480], [0.85, 520], [0.783, 480]]},
-        {"mesh": "three_towers", "at": 0.845, "side": "right", "off": 560},
-        {"mesh": "bigwheel", "at": 0.987, "side": "right", "off": 140},
+        {"water": True, "from": 0.783, "to": 0.965, "side": "right", "quay": 16, "far": [[0.965, 260], [0.94, 480], [0.85, 520], [0.783, 480]]},
+        {"mesh": "three_towers", "at": 0.9494, "side": "right", "off": 645, "turn": 24},
+        {"mesh": "bigwheel", "at": 0.0865, "side": "right", "off": 119, "turn": 20},
     ],
     "Baku": [
         {"mesh": "oldwall", "from": 0.289, "to": 0.346, "side": "left", "off": 11.5, "tower": "oldwall_tower", "every": [5, 6],
