@@ -863,7 +863,7 @@ def scene_baku(m, cars):
     """The old town's wall and its tower, the Maiden Tower, the flame towers on their hill."""
     city_ground()
     for i in range(10):
-        m.place("oldwall_tower" if i in (3, 8) else "oldwall", (0, 0, -40 + 8 * i), 0, tint=(0.9, 0.8, 0.62))
+        m.place("oldwall_tower" if i in (3, 8) else "oldwall", (0, 0, -40 + 8 * i), 0, tint=(0.97, 0.94, 0.86))
     m.place("maiden_tower", (-40, 0, 20), 0)
     for i, (x, z, s) in enumerate(((-300, -80, 1.0), (-340, -20, 0.92), (-280, 40, 0.85))):
         m.place("flame_tower", (x, 40, z), 120 * i + 30, scale=s)
@@ -940,7 +940,7 @@ def scene_wall(m, cars):
     """The old town's wall from a car 6 m away."""
     city_ground()
     for i in range(10):
-        m.place("oldwall_tower" if i in (3, 8) else "oldwall", (-2, 0, -40 + 8 * i), 0, tint=(0.9, 0.8, 0.62))
+        m.place("oldwall_tower" if i in (3, 8) else "oldwall", (-2, 0, -40 + 8 * i), 0, tint=(0.97, 0.94, 0.86))
     look((6, 1.4, -45), (-2, 4, 0), 1.0)
 
 

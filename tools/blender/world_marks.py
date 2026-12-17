@@ -17,7 +17,7 @@ from world_kit import METRES, WHITE, Kit, unit
 from world_paint import RNG, Sheet, fbm
 
 BRONZE = (0.36, 0.29, 0.22)
-HONEY = (0.93, 0.82, 0.64)
+HONEY = (1.0, 0.98, 0.95)                  # limestone: the picture is cream, the placed tint adds the rest
 COPPER = (0.44, 0.63, 0.53)
 
 
@@ -505,9 +505,9 @@ def oldwall(lod):
     k = Kit(312)
     stone(k, (0.0, 4.0), (0.0, -4.0), DEEP, 9.0)
     stone(k, (-3.0, -4.0), (-3.0, 4.0), DEEP, 9.6, (0.85, 0.75, 0.6))
-    k.plate("limestone", [(0, 9.0, 4), (0, 9.0, -4), (-3, 9.0, -4), (-3, 9.0, 4)], (0, 1, 0), METRES, (0.8, 0.72, 0.58))
+    k.plate("limestone", [(0, 9.0, 4), (0, 9.0, -4), (-3, 9.0, -4), (-3, 9.0, 4)], (0, 1, 0), METRES, (0.86, 0.84, 0.8))
     if lod < 2:
-        k.quad("limestone", (0.55, DEEP, 4), (0.55, DEEP, -4), (0.0, 2.2, -4), (0.0, 2.2, 4), METRES, (0.88, 0.78, 0.62), st=(0, -2.2, 8, 2))
+        k.quad("limestone", (0.55, DEEP, 4), (0.55, DEEP, -4), (0.0, 2.2, -4), (0.0, 2.2, 4), METRES, (0.94, 0.92, 0.88), st=(0, -2.2, 8, 2))
         for z in (-3.0, -1.0, 1.0, 3.0):
             m = 0.6 if lod == 0 else 0.6
             k.box("limestone", (-0.7, 9.0, z - m), (0.0, 10.2, z + m), METRES, HONEY, skip="y")
@@ -524,10 +524,10 @@ def oldwall_tower(lod):
     n = (20, 12, 8)[lod]
     drum(k, (-1.5, 0.0), 5.0, DEEP, 12.5, n)
     k.plate("limestone", [(-1.5 + 5 * math.cos(a), 12.5, 5 * math.sin(a)) for a in np.linspace(0, 2 * math.pi, n, endpoint=False)], (0, 1, 0),
-            METRES, (0.8, 0.72, 0.58))
+            METRES, (0.86, 0.84, 0.8))
     if lod < 2:
         M = np.eye(4); M[:3, 3] = (-1.5, 0, 0)
-        k.lathe("limestone", [(5.6, DEEP), (5.6, 1.5), (5.0, 3.0)], n, METRES, (0.88, 0.78, 0.62), M=M, st=(0, 0, 30, 5))
+        k.lathe("limestone", [(5.6, DEEP), (5.6, 1.5), (5.0, 3.0)], n, METRES, (0.94, 0.92, 0.88), M=M, st=(0, 0, 30, 5))
         for i in range(10 if lod == 0 else 6):
             a = 2 * math.pi * i / (10 if lod == 0 else 6)
             m = Kit()
@@ -541,18 +541,18 @@ def maiden_tower(lod):
     k = Kit(314)
     n = (28, 16, 10)[lod]
     r = 8.25
-    drum(k, (0.0, 0.0), r, DEEP, 29.0, n, (0.84, 0.74, 0.58), arc=(0.42, 2 * math.pi - 0.42))
-    stone(k, (r * math.cos(0.42), -r * math.sin(0.42)), (r + 4.0, -2.8), DEEP, 28.0, (0.86, 0.76, 0.6), out=(0.3, 0, -1))
-    stone(k, (r + 4.0, -2.8), (r + 4.0, 2.8), DEEP, 28.0, (0.88, 0.78, 0.62), out=(1, 0, 0))
-    stone(k, (r + 4.0, 2.8), (r * math.cos(0.42), r * math.sin(0.42)), DEEP, 28.0, (0.86, 0.76, 0.6), out=(0.3, 0, 1))
+    drum(k, (0.0, 0.0), r, DEEP, 29.0, n, (0.9, 0.87, 0.82), arc=(0.42, 2 * math.pi - 0.42))
+    stone(k, (r * math.cos(0.42), -r * math.sin(0.42)), (r + 4.0, -2.8), DEEP, 28.0, (0.92, 0.9, 0.85), out=(0.3, 0, -1))
+    stone(k, (r + 4.0, -2.8), (r + 4.0, 2.8), DEEP, 28.0, (0.94, 0.92, 0.88), out=(1, 0, 0))
+    stone(k, (r + 4.0, 2.8), (r * math.cos(0.42), r * math.sin(0.42)), DEEP, 28.0, (0.92, 0.9, 0.85), out=(0.3, 0, 1))
     k.plate("limestone", [(r * math.cos(a), 29.0, r * math.sin(a)) for a in np.linspace(0.42, 2 * math.pi - 0.42, n)],
-            (0, 1, 0), METRES, (0.75, 0.66, 0.52))
+            (0, 1, 0), METRES, (0.82, 0.8, 0.76))
     k.plate("limestone", [(r * math.cos(0.42), 28.0, -r * math.sin(0.42)), (r + 4.0, 28.0, -2.8), (r + 4.0, 28.0, 2.8), (r * math.cos(0.42), 28.0, r * math.sin(0.42))],
-            (0, 1, 0), METRES, (0.75, 0.66, 0.52))
+            (0, 1, 0), METRES, (0.82, 0.8, 0.76))
     if lod < 2:
         M = np.eye(4)
         for y in (17.0, 23.0):                                          # the bands round its upper part
-            k.lathe("limestone", [(r + 0.25, y), (r + 0.25, y + 0.5)], n, METRES, (0.9, 0.8, 0.64), M=M, st=(0, 0, 50, 0.5))
+            k.lathe("limestone", [(r + 0.25, y), (r + 0.25, y + 0.5)], n, METRES, (0.95, 0.93, 0.89), M=M, st=(0, 0, 50, 0.5))
         for y in (6.0, 12.0, 18.0, 24.0):                               # small windows
             for a in (1.6, 3.1, 4.7):
                 p = np.array([r * math.cos(a) * 1.002, y, r * math.sin(a) * 1.002])
@@ -754,10 +754,10 @@ def paint_grid():
 
 
 def paint_ashlar():
-    """Limestone blocks in courses, 4 m square, near white (the tint gives the honey)."""
+    """Limestone blocks in courses, 4 m square, a pale warm cream (a near-white tint keeps it pale)."""
     n = 256
     px = n / 4.0
-    s = Sheet(n, n, (0.9, 0.88, 0.84))
+    s = Sheet(n, n, (0.93, 0.88, 0.78))
     rng = RNG(23)
     course = 0.5
     for r in range(8):
@@ -770,11 +770,11 @@ def paint_ashlar():
         for a, b in zip(edges[:-1], edges[1:]):
             tone = rng.uniform(0.93, 1.05)
             for off in (0, -4.0):
-                s.rect((a + off) * px, y0, (b + off) * px, y0 + course * px, (0.9 * tone, 0.88 * tone, 0.84 * tone))
-                s.rect((a + off) * px, y0, (a + off) * px + 1.5, y0 + course * px, (0.66, 0.63, 0.58))
-        s.rect(0, y0, n, y0 + 1.5, (0.66, 0.63, 0.58))
+                s.rect((a + off) * px, y0, (b + off) * px, y0 + course * px, (0.93 * tone, 0.88 * tone, 0.78 * tone))
+                s.rect((a + off) * px, y0, (a + off) * px + 1.5, y0 + course * px, (0.74, 0.69, 0.6))
+        s.rect(0, y0, n, y0 + 1.5, (0.74, 0.69, 0.6))
     s.rgb *= (1 + 0.06 * fbm(n, n, 8, 8, 4, rng) + 0.03 * fbm(n, n, 64, 64, 2, rng))[..., None]
-    s.grime(0.08, rng, 16, color=(0.62, 0.58, 0.52))
+    s.grime(0.06, rng, 16, color=(0.7, 0.65, 0.56))
     return np.clip(s.rgb, 0, 1)
 
 
