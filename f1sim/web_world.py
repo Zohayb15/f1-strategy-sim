@@ -1052,7 +1052,8 @@ WORLD_JS = r"""
     function pick(row, last) {
       var style = setting.style, tall = setting.tall || 0, u = rnd(), far = row >= 3, kinds;
       // (towers mostly stand a street or two back, so that the road is not a canyon)
-      if (style === "glass") kinds = u < (far ? 0.12 * tall : row ? 0.25 + 0.35 * tall : 0.05 + 0.15 * tall) ? ["glass_a", "glass_c"] : far && u < 0.75 ? ["flat_c", "low_a", "flat_a"] : ["flat_a", "flat_c"];     // (the cool towers)
+      if (style === "glass" && !row) kinds = u < 0.1 + 0.15 * tall ? ["glass_a", "glass_b", "glass_c"] : ["flat_a", "flat_b", "flat_c"];     // (at the street: modern blocks and towers on podiums, their shops lit)
+      else if (style === "glass") kinds = u < (far ? 0.12 * tall : 0.25 + 0.35 * tall) ? ["glass_a", "glass_c"] : far && u < 0.75 ? ["flat_c", "low_a", "flat_a"] : ["flat_a", "flat_c"];     // (the cool towers)
       else if (style === "low") kinds = u < 0.8 ? ["low_a", "low_b"] : u < 0.97 ? ["flat_c", "low_b"] : ["flat_a", "flat_c"];
       else if (style === "old") kinds = u < (far ? 0.35 : row ? 0.62 : 0.86) ? (setting.stone === "limestone" ? ["old_b", "old_a", "old_b", "old_c"] : ["old_a", "old_b", "old_c"]) : u < 1 - 0.5 * tall * (row ? 1 : 0.3) ? ["flat_a", "flat_c", "old_c", "low_b"] : ["flat_b", "flat_a"];
       else kinds = u < (far ? 0.6 : 0.08) ? ["flat_c", "low_a", "low_b", "old_c"] : u < 1 - 0.6 * tall ? ["flat_a", "flat_c", "flat_b"] : ["flat_b", "glass_b"];
