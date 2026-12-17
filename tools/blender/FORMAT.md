@@ -140,6 +140,8 @@ the rest behind it, 2 m into the ground. Every mesh has a last level cheap enoug
 | `flat_a`, `flat_b`, `flat_c` | modern blocks of flats and offices, 4 to 14 floors; 20 to 30 m long |
 | `glass_a`, `glass_b`, `glass_c` | towers of glass, 80 to 180 m high, on a podium; 30 to 40 m long |
 | `low_a`, `low_b` | one- and two-floor buildings: warehouse or villa, 16 to 24 m long |
+| `resort_a`, `resort_b`, `resort_c` | Strip resort hotels, 72 m long, 52 to 60 m deep: a slab 100 to 140 m high (a curved, b Y-shaped, c straight with stepped ends) on a casino podium with a porte-cochere, a low theatre-like front on the street |
+| `raintree` | Singapore's street tree: a short trunk, a flat umbrella crown about 16 m wide and 12 m high |
 | `palm_a`, `palm_b`, `palm_c` | date palm, tall palm, young palm |
 | `floodmast` | a tall mast with a bank of lamps that lean over the road, origin at its foot, road at +x |
 | `streetlamp` | a street light, its arm over +x |
@@ -154,16 +156,27 @@ building's `tint`. Shop fronts and signs that shine at night are material `neon`
 What the models give (`tools/blender/world_city.py`, `world_desert.py`, `world_facade.py`):
 
 - Facades: `facade_old` (Monaco render, shutters), `facade_stone` (Baku ashlar), `facade_flat` (flats), `facade_glass`
-  (curtain wall), `facade_shed` (ribbed steel). Wall pixels have alpha 1 (of 255), not 0, because WebP throws away the
+  (cool blue-grey curtain wall, thin mullions, white bands at the floors: `glass_a`, `glass_c`), `facade_fins` (warm glass
+  behind vertical fins: `glass_b`, `flat_b`), `facade_shed` (ribbed steel). Windows are 1.3 to 1.8 m wide in cells of
+  1.5 to 3.2 m, floors 3.0 to 3.6 m (`cells` and `repeat` give the exact sizes). Wall pixels have alpha 1 (of 255), not 0, because WebP throws away the
   colour of wholly clear pixels: read alpha < 0.5 as wall. Under the glass the picture is the glass by day (dark, the
   sky in its top, curtains, blinds); give it no tint. Every floor line is a whole number of tiles in v, and each wall's
   u starts at 0 at its left end (seen from outside), so window numbers repeat from wall to wall: add the wall's normal
   (or the building) when choosing which are lit. A face's vertex tint colours glass and wall alike (the gold and green towers).
 - Shops: `neon` quads are the lit inside behind each shop window (`glass`, about 1 m in front) and the strip on each
   sign; their vertex tint is the colour (shops warm or cool white, signs coloured, a dim door). Also `neon` round the top of `glass_b`.
+- `wash` (kind `facade`, `"wash": true`, picture `world_facade_wash.webp`, cells and repeat as any facade): the resorts'
+  slab walls, pale with rows of windows. After dark its wall (alpha < 0.5) is lit by coloured floodlight in the placed
+  building's `second` colour, strongest near the bottom and the top of the slab. Each resort has the anchor `top`:
+  [0, y of the slab's highest roof, 0]; the slab's walls start at the podium's roof, 14 m up (`wash` starts there too).
+- `band` (kind `light`, white, no picture): the resorts' LED bands up the slab's edges and round its top, the podium's
+  fascia and the porte-cochere's edge, and wordless sign panels (stripes and arcs, no letters). The page shows them in
+  the placed building's `accent` colour; their vertex tint is grey, a brightness only.
 - Heights: `old_*` 18 to 28 m, `flat_a` 30 m, `flat_b` 51 m, `flat_c` 20 m, `glass_a` 150 m (crown 156, mast 170),
-  `glass_b` 112 m in three steps, `glass_c` 180 m (spire 206), `low_a` 9 m, `low_b` 7 m behind a 2.6 m wall on the street.
+  `glass_b` 112 m in three steps, `glass_c` 180 m (spire 206), `low_a` 9 m, `low_b` 7 m behind a 2.6 m wall on the street,
+  `resort_a` 128 m, `resort_b` 140 m, `resort_c` 104 m (exact sizes: each mesh's `min` and `max`).
   Each building has `length`; its front is at x = 0 but cornices, balconies, signs and awnings stand up to 1.8 m out (+x).
+- `raintree`: origin at the foot; leaves `leaf` (the trees' cut-out sheet), trunk and limbs `prop`.
 - `palm_*`, `scrub`, `rock`: origin at the foot, on the ground. Their leaves are material `frond` (cut-out, world_palm.webp);
   trunks `trunk`; balcony railings `railing` (cut-out); rocks `concrete`.
 - `streetlamp` (9 m, arm 1.9 m over +x) and `floodmast` (26 m, a 3 x 5 bank of lamps 4.6 m over +x, 29 m up) light
