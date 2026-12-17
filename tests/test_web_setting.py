@@ -22,11 +22,22 @@ class Settings(unittest.TestCase):
                 self.assertTrue(0 <= s["skyline"] <= 40 and s["skyline"] == int(s["skyline"]))
                 self.assertIn(s["glow"], ("white", "colour", "warm", ""))
                 self.assertIn(s["stone"], ("limestone", ""))
+                for share in ("overcast", "trees"):
+                    self.assertTrue(0 <= s[share] <= 1)
+                self.assertTrue(0 <= s["woods"] <= 35 and 1 <= s["stands"] <= 3 and 0 <= s["blocks"] <= 2)
+                self.assertTrue(s["skylineAt"] is None or 0 <= s["skylineAt"] < 360)
+                self.assertTrue(all(0 <= a < b <= 1 for a, b in s["wallsAt"]))
+                self.assertIn(s["banks"], (True, False))
 
     def test_the_glow_of_each_night(self):
         want = {"Singapore": "white", "Las Vegas": "colour", "Jeddah": "warm", "Sakhir": "warm", "Lusail": "warm",
                 "Yas Marina Circuit": "warm", "Monte Carlo": "", "Baku": "", "Miami": "", "Monza": ""}
         self.assertEqual({k: setting_for(k)["glow"] for k in want}, want)
+
+    def test_the_wet_races_are_grey(self):
+        for name in ("Montreal", "Silverstone", "Interlagos"):
+            self.assertGreater(setting_for(name)["overcast"], 0.5, name)
+        self.assertEqual(setting_for("Monza")["overcast"], 0)
 
     def test_a_circuit_not_in_the_table_is_country_by_day(self):
         self.assertEqual(setting_for("Nowhere"), COUNTRY)

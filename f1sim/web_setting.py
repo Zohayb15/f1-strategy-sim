@@ -22,13 +22,20 @@ and drawn by ``f1sim.web_gl``. A circuit that is not in the table is open countr
 - marks: the landmarks (MARKS below)
 - glow: the light of windows and the far skyline after dark: "white" (cool office light), "colour" (neon and
   LED), "warm" (sodium and lamplight), or "" (the plain default)
+- overcast: how grey the sky is, 0 (as the light gives it) to 1 (low cloud all over); for the wet races
+- in the country: woods (metres from the road's middle where trees may start, nearer than the usual 35; never on
+  the run-off), trees (share of the trees that grow, 0..1), stands (2: twice as many, and longer), blocks (how
+  many blocks of flats and offices stand all round beyond the trees, 0..2), skyline with skylineAt (the way to it in degrees, from +x
+  towards +z), wallsAt ([[from, to], ...] shares of the lap walled in, concrete and a fence), banks (true: where a
+  stretch of road stands high over another, a grass bank, not a retaining wall)
 """
 
 from __future__ import annotations
 
 import copy
 
-COUNTRY = {"around": "country", "light": "day", "walls": 0, "tall": 0, "style": "modern", "palms": 0, "raintrees": 0, "open": 0, "town": 0, "sea": False, "skyline": 0, "resorts": False, "stone": "", "glow": "", "terrace": False, "marks": []}
+COUNTRY = {"around": "country", "light": "day", "walls": 0, "tall": 0, "style": "modern", "palms": 0, "raintrees": 0, "open": 0, "town": 0, "sea": False, "skyline": 0, "resorts": False, "stone": "", "glow": "", "terrace": False, "overcast": 0,
+           "woods": 0, "trees": 1, "stands": 1, "blocks": 0, "skylineAt": None, "wallsAt": [], "banks": False, "marks": []}
 
 # by OpenF1's circuit_short_name, which stays the same when the location's name changes
 SETTINGS = {
@@ -50,6 +57,16 @@ SETTINGS = {
                   "resorts": True, "glow": "colour"},
     # the stadium's car parks: paving and wide open ground, a few palms and low buildings, hardly a tree
     "Miami": {"around": "city", "light": "day", "walls": 1, "tall": 0, "style": "low", "palms": 0.25, "open": 40},
+    # the wet races of 2024 (rain, low cloud)
+    # an island park: woods close to the walls, the rowing basin and the river beside it, the city across the
+    # river, and the wall at the last chicane
+    "Montreal": {"around": "country", "light": "day", "woods": 22, "skyline": 10, "skylineAt": 180, "wallsAt": [[0.955, 0.995]],
+                 "overcast": 0.8},
+    # a former airfield: flat, open grass, big stands, few trees
+    "Silverstone": {"around": "country", "light": "day", "trees": 0.1, "stands": 2, "overcast": 0.7},
+    # a bowl in the city: its lake, grass banks, stands on the pit straight, blocks and towers all round
+    "Interlagos": {"around": "country", "light": "day", "trees": 0.5, "stands": 1.5, "blocks": 1.6, "skyline": 14,
+                   "banks": True, "overcast": 0.9},
 }
 
 
@@ -84,6 +101,15 @@ MARKS = {
         {"park": True, "from": 0.28, "to": 0.425, "side": "left", "off": [10, 70], "palms": 0.4},
         {"park": True, "from": 0.645, "to": 0.716, "side": "left", "off": [14, 52], "palms": 0.6},      # round the pool
         {"park": True, "from": 0.716, "to": 0.8, "side": "left", "off": [8, 16], "palms": 0.8},        # the quay to the Rascasse
+    ],
+    # the Olympic rowing basin beside the back straight; the St Lawrence along the far side of the island
+    "Montreal": [
+        {"water": True, "from": 0.64, "to": 0.93, "side": "left", "quay": 48, "far": [[0.93, 150], [0.64, 150]]},
+        {"water": True, "from": 0.26, "to": 0.6, "side": "left", "quay": 60, "far": [[0.6, 650], [0.26, 650]]},
+    ],
+    # the lake in the infield, beside the climb to the Descida do Lago
+    "Interlagos": [
+        {"water": True, "from": 0.2, "to": 0.26, "side": "left", "quay": 55, "far": [[0.26, 150], [0.2, 150]]},
     ],
     "Las Vegas": [
         {"mesh": "sphere", "at": 0.3017, "side": "left", "off": 105},
