@@ -130,7 +130,9 @@ void main() {
 
 _THING_FS = _LIGHT + """
 in vec3 W, N, Q; in vec4 T, C; in vec2 uv; flat in vec4 A0, A1, A2, A3; flat in vec2 B;
-uniform int kind; uniform vec4 base, pbr, has, cell; uniform float still, shifts, thin;   // pbr: metal, rough, coat, glow; has: albedo, normal, orm, mask
+uniform int kind; uniform vec4 base, pbr, has, cell; uniform float still, shifts, thin, slab;   // pbr: metal, rough, coat, glow; has: albedo, normal, orm, mask
+// cell for a facade: windows across and up, 1 for a wash (coloured light on its walls after dark); for a light: w 2 for
+// a band, in the building's accent colour. slab: the height of a resort's roof (its anchor top)
 uniform sampler2D albedo, normals, orm, mask, decals;
 out vec4 color;
 // kinds: 0 solid, 1 paint, 2 carbon, 3 rubber, 4 glass, 5 cut-out, 6 light, 7 decal, 8 tyre compound, 9 facade
@@ -164,7 +166,7 @@ void main() {
   vec3 tint = mix(vec3(1.0), A0.rgb, still * step(0.5, A2.a));
   // the steering wheel's shift lights (15 in a row, 6.8 mm apart): the first "shifts" of them glow
   float on = shifts < 0.0 ? 1.0 : step(floor((-Q.x + 0.0476) / 0.0068 + 0.5) + 0.5, shifts) * 0.97 + 0.03;
-  if (kind == 6 && pbr.w >= 0.0) { color = vec4(film(hazed(b * tint * max(pbr.w, 0.02) * on, W)), still); return; }
+  if (kind == 6 && pbr.w >= 0.0) { color = vec4(film(hazed(b * (cell.w > 1.5 ? A2.rgb : tint) * max(pbr.w, 0.02) * on, W)), still); return; }
   if (kind == 6) { b *= 0.3; rough = 0.25; }       // a lamp switched off by the hour: a pale lens
   if (has.z > 0.5) { vec3 o = texture(orm, uv).rgb; ao *= o.r; rough *= o.g; metal *= o.b; }
   if (!gl_FrontFacing && kind != 5) n = -n;
@@ -192,7 +194,7 @@ void main() {
   vec3 shine = vec3(0.0);
   if (kind == 9) {                                  // a building: tinted walls, and windows whose glass mirrors the sky
     // (the picture's alpha is 1 / 255 on walls, 1 on glass; the glass keeps the picture's own colour)
-    b = mix(b * tint, b, pane); metal = mix(metal, 0.5, pane); rough = mix(rough, 0.1, pane); coat = max(coat, 0.7 * pane);
+    vec3 wall = b * tint; b = mix(wall, b, pane); metal = mix(metal, 0.5, pane); rough = mix(rough, 0.1, pane); coat = max(coat, 0.7 * pane);
     if (lamp.w > 0.5) {
       // after dark a share of the windows is lit, chosen by window and building; warm and cool; where
       // windows are finer than a few dots, only their average (no shimmer)
@@ -201,6 +203,9 @@ void main() {
       vec3 room = mix(vec3(1.0, 0.62, 0.3), vec3(0.62, 0.78, 1.0), step(0.65, hue)) * (0.5 + 0.7 * dice(w + 0.25, k + 9.0));
       float even = smoothstep(0.15, 0.5, length(fwidth(w)));
       shine = mix(room * step(r, share), vec3(0.85, 0.72, 0.56) * share * 0.6, even) * pane * 0.9;
+      // a resort's slab: its walls washed in the building's second colour, strongest at its foot (the podium's
+      // roof, 14 m up) and under its top
+      if (cell.z > 0.5) shine += wall * A1.rgb * (1.0 - pane) * (0.3 + 2.4 * max(exp(-max(Q.y - 14.0, 0.0) / 16.0), exp(-max(slab - Q.y, 0.0) / 12.0)));
     }
   }
   if (kind == 1 || kind == 2) {
@@ -848,8 +853,8 @@ _GL_JS = r"""
       var c = (m.color || PLAIN[m.kind] || [1, 1, 1]).map(function (v) { return Math.pow(v, 2.2); }), place = TK_PLACES.indexOf(name.replace("decal:", ""));
       return {name: name, kind: KINDS[m.kind] || 0, base: [c[0], c[1], c[2], 0.45], pbr: [m.metal === undefined ? m.kind === "paint" ? 0.25 : m.orm ? 1 : 0 : m.metal, m.rough === undefined && m.orm ? 1 : m.rough === undefined ? ROUGH[m.kind] || 0.7 : m.rough, m.coat === undefined ? COAT[m.kind] || 0 : m.coat, m.glow === undefined ? m.kind === "light" ? 1 : 0 : m.glow],
         albedo: await picture(m.albedo, true), normals: await picture(m.normal), orm: await picture(m.orm), mask: await picture(m.mask), two: !!m.doubleSided || m.kind === "cutout",
-        repeat: m.repeat || [1, 1], cell: m.kind === "cutout" ? [m.blend ? 1 : 0, 0, 0, 0] : m.kind === "facade" ? [(m.cells || [1, 1])[0], (m.cells || [1, 1])[1], 0, 0] : place < 0 ? null : [place % 2 / 2, Math.floor(place / 2) / 5, 0.5, 0.2],
-        blend: !!m.blend, hidden: m.kind === "decal" && place < 0, hour: name === "neon" ? hour.lamps : undefined};
+        repeat: m.repeat || [1, 1], cell: m.kind === "cutout" ? [m.blend ? 1 : 0, 0, 0, 0] : m.kind === "facade" ? [(m.cells || [1, 1])[0], (m.cells || [1, 1])[1], m.wash ? 1 : 0, 0] : m.kind === "light" ? [0, 0, 0, name === "band" ? 2 : 0] : place < 0 ? null : [place % 2 / 2, Math.floor(place / 2) / 5, 0.5, 0.2],
+        blend: !!m.blend, hidden: m.kind === "decal" && place < 0, hour: name === "neon" || name === "band" ? hour.lamps : undefined};
     }
     // a mesh ready to draw: for each level of detail its own buffers, with room for copies (64 bytes
     // each: three rows of the place, then four colours)
@@ -902,6 +907,7 @@ _GL_JS = r"""
     }
     if (!things.body || !things.wheel_front || !things.wheel_rear || gone) return null;
     ["pitgantry", "pitlight"].forEach(function (name) { if (things[name]) things[name].lods.forEach(function (l) { l.thin = true; }); });
+    for (name in things) if (things[name].anchors.top) things[name].lods.forEach(function (l) { l.slab = things[name].anchors.top[1]; });
     // plain blocks made here, for the paddock: [x0, y0, z0, x1, y1, z1, grey] each (+x towards the lane)
     var blockLook = {block: await material("block", {kind: "solid", rough: 0.55})};
     function blocks(name, list) {
@@ -1262,7 +1268,7 @@ _GL_JS = r"""
         for (var k = 0; k < l.parts.length; k++) {
           var p = l.parts[k], m = p.m;
           if (p.pass !== pass) continue;
-          if (!on) { on = true; gl.bindVertexArray(l.vao); shape(U, l); gl.uniform1f(U.still, l.car ? 0 : 1); gl.uniform1f(U.thin, l.thin ? 1 : 0); }
+          if (!on) { on = true; gl.bindVertexArray(l.vao); shape(U, l); gl.uniform1f(U.still, l.car ? 0 : 1); gl.uniform1f(U.thin, l.thin ? 1 : 0); gl.uniform1f(U.slab, l.slab || 0); }
           if (m !== last) {
             last = m;
             if (m.two !== two) { two = m.two; if (two) gl.disable(gl.CULL_FACE); else gl.enable(gl.CULL_FACE); }
