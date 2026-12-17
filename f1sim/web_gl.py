@@ -354,9 +354,13 @@ float band(float x, float a, float b) { float e = max(fwidth(x), 0.004) * 0.75; 
 // black but for the lamps and windows, which its waves draw out into long streaks.
 vec3 water(vec3 E, float far, float s) {           // s: sunlit(), as the ground has it
   float t = air.w, calm = smoothstep(30.0, 400.0, far); vec2 q = W.xz;
-  vec2 g = texture(noise, q / 23.0 + t * vec2(0.012, 0.007)).rg - 0.5;
-  g += (texture(noise, q / 7.3 + t * vec2(-0.021, 0.026)).gb - 0.5) * 0.8;
-  g += (texture(noise, q / 2.1 + t * vec2(0.06, -0.045)).ba - 0.5) * 0.5 * (1.0 - calm);
+  // the noise repeats every unit: each layer turned its own way, the whole bent by a slow, large one and
+  // its waves stronger and weaker by patches, so that no tiling shows from far off
+  vec4 big = texture(noise, q / 173.0); q += (texture(noise, q / 61.0 + big.ba).rg - 0.5) * 22.0;
+  vec2 g = texture(noise, mat2(0.8, 0.6, -0.6, 0.8) * q / 23.0 + t * vec2(0.012, 0.007)).rg - 0.5;
+  g += (texture(noise, mat2(0.28, -0.96, 0.96, 0.28) * q / 7.3 + t * vec2(-0.021, 0.026)).gb - 0.5) * 0.8;
+  g += (texture(noise, mat2(-0.6, 0.8, -0.8, -0.6) * q / 2.1 + t * vec2(0.06, -0.045)).ba - 0.5) * 0.5 * (1.0 - calm);
+  g *= 0.55 + 0.9 * big.r;
   // the waves tilt it more towards and away from the eye than across, more so after dark: what it mirrors is
   // drawn out into long streaks towards the eye, broken by the waves
   // (less so seen from high above, where the waves would only scatter specks)
@@ -371,7 +375,7 @@ vec3 water(vec3 E, float far, float s) {           // s: sunlit(), as the ground
     mirror = mix(mirror, sky(normalize(vec3(r.x, r.y * 0.3, r.z)), 0.35), 0.3);
     deep = textureLod(irr, vec3(0.0, 1.0, 0.0), 0.0).rgb * vec3(0.05, 0.14, 0.15);
   } else {                                          // dark navy; the streaks of light broken into pieces
-    mirror *= vec3(0.6, 0.75, 1.0) * (0.25 + 1.5 * smoothstep(0.35, 0.7, texture(noise, q / vec2(9.0, 3.0) + t * vec2(0.01, -0.03)).g)) / (1.0 + 0.5 * dot(mirror, vec3(0.3, 0.6, 0.1)));
+    mirror *= vec3(0.6, 0.75, 1.0) * (0.25 + 1.5 * smoothstep(0.38, 0.64, texture(noise, mat2(0.96, 0.28, -0.28, 0.96) * q / vec2(9.0, 3.0) + t * vec2(0.01, -0.03)).g * 0.65 + texture(noise, mat2(0.6, -0.8, 0.8, 0.6) * q / 31.0).b * 0.35 + 0.1 * big.g - 0.05)) / (1.0 + 0.5 * dot(mirror, vec3(0.3, 0.6, 0.1)));
     deep = vec3(0.005, 0.011, 0.034) + sunC.rgb * flood(W) * vec3(0.002, 0.004, 0.008);
   }
   vec3 c = mix(deep, mirror, F);
