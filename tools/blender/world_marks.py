@@ -777,7 +777,7 @@ def paint_ashlar():
     """Limestone blocks in courses, 4 m square, a pale warm cream (a near-white tint keeps it pale)."""
     n = 256
     px = n / 4.0
-    s = Sheet(n, n, (0.93, 0.88, 0.78))
+    s = Sheet(n, n, (0.95, 0.93, 0.88))
     rng = RNG(23)
     course = 0.5
     for r in range(8):
@@ -790,11 +790,11 @@ def paint_ashlar():
         for a, b in zip(edges[:-1], edges[1:]):
             tone = rng.uniform(0.93, 1.05)
             for off in (0, -4.0):
-                s.rect((a + off) * px, y0, (b + off) * px, y0 + course * px, (0.93 * tone, 0.88 * tone, 0.78 * tone))
-                s.rect((a + off) * px, y0, (a + off) * px + 1.5, y0 + course * px, (0.74, 0.69, 0.6))
-        s.rect(0, y0, n, y0 + 1.5, (0.74, 0.69, 0.6))
+                s.rect((a + off) * px, y0, (b + off) * px, y0 + course * px, (0.95 * tone, 0.93 * tone, 0.88 * tone))
+                s.rect((a + off) * px, y0, (a + off) * px + 1.5, y0 + course * px, (0.77, 0.74, 0.68))
+        s.rect(0, y0, n, y0 + 1.5, (0.77, 0.74, 0.68))
     s.rgb *= (1 + 0.06 * fbm(n, n, 8, 8, 4, rng) + 0.03 * fbm(n, n, 64, 64, 2, rng))[..., None]
-    s.grime(0.06, rng, 16, color=(0.7, 0.65, 0.56))
+    s.grime(0.06, rng, 16, color=(0.74, 0.71, 0.64))
     return np.clip(s.rgb, 0, 1)
 
 
