@@ -127,6 +127,22 @@ function run(line, lanes, plan, setting) {
     var row = hotels.filter(function (h) { return h.side === side; }).sort(function (a, b) { return a.s - b.s; });
     for (var i = 1; i < row.length; i++) if (String(row[i].o.second) === String(row[i - 1].o.second) || String(row[i].o.accent) === String(row[i - 1].o.accent)) out.alike++;
   });
+  // in the streets: where along the road's edges there is no wall (but where the pit lane meets
+  // the road), and what solid stands in front of the wall
+  out.gaps = []; out.inFront = [];
+  if (setting && setting.around === "city") {
+    var walls = things.filter(function (o) { return o.mesh === "fence"; }), wnear = tkNearest(walls.map(function (o) { return o.x; }), walls.map(function (o) { return o.z; }));
+    for (var k = 0; k < 2; k++) for (var i = 0, from = -1; i <= line.n; i++) {
+      var r = i % line.n, p = G.at(r, (k ? 1 : -1) * G.edge[k][r], 0), miss = i < line.n && wnear(p[0], p[2]).d > 3 && lane(p[0], p[2]) > 9;     // (the pit wall stands by the lane)
+      if (miss && from < 0) from = i;
+      if (!miss && from >= 0) { if (line.s[r] - line.s[from] > 16) out.gaps.push([k, Math.round(line.s[from]), Math.round(line.s[r] - line.s[from])]); from = -1; }
+    }
+    things.forEach(function (o) {
+      if (/^(fence|armco|tyrewall|hoarding|gantry|bridge)/.test(o.mesh)) return;      // (gantries and bridges span the road)
+      var q = G.near(o.x, o.z), dx = o.x - line.x[q.i], dz = o.z - line.z[q.i], k = -dx * line.hz[q.i] + dz * line.hx[q.i] > 0 ? 1 : 0;
+      if (q.d < G.edge[k][q.i] - 0.3 && lane(o.x, o.z) > 6.5) out.inFront.push(o.mesh + "@" + Math.round(line.s[q.i]));
+    });
+  }
   out.masts = things.filter(function (o) { return o.mesh === "floodmast"; }).map(function (o) { return line.s[tkNearest(line.x, line.z)(o.x, o.z).i]; }).sort(function (a, b) { return a - b; });
   return out;
 }
@@ -213,6 +229,7 @@ class Made(unittest.TestCase):
         self.assertEqual((o["floating"], o["buried"]), (0, 0), o)
         self.assertEqual(o["hidden"], 0)
         self.assertNotIn("tree_a", o["count"])
+        self.assertEqual((o["gaps"], o["inFront"]), ([], []))
 
     def test_city(self):
         o = self.got["circle0"]
@@ -294,6 +311,7 @@ class Real(unittest.TestCase):
                 self.assertLessEqual(o["total"], 12500)
                 if setting["around"] == "city":
                     self.assertGreater(o["buildings"], 300)
+                    self.assertEqual((o["gaps"], o["inFront"]), ([], []))     # a wall all along, nothing in front
                 if setting["resorts"]:
                     self.assertGreater(o["resorts"], 10)
                     self.assertEqual(o["alike"], 0)

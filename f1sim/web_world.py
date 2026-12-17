@@ -586,9 +586,13 @@ WORLD_JS = r"""
           var q = [a[0] + (path[i][0] - a[0]) * u, 0, a[2] + (path[i][2] - a[2]) * u], mx = (p[0] + q[0]) / 2, mz = (p[2] + q[2]) / 2;
           var r = i % n, over0 = other(p[0], p[2], r), over1 = other(q[0], q[2], r), crossing = over0 || over1 || other(mx, mz, r);
           var y0 = over0 ? line.y[r] : ground.height(p[0], p[2]), y1 = over1 ? line.y[r] : ground.height(q[0], q[2]);
+          // (in the streets, where the ground there is another stretch's, the wall stands at this road's height)
+          if (city && Math.abs(y0 - line.y[r]) > 1.5) y0 = line.y[r];
+          if (city && Math.abs(y1 - line.y[r]) > 1.5) y1 = line.y[r];
           s += 4;
           // (a piece that would still stand steeper than any road is left out)
-          if (ground.edge[k][r] > TK_HALF + (ground.twin[r] ? 0.9 : 1.2) && Math.abs(y1 - y0) < 1.2 && (crossing || clear(mx, mz, TK_HALF + 1, 12))) {
+          // (in the streets a wall runs wherever the road has an edge, but where the pit lane meets it)
+          if (ground.edge[k][r] > TK_HALF + (city ? 0.5 : ground.twin[r] ? 0.9 : 1.2) && Math.abs(y1 - y0) < 1.2 && (crossing || clear(mx, mz, TK_HALF + (city ? 0.4 : 1), city ? 6.5 : 12))) {
             // (in the streets it is all walls and fences: their cameras stand higher)
             var h = Math.atan2(q[0] - p[0], q[2] - p[2]), wall = city || (noise(s, k + 1) > 0.52 || s < 400 || s > line.length - 500) && !filmed(mx, mz);
             if (!k) h += Math.PI;
