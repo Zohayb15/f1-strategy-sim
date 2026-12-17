@@ -37,8 +37,8 @@ TRACK_CSS = """
 .tk-row label { display: inline-flex; align-items: center; gap: 6px; margin: 0; color: var(--muted); }
 .tk-row input[type=checkbox] { margin: 0; min-height: 0; width: 16px; height: 16px; accent-color: var(--s2); }
 .tk-row input[type=range] { flex: 1 1 200px; accent-color: var(--text); }
-#tk-jumps button { min-height: 30px; padding: 3px 12px; font-size: 0.86rem; }
-#tk-jumps b { font-weight: 400; color: var(--muted); }
+#tk-jumps button, #tk-near button { min-height: 30px; padding: 3px 12px; font-size: 0.86rem; }
+#tk-jumps b, #tk-near b { font-weight: 400; color: var(--muted); }
 /* in the corner while it plays and the controls are on screen instead */
 .tk.mini { position: fixed; right: 14px; bottom: 14px; z-index: 5; width: 430px; height: 260px;
   box-shadow: 0 8px 32px rgba(0, 0, 0, 0.6); }
@@ -92,8 +92,11 @@ def track_section(data: dict) -> str:
         "<option value=\"high\">From above</option><option value=\"map\">Map</option></select></label>"
         "<label>Follow <select id=\"tk-follow\">"
         "<option value=\"mine\">Your strategy</option><option value=\"real\">Real strategy"
-        "</option><option value=\"both\">Side by side</option></select></label>"
+        "</option><option value=\"both\">Side by side</option>"
+        "<optgroup id=\"tk-riders\" label=\"Another car\"></optgroup></select></label>"
         "<label><input type=\"checkbox\" id=\"tk-field\" checked> Other cars</label></div>\n"
+        "<div class=\"tk-row\" id=\"tk-near\" hidden><b id=\"tk-says\">Nearest on the road</b><button type=\"button\" "
+        "id=\"tk-ahead\"></button><button type=\"button\" id=\"tk-behind\"></button></div>\n"
         f"{STRIP}<div class=\"tk-row\" id=\"tk-jumps\"></div>\n"
         "<details class=\"quiet\"><summary>How the cars move, and what is decoration</summary>"
         "<p>Orange is your strategy, blue the real one, both simulated. They move "
@@ -101,7 +104,8 @@ def track_section(data: dict) -> str:
         "changes the drive. The circuit and the shape of a lap come from "
         f"{_esc(t['driver'])}'s real lap {t['lapNumber']} ({t['seconds']:.3f} s), stretched "
         f"evenly to each simulated lap time. {pit}The other cars keep the gaps they really had to "
-        "the real car; nobody is held up here (In traffic covers that). Numbers and teams are "
+        "the real car, so a race leader has them all behind, out of the picture: choose one under Follow, or "
+        "press its button under the picture, to ride with it. Nobody is held up here (In traffic covers that). Numbers and teams are "
         "the race's own. The paint is a likeness of each team's colours, and the cars' shape, "
         "the track width, kerbs, barriers, buildings, trees, sky and the hour's light are decoration. "
         "The surroundings are the right kind of place (a city, a desert, open country), not a copy "
@@ -711,6 +715,17 @@ _TRACK_JS = r"""
     var move = u > 30 ? 0 : u < -30 ? gap : -soft * Math.log(1 + Math.exp(-u));
     move *= hold(next); next.v = next.v + (first.v - next.v) * (u > 30 ? 0 : 1 / (1 + Math.exp(Math.max(-30, u)))) * hold(next); next.s += move;
   }
+  // the cars nearest to one on the road, whatever lap they are on: {ahead, behind}, each {car, gap} with the gap
+  // in metres along the road, or null. The two strategies' cars (main) do not count for each other
+  function tkNeighbours(cars, me, around) {
+    var out = {ahead: null, behind: null};
+    cars.forEach(function (c) {
+      if (c === me || c.main && me.main) return;
+      var d = ((c.place - me.place) % around + around) % around, on = d <= around / 2, gap = on ? d : around - d, side = on ? "ahead" : "behind";
+      if (!out[side] || gap <= out[side].gap) out[side] = {car: c, gap: gap};
+    });
+    return out;
+  }
   // How much of its own side offset a car at metre s of the route has: one line in the lane itself
   function tkAside(l, s) { return 1 - tkBetween3(s, l.off + 25, l.off + 105, l.meet - 105, l.meet - 25); }
   // Sideways places of cars on the track, so that none drives through another. list, from left to
@@ -1166,7 +1181,7 @@ _TRACK_JS = r"""
         var p = tkPose(world, c.m, c.side, c.back, c.box || (lane && lane.box));
         if (c.n !== undefined) livery.dress(p, c.n);
         p.clock = c.clock === undefined ? T : c.clock; p.boxS = c.box || (lane && lane.box); p.pitSide = lane ? lane.boxSide : 1;
-        p.tyre = c.tyre; p.label = c.label;
+        p.tyre = c.tyre; p.label = c.label; p.ride = "car" + c.n;
         return p;
       });
     }
@@ -1191,9 +1206,9 @@ _TRACK_JS = r"""
       stroke(line, "rgba(0,0,0,0.6)", size * 0.95); stroke(line, "#e8e8e8", size * 0.5);
       var pair = cars.filter(function (c) { return c.main; }), west = pair[0].x < pair[1].x ? pair[0] : pair[1];
       cars.forEach(function (c) {
-        ctx.beginPath(); ctx.arc(X(c.x), Z(c.z), size * (c.main ? 0.95 : 0.55), 0, 7);
+        ctx.beginPath(); ctx.arc(X(c.x), Z(c.z), size * (c.main || c.led ? 0.95 : 0.55), 0, 7);
         ctx.fillStyle = rgb(c.dot); ctx.fill();
-        ctx.strokeStyle = c.main ? "#fff" : "#222"; ctx.lineWidth = size * 0.2; ctx.stroke();
+        ctx.strokeStyle = c.main || c.led ? "#fff" : "#222"; ctx.lineWidth = size * 0.2; ctx.stroke();
         if (!names) return;
         ctx.font = (c.main ? "bold " : "") + size * 1.7 + "px system-ui, sans-serif"; ctx.textAlign = c === west ? "right" : "left";
         ctx.fillStyle = c.main ? "#fff" : "#b9bdc4"; ctx.fillText(c.label, X(c.x) + size * (c === west ? -1.3 : 1.3), Z(c.z) - size * (c.main ? 1 : 0.4));
@@ -1219,12 +1234,41 @@ _TRACK_JS = r"""
       rows.forEach(function (t, i) { if (node.childNodes[i].textContent !== t) node.childNodes[i].textContent = t; });
       node.childNodes[3].style.color = rgb((TYRES[row.compound] || GREY).map(function (v) { return 0.35 + 0.65 * v; }));
     }
+    // Follow: the other drivers, those that went furthest and fastest first; the two strategies' driver is not one of them
+    function riders() {
+      var group = $("tk-riders"), menu = $("tk-follow"), was = menu.value; clear(group);
+      var drove = run.others.runs.map(function (r) { return r.g; }).filter(function (g, i, all) { return all.indexOf(g) === i; });
+      drove.sort(function (g, h) { return h.cross.length - g.cross.length || g.cross[g.cross.length - 1] - h.cross[h.cross.length - 1]; }).forEach(function (g) {
+        var o = el("option", null, g.code); o.value = "car" + g.n; group.appendChild(o);
+      });
+      menu.value = was;
+      if (menu.value !== was || !menu.value) menu.value = "mine";
+    }
+    function ride(who) { $("tk-follow").value = who; $("tk-follow").dispatchEvent(new window.Event("change", {bubbles: true})); }
+    // the two buttons under the picture: who is nearest on the road to the car followed
+    function nearby(cars, me) {
+      var asked = $("tk-follow").value, name = /^car/.test(asked) && me.ride !== asked ? $("tk-follow").selectedOptions[0].textContent : "";
+      var says = name ? name + " is not on the track now, so this is your car. Nearest on the road" : "Nearest on the road";
+      if ($("tk-says").textContent !== says) $("tk-says").textContent = says;
+      var row = $("tk-near"), on = $("tk-field").checked && cars.length > 2, two = on ? tkNeighbours(cars, me, line.length) : {};
+      row.hidden = !on;
+      ["ahead", "behind"].forEach(function (side) {
+        var b = $("tk-" + side), q = two[side], step = q && q.gap < 100 ? 5 : 10;
+        var text = q ? q.car.label + ", " + Math.max(step, Math.round(q.gap / step) * step) + " m " + side : "Nobody " + side;
+        b.disabled = !q; b.ride = q ? q.car.ride : null;
+        if (b.textContent !== text) b.textContent = text;
+      });
+    }
     function draw() {
       queued = false;
       if (!run || box.clientWidth === 0) return;
       var size = fit(), s = size.r, a = tkWhere(run.mine, T), b = tkWhere(run.real, T), view = $("tk-view").value, follow = $("tk-follow").value;
       var cars = places(a, b), A = cars[cars.length - 1], R = cars[cars.length - 2];
-      livery.dress(A, run.drv.n, "mine"); livery.dress(R, run.drv.n, "real"); A.main = R.main = true; A.label = "Yours"; R.label = "Real";
+      livery.dress(A, run.drv.n, "mine"); livery.dress(R, run.drv.n, "real"); A.main = R.main = true; A.ride = "mine"; R.ride = "real"; A.label = "Yours"; R.label = "Real";
+      // the car the camera follows; another driver's that is out of the race, or not shown, gives way to yours
+      var lead = A;
+      cars.forEach(function (c) { if (follow === c.ride) lead = c; });
+      nearby(cars, lead); lead.led = true;
       A.tyre = TYRES[a.row.compound] || GREY; R.tyre = TYRES[b.row.compound] || GREY;
       card($("tk-mine"), "Your strategy", a, A); card($("tk-real"), "Real strategy", b, R);
       var gap = tkGap(run.mine, run.real, T), text = Math.abs(gap) < 0.05 ? "Level" : "Yours " + Math.abs(gap).toFixed(1) + " s " + (gap > 0 ? "behind" : "ahead");
@@ -1238,7 +1282,7 @@ _TRACK_JS = r"""
       } else {
         var lamps = {signal_red: 0.1, exit_red: 0.1}, props = run.pit.concat(crews(cars));
         for (var k = 1; k < 6; k++) lamps["start_" + k] = T > 0 ? 0.03 : 1;       // five red lights until the race is on
-        var half = Math.floor(size.w / 2), panes = follow === "both" ? [[A, 0, half], [R, half, size.w - half]] : [[follow === "real" ? R : A, 0, size.w]];
+        var half = Math.floor(size.w / 2), panes = follow === "both" ? [[A, 0, half], [R, half, size.w - half]] : [[lead, 0, size.w]];
         panes.forEach(function (q) {
           var cam = tkCamera(q[0], view, q[2] > 1.3 * size.h, cams, paint.eye), r = [q[1], 0, q[2], size.h]; cam.still = view === "tv"; cam.lamps = lamps; cam.props = props; cam.t = scene;
           var m = paint(r, cam, cars, q[0], playing, window.performance.now());
@@ -1247,7 +1291,7 @@ _TRACK_JS = r"""
         if (follow === "both") { ctx.fillStyle = "#10141a"; ctx.fillRect(half - s, 0, 2 * s, size.h); }
         // the small map, on the side away from the other car
         if (!mini) {
-          var mw = Math.min(190 * s, size.w * 0.34), mx = follow === "mine" || size.w < 600 * s ? size.w - mw - 14 * s : 14 * s;
+          var mw = Math.min(190 * s, size.w * 0.34), mx = lead !== R && follow !== "both" || size.w < 600 * s ? size.w - mw - 14 * s : 14 * s;
           ctx.fillStyle = "rgba(10,10,11,0.72)"; ctx.beginPath();
             if (ctx.roundRect) ctx.roundRect(mx, size.h - 144 * s, mw, 130 * s, 10 * s); else ctx.rect(mx, size.h - 144 * s, mw, 130 * s);
             ctx.fill();
@@ -1303,12 +1347,16 @@ _TRACK_JS = r"""
     $("tk-back").addEventListener("click", function () { setPlaying(false); });
     bar.addEventListener("input", function () { scene = T = Number(bar.value); ask(); });
     ["tk-view", "tk-follow", "tk-field"].forEach(function (id) { $(id).addEventListener("change", ask); });
+    ["tk-ahead", "tk-behind"].forEach(function (id) { $(id).addEventListener("click", function () { if (this.ride) ride(this.ride); }); });
+    // riding with another driver needs the other cars, and without them the camera goes back to yours
+    $("tk-field").addEventListener("change", function () { if (!this.checked && /^car/.test($("tk-follow").value)) $("tk-follow").value = "mine"; });
+    $("tk-follow").addEventListener("change", function () { if (/^car/.test(this.value)) $("tk-field").checked = true; });
     window.addEventListener("resize", ask);
     tk = {
       show: function (r) {
         var old = run, w = old ? tkWhere(old.mine, T) : null;
         run = {drv: r.drv, mine: tkRun(r.mine), real: tkRun(r.real)};
-        run.bays = bays(); run.others = others(); run.pit = teamParts();
+        run.bays = bays(); run.others = others(); run.pit = teamParts(); riders();
         end = Math.max(run.mine.total, run.real.total) + 2; bar.max = String(end);
         if (!old || old.drv !== r.drv) { scene = T = 0; setPlaying(false); }
         else if (w.i < run.mine.rows.length) scene = T = Math.min(end, tkWhen(run.mine, w.i, w.f));     // your car stays where it was

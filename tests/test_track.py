@@ -450,6 +450,22 @@ class TrackScript(unittest.TestCase):
         self.assertGreater(got["wrap"], 0.97)                              # back over the line
         self.assertLess(got["join"], 1.0)
 
+    def test_no_function_is_named_twice(self):
+        """The page's script is one scope: of two functions with one name, only the last is ever called."""
+        names = re.findall(r"^  (?:async )?function (\w+)\(", TRACK_JS, re.M)
+        self.assertGreater(len(names), 50)
+        self.assertEqual([n for n in set(names) if names.count(n) > 1], [])
+
+    def test_neighbours(self):
+        got = json.loads(run_node("""const D = {track: %s};\n%s
+  const me = {n: 0, place: 10, main: true}, cars = [{n: 1, place: 60}, {n: 2, place: 990}, {n: 3, place: 400}, {n: 4, place: -120}, {n: 5, place: 12, main: true}, me];
+  const say = o => Object.keys(o).map(k => o[k] && [k, o[k].car.n, o[k].gap]);
+  console.log(JSON.stringify([say(tkNeighbours(cars, me, 1000)), say(tkNeighbours(cars, cars[0], 1000)), say(tkNeighbours([me], me, 1000))]));
+""" % (json.dumps(self.track), "var TK = D.track;\n" + TRACK_JS[TRACK_JS.index("  // Where a car is"):TRACK_JS.index("/*TK-PURE-END*/")])))
+        self.assertEqual(got[0], [["ahead", 1, 50], ["behind", 2, 20]])        # over the line behind, and not the other strategy's
+        self.assertEqual(got[1], [["ahead", 3, 340], ["behind", 5, 48]])       # from another driver's car, the strategies' cars count
+        self.assertEqual(got[2], [None, None])
+
     def test_page_shows_the_strategy(self):
         """The whole page with the map view (the stand-in has no WebGL)."""
         harness = _HARNESS.replace("setAttribute() {}", """setAttribute() {}, clientWidth: 600, clientHeight: 400,
