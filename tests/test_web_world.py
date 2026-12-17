@@ -144,6 +144,8 @@ function run(line, lanes, plan, setting) {
       if (q.d < G.edge[k][q.i] - 0.3 && lane(o.x, o.z) > 6.5) out.inFront.push(o.mesh + "@" + Math.round(line.s[q.i]));
     });
   }
+  // how near the road the nearest tower stands (glass_*, flat_b)
+  out.near = Math.min.apply(null, houses.filter(function (b) { return /^(glass_|flat_b)/.test(b.o.mesh); }).map(function (b) { return road(b.o.x, b.o.z); }).concat([1e9]));
   out.masts = things.filter(function (o) { return o.mesh === "floodmast"; }).map(function (o) { return line.s[tkNearest(line.x, line.z)(o.x, o.z).i]; }).sort(function (a, b) { return a - b; });
   return out;
 }
@@ -319,6 +321,9 @@ class Real(unittest.TestCase):
                 if setting["resorts"]:
                     self.assertGreater(o["resorts"], 10)
                     self.assertEqual(o["alike"], 0)
+                if setting["town"]:
+                    self.assertGreater(o["buildings"], 100)          # a desert town
+                    self.assertGreater(o["near"], 250)               # its towers far off, none by the track
                 if setting["raintrees"]:
                     palms = sum(o["count"].get(p, 0) for p in ("palm_a", "palm_b", "palm_c"))
                     self.assertGreater(o["count"].get("raintree", 0), max(palms, 20))

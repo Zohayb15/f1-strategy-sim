@@ -992,18 +992,21 @@ WORLD_JS = r"""
       if (plan && plan.bays.length) plan.bays.forEach(function (bay) {
         for (var m = -1; m <= 1; m += 2) { var q = plan.place(bay.s, (plan.yard || plan.back) + 5 + 2 * rnd(), m * 3); palm(q[0], q[1]); }
       });
-      // a few low buildings in twos and threes, and for a marina some taller ones further off
-      var groups = 0, many = Math.max(6, Math.round(line.length / 600));
-      for (var t = 0; t < 400 && groups < many; t++) {
+      // a few low buildings in twos and threes, and for a marina some taller ones further off; a desert town
+      // ("town") has many more, low and modern, and its centre's towers stand far off
+      var town = setting.town || 0, groups = 0, many = Math.round(Math.max(6, Math.round(line.length / 600)) * (1 + 5 * town));
+      for (var t = 0; t < 400 * (1 + 5 * town) && groups < many; t++) {
         i = Math.floor(rnd() * n); k = rnd() < 0.5 ? 0 : 1;
-        var sg = k ? 1 : -1, away = ground.edge[k][i] + 40 + 220 * rnd(), placed = 0, h = heading(i) + (k ? 0 : Math.PI);
+        var sg = k ? 1 : -1, away = ground.edge[k][i] + 40 + (town ? 130 : 220) * rnd(), placed = 0, h = heading(i) + (k ? 0 : Math.PI);
         for (var c = 0; c < 2 + Math.floor(rnd() * 3); c++) {
-          var tall = (setting.tall || 0) > rnd() * 1.5, kind = tall ? (setting.style === "glass" && rnd() < 0.5 ? "glass_b" : "flat_b") : rnd() < 0.5 ? "low_a" : "low_b";
+          // (a town's towers are its skyline, far off, never beside the track)
+          var tall = !town && (setting.tall || 0) > rnd() * 1.5, kind = tall ? (setting.style === "glass" && rnd() < 0.5 ? "glass_b" : "flat_b") : town ? ["low_a", "low_b", "flat_c", "flat_a", "low_a"][Math.floor(rnd() * 5)] : rnd() < 0.5 ? "low_a" : "low_b";
           var p = ground.at(i, sg * (away + (tall ? 150 : 0)), 0), along = (c - 1) * 26;
-          if (building(kind, p[0] + Math.sin(h) * along, p[2] + Math.cos(h) * along, h, 30, {tint: tint(tall ? kind : "low"), scale: [1, 0.85 + 0.3 * rnd(), 1]})) placed++;
+          if (building(kind, p[0] + Math.sin(h) * along, p[2] + Math.cos(h) * along, h, 30, {tint: tint(tall || town ? kind : "low"), scale: [1, 0.85 + 0.3 * rnd(), 1]})) placed++;
         }
         if (placed) groups++;
       }
+      skyline(setting.skyline || 0);
       // rocks and dry bushes, in loose patches where a slow noise says so, well behind the barriers
       var bushes = 0, rocks = 0;
       for (t = 0; t < 30000 && bushes < 4200; t++) {
