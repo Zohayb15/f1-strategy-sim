@@ -514,7 +514,7 @@ WORLD_JS = r"""
     flat_a: [22.2, 14.7, 35, 1.4], flat_b: [27.6, 18.3, 57.1, 0.3], flat_c: [22.2, 14.7, 26, 0.6],
     glass_a: [36.6, 30.3, 164, 1.72], glass_b: [39.6, 31.8, 115, 1.72], glass_c: [35.8, 32.3, 206.4, 1.72],
     low_a: [24.7, 16.3, 9.3, 1.8], low_b: [21.9, 17.7, 12.5, 0.1],
-    resort_a: [72.1, 52.1, 143, 1.6], resort_b: [72.1, 58.1, 152, 1.6], resort_c: [72.1, 46.1, 116.5, 1.6]
+    resort_a: [72, 52.1, 143, 1.6], resort_b: [72, 58.1, 152, 1.6], resort_c: [72, 46.1, 116.5, 1.6]
   };
   // what else a building keeps clear of: [length along z, depth behind the front, reach in front of it]
   var TK_FOOT = {stand_a: [20, 16.5, 1.6], stand_b: [20, 10.4, 0], screen: [9.6, 1.5, 0.6], marshal: [3.2, 2.2, 0.9]};
@@ -818,7 +818,7 @@ WORLD_JS = r"""
     function pick(row, last) {
       var style = setting.style, tall = setting.tall || 0, u = rnd(), far = row >= 3, kinds;
       // (towers mostly stand a street or two back, so that the road is not a canyon)
-      if (style === "glass") kinds = u < (far ? 0.12 * tall : row ? 0.25 + 0.35 * tall : 0.05 + 0.15 * tall) ? ["glass_a", "glass_b", "glass_c"] : far && u < 0.75 ? ["flat_c", "low_a", "flat_a"] : ["flat_a", "flat_b", "flat_c"];
+      if (style === "glass") kinds = u < (far ? 0.12 * tall : row ? 0.25 + 0.35 * tall : 0.05 + 0.15 * tall) ? ["glass_a", "glass_c"] : far && u < 0.75 ? ["flat_c", "low_a", "flat_a"] : ["flat_a", "flat_c"];     // (the cool towers)
       else if (style === "low") kinds = u < 0.8 ? ["low_a", "low_b"] : u < 0.97 ? ["flat_c", "low_b"] : ["flat_a", "flat_c"];
       else if (style === "old") kinds = u < (far ? 0.35 : row ? 0.62 : 0.86) ? ["old_a", "old_b", "old_c"] : u < 1 - 0.5 * tall * (row ? 1 : 0.3) ? ["flat_a", "flat_c", "old_c", "low_b"] : ["flat_b", "flat_a"];
       else kinds = u < (far ? 0.6 : 0.08) ? ["flat_c", "low_a", "low_b", "old_c"] : u < 1 - 0.6 * tall ? ["flat_a", "flat_c", "flat_b"] : ["flat_b", "glass_b"];
@@ -867,10 +867,10 @@ WORLD_JS = r"""
           if (!lamp && rnd() > palms) continue;
           if (masts && lamp) continue;                    // at night the masts light the road
           // a rain tree stands further back, its wide crown clear of the wall and of the cameras' view
-          var rain = !lamp && rnd() < (setting.raintrees || 0), size = 0.6 + 0.2 * rnd();
-          if (rain) { p = ground.at(r, sg * (ground.edge[k][r] + 7), 0); q = ground.near(p[0], p[2]); }
-          var f = rain ? foot(p[0], p[2], heading(r) + (k ? 0 : Math.PI), 12 * size, 6 * size, 6 * size) : foot(p[0], p[2], heading(r) + (k ? 0 : Math.PI), 1.2, 1.2, 0);
-          if (q.d < ground.edge[q.side > 0 ? 1 : 0][q.i] + (rain ? 7 : back) - 0.6 || seen(p[0], p[2]) || (rain && inSight(p[0], p[2], 8 * size)) || ground.lane(p[0], p[2]).d < (rain ? 14 : 8) || (plan && plan.covers(p[0], p[2], rain ? 8 : 2)) || !roomFor(f, 0.5)) continue;
+          var rain = !lamp && rnd() < (setting.raintrees || 0), size = 0.6 + 0.2 * rnd();      // (crown 16 m across at full size)
+          if (rain) { p = ground.at(r, sg * (ground.edge[k][r] + 7.2), 0); q = ground.near(p[0], p[2]); }
+          var f = rain ? foot(p[0], p[2], heading(r) + (k ? 0 : Math.PI), 16 * size, 8 * size, 8 * size) : foot(p[0], p[2], heading(r) + (k ? 0 : Math.PI), 1.2, 1.2, 0);
+          if (q.d < ground.edge[q.side > 0 ? 1 : 0][q.i] + (rain ? 7.2 : back) - 0.6 || seen(p[0], p[2]) || (rain && inSight(p[0], p[2], 11.4 * size)) || ground.lane(p[0], p[2]).d < (rain ? 14 : 8) || (plan && plan.covers(p[0], p[2], rain ? 8 : 2)) || !roomFor(f, 0.5)) continue;
           keep(f);
           if (rain) { put("raintree", p[0], p[2], rnd() * 6.28, {scale: size, tint: [0.9 + 0.12 * rnd(), 0.95 + 0.08 * rnd(), 0.88]}); continue; }
           put(mesh, p[0], p[2], lamp ? f.h : rnd() * 6.28, lamp ? null : {scale: 0.8 + 0.4 * rnd(), tint: [0.92 + 0.12 * rnd(), 0.95 + 0.08 * rnd(), 0.9]});
@@ -937,7 +937,7 @@ WORLD_JS = r"""
     }
     // A few towers far off, close together, as a town's centre seen across open ground; not in the sea.
     function skyline(count) {
-      var mx = 0, mz = 0, R = 0, i, placed = 0, kinds = ["glass_a", "glass_b", "glass_c", "flat_b"];
+      var mx = 0, mz = 0, R = 0, i, placed = 0, kinds = setting.glow === "white" ? ["glass_a", "glass_c"] : ["glass_b", "flat_b"];     // (cool or warm glass)
       if (!count) return;
       for (i = 0; i < n; i++) { mx += line.x[i] / n; mz += line.z[i] / n; }
       for (i = 0; i < n; i++) R = Math.max(R, tkFar(line.x[i] - mx, line.z[i] - mz));
@@ -952,7 +952,7 @@ WORLD_JS = r"""
     function fill(reach) {               // on a grid of 11 m, a small building facing the nearest road, where one fits
       var open = setting.open || 0;
       var x0 = Math.min.apply(null, line.x) - reach, z0 = Math.min.apply(null, line.z) - reach, x1 = Math.max.apply(null, line.x) + reach, z1 = Math.max.apply(null, line.z) + reach;
-      var small = setting.style === "low" ? ["low_a", "low_b", "low_b", "flat_c"] : setting.style === "old" ? ["old_c", "old_a", "flat_c", "low_b"] : setting.style === "glass" ? ["flat_c", "flat_a", "low_a", "glass_b"] : ["flat_c", "low_b", "flat_a", "low_a"], last = null;
+      var small = setting.style === "low" ? ["low_a", "low_b", "low_b", "flat_c"] : setting.style === "old" ? ["old_c", "old_a", "flat_c", "low_b"] : setting.style === "glass" ? ["flat_c", "flat_a", "low_a", "glass_c"] : ["flat_c", "low_b", "flat_a", "low_a"], last = null;
       for (var x = x0; x < x1; x += 11) for (var z = z0; z < z1; z += 11) {
         var px = x + 6 * rnd() - 3, pz = z + 6 * rnd() - 3, q = ground.near(px, pz);
         if (setting.style === "low" && rnd() < 0.6) continue;

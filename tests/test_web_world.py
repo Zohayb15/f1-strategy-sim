@@ -78,7 +78,7 @@ function run(line, lanes, plan, setting) {
     var size = TK_BUILDINGS[o.mesh] ? [TK_BUILDINGS[o.mesh][0], TK_BUILDINGS[o.mesh][1], TK_BUILDINGS[o.mesh][3]] : TK_FOOT[o.mesh];
     if (size) rects.push({o: o, r: rect(o, size), building: !!TK_BUILDINGS[o.mesh], size: size});
     if (/^(floodmast|palm_|streetlamp)/.test(o.mesh)) small.push(rect(o, [1, 0.5, 0.5]));
-    if (o.mesh === "raintree") small.push(rect(o, [12 * o.scale, 6 * o.scale, 6 * o.scale]));     // its crown
+    if (o.mesh === "raintree") small.push(rect(o, [16 * o.scale, 8 * o.scale, 8 * o.scale]));     // its crown
   });
   var houses = rects.filter(function (b) { return b.building; });
   out.buildings = houses.length; out.onRoad = 0; out.onLane = 0; out.inPit = 0; out.touching = 0; out.floating = 0; out.buried = 0; out.road = 1e9;
