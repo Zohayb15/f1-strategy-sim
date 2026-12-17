@@ -14,7 +14,7 @@ class Settings(unittest.TestCase):
                 self.assertIn(s["around"], ("country", "desert", "city"))
                 self.assertIn(s["light"], ("day", "dusk", "night"))
                 self.assertIn(s["style"], ("old", "modern", "glass", "low"))
-                for share in ("walls", "tall", "palms"):
+                for share in ("walls", "tall", "palms", "raintrees"):
                     self.assertTrue(0 <= s[share] <= 1)
                 self.assertTrue(0 <= s["open"] <= 60)
                 self.assertIn(s["sea"], (True, False))

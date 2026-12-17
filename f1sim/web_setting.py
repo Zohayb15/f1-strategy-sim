@@ -11,6 +11,7 @@ and drawn by ``f1sim.web_gl``. A circuit that is not in the table is open countr
 - style: the buildings: "old" (pale stone, shutters), "modern" (flats, offices), "glass" (towers), "low" (one
   and two floors, with open plots between)
 - palms: share of the trees that are palms, 0..1
+- raintrees: share of those street palms that are rain trees instead (wide flat crowns), 0..1
 - open: metres of open ground (squares, car parks, gardens) between the pavement and the first buildings
 - sea: true where the sea lies along one side (past the long side away from the pits)
 - skyline: how many towers stand far off, together, as a town's centre
@@ -21,7 +22,7 @@ and drawn by ``f1sim.web_gl``. A circuit that is not in the table is open countr
 
 from __future__ import annotations
 
-COUNTRY = {"around": "country", "light": "day", "walls": 0, "tall": 0, "style": "modern", "palms": 0, "open": 0, "sea": False, "skyline": 0, "resorts": False, "glow": ""}
+COUNTRY = {"around": "country", "light": "day", "walls": 0, "tall": 0, "style": "modern", "palms": 0, "raintrees": 0, "open": 0, "sea": False, "skyline": 0, "resorts": False, "glow": ""}
 
 # by OpenF1's circuit_short_name, which stays the same when the location's name changes
 SETTINGS = {
@@ -33,7 +34,8 @@ SETTINGS = {
                "sea": True, "skyline": 8, "glow": "warm"},
     "Monte Carlo": {"around": "city", "light": "day", "walls": 1, "tall": 0.45, "style": "old", "palms": 0.5},
     "Baku": {"around": "city", "light": "day", "walls": 1, "tall": 0.35, "style": "old", "palms": 0.1, "open": 3},
-    "Singapore": {"around": "city", "light": "night", "walls": 1, "tall": 1, "style": "glass", "palms": 0.5, "open": 8, "glow": "white"},
+    "Singapore": {"around": "city", "light": "night", "walls": 1, "tall": 1, "style": "glass", "palms": 0.7, "raintrees": 0.85,
+                  "open": 8, "glow": "white"},
     # the Strip's resorts stand back behind their forecourts and car parks
     "Las Vegas": {"around": "city", "light": "night", "walls": 1, "tall": 0.2, "style": "modern", "palms": 0.8, "open": 30,
                   "resorts": True, "glow": "colour"},

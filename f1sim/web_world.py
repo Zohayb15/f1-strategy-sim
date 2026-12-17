@@ -866,9 +866,13 @@ WORLD_JS = r"""
           var lamp = lamps && c % 2 === 0, mesh = lamp ? "streetlamp" : PALMS[Math.floor(rnd() * 3)];
           if (!lamp && rnd() > palms) continue;
           if (masts && lamp) continue;                    // at night the masts light the road
-          var f = foot(p[0], p[2], heading(r) + (k ? 0 : Math.PI), 1.2, 1.2, 0);
-          if (q.d < ground.edge[q.side > 0 ? 1 : 0][q.i] + back - 0.6 || seen(p[0], p[2]) || ground.lane(p[0], p[2]).d < 8 || (plan && plan.covers(p[0], p[2], 2)) || !roomFor(f, 0.5)) continue;
+          // a rain tree stands further back, its wide crown clear of the wall and of the cameras' view
+          var rain = !lamp && rnd() < (setting.raintrees || 0), size = 0.6 + 0.2 * rnd();
+          if (rain) { p = ground.at(r, sg * (ground.edge[k][r] + 7), 0); q = ground.near(p[0], p[2]); }
+          var f = rain ? foot(p[0], p[2], heading(r) + (k ? 0 : Math.PI), 12 * size, 6 * size, 6 * size) : foot(p[0], p[2], heading(r) + (k ? 0 : Math.PI), 1.2, 1.2, 0);
+          if (q.d < ground.edge[q.side > 0 ? 1 : 0][q.i] + (rain ? 7 : back) - 0.6 || seen(p[0], p[2]) || (rain && inSight(p[0], p[2], 8 * size)) || ground.lane(p[0], p[2]).d < (rain ? 14 : 8) || (plan && plan.covers(p[0], p[2], rain ? 8 : 2)) || !roomFor(f, 0.5)) continue;
           keep(f);
+          if (rain) { put("raintree", p[0], p[2], rnd() * 6.28, {scale: size, tint: [0.9 + 0.12 * rnd(), 0.95 + 0.08 * rnd(), 0.88]}); continue; }
           put(mesh, p[0], p[2], lamp ? f.h : rnd() * 6.28, lamp ? null : {scale: 0.8 + 0.4 * rnd(), tint: [0.92 + 0.12 * rnd(), 0.95 + 0.08 * rnd(), 0.9]});
         }
       }

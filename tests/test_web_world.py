@@ -78,6 +78,7 @@ function run(line, lanes, plan, setting) {
     var size = TK_BUILDINGS[o.mesh] ? [TK_BUILDINGS[o.mesh][0], TK_BUILDINGS[o.mesh][1], TK_BUILDINGS[o.mesh][3]] : TK_FOOT[o.mesh];
     if (size) rects.push({o: o, r: rect(o, size), building: !!TK_BUILDINGS[o.mesh], size: size});
     if (/^(floodmast|palm_|streetlamp)/.test(o.mesh)) small.push(rect(o, [1, 0.5, 0.5]));
+    if (o.mesh === "raintree") small.push(rect(o, [12 * o.scale, 6 * o.scale, 6 * o.scale]));     // its crown
   });
   var houses = rects.filter(function (b) { return b.building; });
   out.buildings = houses.length; out.onRoad = 0; out.onLane = 0; out.inPit = 0; out.touching = 0; out.floating = 0; out.buried = 0; out.road = 1e9;
@@ -315,6 +316,9 @@ class Real(unittest.TestCase):
                 if setting["resorts"]:
                     self.assertGreater(o["resorts"], 10)
                     self.assertEqual(o["alike"], 0)
+                if setting["raintrees"]:
+                    palms = sum(o["count"].get(p, 0) for p in ("palm_a", "palm_b", "palm_c"))
+                    self.assertGreater(o["count"].get("raintree", 0), max(palms, 20))
         if not found:
             self.skipTest("no circuit in the local cache")
 
