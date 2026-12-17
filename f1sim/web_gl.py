@@ -400,6 +400,8 @@ void main() {
     rough = mix(rough, 0.56, clamp(rubber, 0.0, 1.0) * road); bump *= 1.0 - 0.5 * clamp(rubber, 0.0, 1.0);
     float seam = band(abs(u - 0.15 - 0.2 * (big.b - 0.5)), -1.0, 0.02) * (0.4 + 0.6 * mid.b); a *= 1.0 - 0.3 * seam * road;
   }
+  // under floodlights the tarmac is nearly as bright as by day, as on TV (the cars' paint keeps its colour)
+  if (lamp.w > 0.5) a *= 1.0 + 2.2 * clamp(road + lane + tar, 0.0, 1.0);
   // paint: the road's edges (open at the pit lane), the lane's edges, the line and the grid
   // (the edge line stays where the lane runs beside the road, edge: lane metres from, to, from, to)
   float keep = ap < 30.0 && ((R.w > edge.x && R.w < edge.y) || (R.w > edge.z && R.w < edge.w)) ? 1.0 : 0.0;
