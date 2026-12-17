@@ -182,3 +182,38 @@ What the models give (`tools/blender/world_city.py`, `world_desert.py`, `world_f
   trunks `trunk`; balcony railings `railing` (cut-out); rocks `concrete`.
 - `streetlamp` (9 m, arm 1.9 m over +x) and `floodmast` (26 m, a 3 x 5 bank of lamps 4.6 m over +x, 29 m up) light
   with material `lamp`. Anchors: `lamp` (the middle of the lamps) on both, `aim` (unit vector they shine along) on `floodmast`.
+
+## The landmarks
+One of each, placed by hand per circuit (`tools/blender/world_marks.py`). Metres, y up; "front" is +x unless said.
+`length` is given for the modules that repeat along z. Levels: 0 near (up to 15,000 triangles for the biggest,
+4,000 for a module), 1 middle, 2 far (a few hundred at most).
+
+| Mesh | Circuit | Size | Origin and facing |
+|---|---|---|---|
+| `sphere` | Las Vegas | 157 m wide, 112 m high | the middle of its foot; a sphere of radius 78.5 m, its middle 33.5 m up |
+| `lattice_tower` | Las Vegas | 165 m high, legs 62 m apart | the middle between its four legs |
+| `bigwheel` | Las Vegas, Singapore | 165 m high, wheel 150 m across, 28 cabins | the ground under the axle; the wheel in the y-z plane (seen whole from ±x), axle 88 m up |
+| `ferris` | Suzuka | 50 m high, wheel 44 m across, 24 cabins | the ground under the axle; wheel in the y-z plane; a small fairground round its foot, within 25 m |
+| `three_towers` | Singapore | 194 m to the terrace's deck, 340 m long | the foot of the middle tower; towers at z = -90, 0, 90, the terrace from z = -125 to 215; front +x |
+| `tunnel` | Monaco | module 10 m along z (z = -5 to 5), `length` 10 | the road's middle at road level; walls at x = ±6.8, 6 m clear, roof on top to 7.2 m, a building's edge on it at -x; open columns on the +x side |
+| `tunnel_end` | Monaco | the portal: 15 m wide, 1.5 m deep | as `tunnel`; its face at z = 0 looks to +z, its body z = -1.5 to 0. Put it at the last module's end; turn it 180 degrees for the other end |
+| `yacht_a`, `yacht_b`, `boat` | Monaco | 45, 25 and 9 m long | the waterline under the middle; bow to +z; the hull goes down to y = -3, -2 and -0.8 |
+| `jetty` | Monaco | pontoon module 20 m along z, 3 m wide, `length` 20 | the waterline at its middle; deck 0.5 m up; x = -1.5 to 1.5 |
+| `casino` | Monaco | 60 m long, 32 m deep, roof 22 m, twin towers 34 m | the front's middle at the ground; front +x at x = 0 |
+| `oldwall` | Baku | module 8 m along z, 9 m high (merlons to 10.2), 3 m thick, `length` 8 | the front's middle at the ground; front +x at x = 0 |
+| `oldwall_tower` | Baku | a round tower 10 m across, 12.5 m high, in the wall's line, `length` 8 | as `oldwall` |
+| `maiden_tower` | Baku | 29 m high, 16.5 m across, its buttress to +x | the middle of its foot |
+| `flame_tower` | Baku | 182 m high, about 46 m across at its widest | the middle of its foot; three stand together (the placement lane scales and turns them) |
+| `marina_hotel` | Yas Marina | 200 m along z, 48 m high under a grid shell to 58 m, 34 m deep | the front's middle at the ground; front (the road) +x at x = 0 |
+
+Materials:
+- `sphere_skin`: kind `light`, `"sphere": true`, white, glow 1. Its uv is longitude (u, 0 to 1 once round, from +x
+  towards +z) and latitude (v, 0 at the top to 1 at the ground). The light lane fills it with moving abstract colour.
+- `lattice`: kind `cutout`, picture `world_lattice.webp` (iron trusses and diamond grids), `"floodlit": [1, 0.72, 0.32]`:
+  after dark the light lane lights it in that colour (the tower's gold).
+- `gridshell`: kind `cutout`, picture `world_lattice.webp` (the diamond grid), `"glows": true`: after dark the light lane
+  lights it in the placed building's `accent` colour; by day white steel.
+- `flame_skin`: kind `facade`, `"led": true`, the picture and cells of `facade_glass`, uv in metres as any facade: glass by
+  day; after dark the light lane draws moving flames (or other colour) over it, the whole height (the mesh's max y).
+- Also used: `prop`, `concrete`, `glass`, `facade_*`, `neon` (the fairground, the casino's lamps), `band` (the big wheel's
+  rim, the sphere's base), `lamp` (the tunnel's strip lights). Anchors: `hub` (the axle) on `bigwheel` and `ferris`.
