@@ -32,11 +32,12 @@ PURE = TRACK_JS[TRACK_JS.index("  // Where a car is"):TRACK_JS.index("  var TK_S
 
 # What tkGround and tkDress made of the test circle with no setting before the city and the desert came
 # (commit 949d253): open country must stay exactly that.
-COUNTRY_GROUND, COUNTRY_DRESS = "367a03cd", "7ed8b5f6"
+COUNTRY_GROUND, COUNTRY_DRESS = "831c9a0f", "eb3d0c7"
 
 _CHECK = r"""
 var D = {track: null}, TK;
 __PURE__
+// (what goes into a digest is rounded to the millimetre: the last digits of a sine differ between versions of Node)
 function digest(s) { var h = 2166136261; for (var i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0).toString(16); }
 // Exact distance from a point to a polyline, near the point the grid gives
 function closest(l, near) {
@@ -75,7 +76,7 @@ function run(line, lanes, plan, setting) {
   var bend = tkBend(line), kmh = line.x.map(function () { return 200; });
   line.cams = null;
   var t0 = Date.now(), G = tkGround(line, lanes, bend, kmh, plan, setting), t1 = Date.now(), things = tkDress(line, lanes, bend, G, [], plan, setting), t2 = Date.now();
-  var out = {ground: t1 - t0, dress: t2 - t1, total: things.length, count: {}, gd: digest(Array.prototype.join.call(G.verts, ",")), dd: digest(JSON.stringify(things))};
+  var out = {ground: t1 - t0, dress: t2 - t1, total: things.length, count: {}, gd: digest(Array.from(G.verts, v => Math.round(v * 100)).join(",")), dd: digest(JSON.stringify(things, (k, v) => typeof v === "number" ? Math.round(v * 1000) / 1000 : v))};
   things.forEach(function (o) { out.count[o.mesh] = (out.count[o.mesh] || 0) + 1; });
   var road = closest(line, tkNearest(line.x, line.z)), lane = lanes.length ? closest(Object.assign({closed: false}, lanes[0]), tkNearest(lanes[0].x, lanes[0].z)) : function () { return 1e9; };
   // the buildings, and the small things that must not stand in a camera's way
