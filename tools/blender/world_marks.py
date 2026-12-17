@@ -592,30 +592,48 @@ def flame_tower(lod):
 # ---- Yas Marina
 
 def marina_hotel(lod):
-    """A long hotel under a grid shell of diamond panels that rises over it and comes down to the ground."""
+    """Two hotel blocks either side of the road, a two-floor bridge across it, one grid shell over all.
+
+    The road runs through along z at x = 0; nothing comes lower than 9 m within 12 m of it."""
     k = Kit(316)
-    L, H = 140.0, 40.0
-    C = ring(-26.0, -7.5, -L / 2, L / 2)
-    for i in range(4):
-        wall(k, "facade_glass", C[i], C[(i + 1) % 4], DEEP, H, 0.0, 0.0, "glass", seg=1e9 if lod == 2 else 24.0, tint=(0.95, 0.97, 1.0))
-    k.plate("prop", [(x, H, z) for x, z in C[::-1]], (0, 1, 0), R["plain"], (0.5, 0.5, 0.52))
-    if lod < 2:                                                         # a glass ground floor and a canopy
-        k.box("prop", (-7.6, 5.6, -L / 2), (-4.0, 6.2, L / 2), R["plain"], (0.92, 0.92, 0.93))
-        k.quad("neon", (-7.4, 0.2, L / 2 - 2), (-7.4, 0.2, -L / 2 + 2), (-7.4, 5.4, -L / 2 + 2), (-7.4, 5.4, L / 2 - 2), PALM["shop_2"], (1.0, 0.92, 0.8))
-    # the shell: arches over x = -34 to 0, swelling to 58 m, closed down at both ends
-    nz, na = ((48, 20), (24, 10), (10, 5))[lod]
+    glass = (0.95, 0.97, 1.0)
+    for x0, x1, hl, H, s in ((-36.0, -13.5, 60.0, 36.0, 1), (13.5, 34.0, 55.0, 32.0, -1)):
+        C = ring(x0, x1, -hl, hl)
+        for i in range(4):
+            wall(k, "facade_glass", C[i], C[(i + 1) % 4], DEEP, H, 0.0, 0.0, "glass", seg=1e9 if lod == 2 else 24.0, tint=glass)
+        k.plate("prop", [(x, H, z) for x, z in C[::-1]], (0, 1, 0), R["plain"], (0.5, 0.5, 0.52))
+        if lod < 2:                                                     # a canopy and a lit lobby on the road side
+            xf = x1 if s > 0 else x0
+            k.box("prop", (min(xf, xf + 1.2 * s), 5.6, -hl + 4), (max(xf, xf + 1.2 * s), 6.2, hl - 4), R["plain"], (0.92, 0.92, 0.93))
+            xq = xf + 0.1 * s
+            for zc in np.arange(-hl + 8, hl - 7, 10.0):                # lit lobby windows, 6 m each
+                z0, z1 = (zc + 3, zc - 3) if s > 0 else (zc - 3, zc + 3)
+                k.quad("neon", (xq, 0.2, z0), (xq, 0.2, z1), (xq, 5.0, z1), (xq, 5.0, z0), PALM["shop_2"], (1.0, 0.92, 0.8))
+    # the bridge: two floors from 9 to 16 m, z = 18 to 32
+    B = ring(-13.6, 13.6, 18.0, 32.0)
+    for i in (1, 3):
+        wall(k, "facade_glass", B[i], B[(i + 1) % 4], 9.0, 16.0, 0.0, 9.0, "glass", tint=glass)
+    k.plate("prop", [(x, 16.0, z) for x, z in B[::-1]], (0, 1, 0), R["plain"], (0.5, 0.5, 0.52))
+    k.plate("prop", [(x, 9.0, z) for x, z in B], (0, -1, 0), R["plain"], (0.78, 0.78, 0.8))
+    if lod < 2:
+        for z in (17.6, 32.4):                                          # white edge beams
+            k.box("prop", (-13.6, 8.6, z - 0.4), (13.6, 9.4, z + 0.4), R["plain"], (0.94, 0.94, 0.95))
+    # the shell: arches across x, 92 m wide and 60 m high in the middle; at its ends it comes down
+    # either side of the road (x = +-14), an arch 16 m high over it
+    nz, na = ((48, 24), (24, 12), (10, 6))[lod]
     zs = np.linspace(-1, 1, nz + 1)
     a = np.linspace(0, math.pi, na + 1)
     rows = []
     for z in zs:
         e = (1 - abs(z) ** 3.0) ** 0.5
-        span = 17.0 * (0.06 + 0.94 * e)
-        top = 60.0 * (0.06 + 0.94 * e)
-        rows.append([(-17.0 + span * math.cos(t), top * math.sin(t) ** 0.5, z * 100.0) for t in a])
+        span = 14.0 + 32.0 * e
+        top = 16.0 + 44.0 * e
+        rows.append([(span * math.cos(t), top * math.sin(t) ** 0.5, z * 100.0) for t in a])
     P = np.array(rows)
     arc = np.concatenate([np.zeros((P.shape[0], 1)), np.cumsum(np.linalg.norm(np.diff(P, axis=1), axis=2), 1)], 1)
     UV = np.stack([P[..., 2], arc], -1)
-    grid(k, "gridshell", P, UV, centre=np.array([-17.0, 0.0, 0.0]))
+    grid(k, "gridshell", P, UV, centre=np.array([0.0, 0.0, 0.0]))
+    k.anchors["bridge"] = np.array([0.0, 9.0, 25.0])
     return k
 
 
