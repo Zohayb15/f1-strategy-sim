@@ -817,29 +817,32 @@ WORLD_JS = r"""
       for (var k = 0; k < 2; k++) {
         var sg = k ? 1 : -1, path = [], i;
         for (i = 0; i <= n; i++) path.push(ground.at(i % n, sg * ground.edge[k][i % n], 0));
-        var p = path[0], s = 0;
+        var p = path[0], s = 0, pi = 0;
         for (i = 1; i <= n;) {
           var dx = path[i][0] - p[0], dz = path[i][2] - p[2], d = tkFar(dx, dz);
-          if (d < 4) { i++; continue; }
+          // round the inside of a hairpin the edge hardly moves while the road turns: in the streets a shorter
+          // piece every 6 m of road there, so that the wall runs on round it
+          var tight = city && d >= 1 && d < 4 && line.s[i % n] - line.s[pi % n] > 6 && line.s[i % n] > line.s[pi % n];
+          if (d < 4 && !tight) { i++; continue; }
           // the point 4 m away on the way to path[i]
           var a = path[i - 1], u = 1, lo = 0, hi = 1;
-          for (var t = 0; t < 12; t++) { u = (lo + hi) / 2; if (tkFar(a[0] + (path[i][0] - a[0]) * u - p[0], a[2] + (path[i][2] - a[2]) * u - p[2]) < 4) lo = u; else hi = u; }
-          var q = [a[0] + (path[i][0] - a[0]) * u, 0, a[2] + (path[i][2] - a[2]) * u], mx = (p[0] + q[0]) / 2, mz = (p[2] + q[2]) / 2;
+          for (var t = 0; t < 12 && !tight; t++) { u = (lo + hi) / 2; if (tkFar(a[0] + (path[i][0] - a[0]) * u - p[0], a[2] + (path[i][2] - a[2]) * u - p[2]) < 4) lo = u; else hi = u; }
+          var q = [a[0] + (path[i][0] - a[0]) * u, 0, a[2] + (path[i][2] - a[2]) * u], mx = (p[0] + q[0]) / 2, mz = (p[2] + q[2]) / 2, len = tight ? d : 4;
           var r = i % n, over0 = other(p[0], p[2], r), over1 = other(q[0], q[2], r), crossing = over0 || over1 || other(mx, mz, r);
           var y0 = over0 ? line.y[r] : ground.height(p[0], p[2]), y1 = over1 ? line.y[r] : ground.height(q[0], q[2]);
           // (in the streets, where the ground there is another stretch's, the wall stands at this road's height)
           if (city && Math.abs(y0 - line.y[r]) > 1.5) y0 = line.y[r];
           if (city && Math.abs(y1 - line.y[r]) > 1.5) y1 = line.y[r];
-          s += 4;
+          s += len; pi = i;
           // (a piece that would still stand steeper than any road is left out)
           // (in the streets a wall runs wherever the road has an edge, but where the pit lane meets it)
-          if (ground.edge[k][r] > TK_HALF + (city ? 0.5 : ground.twin[r] ? 0.9 : 1.2) && Math.abs(y1 - y0) < 1.2 && (crossing || clear(mx, mz, TK_HALF + (city ? 0.4 : 1), city ? 6.5 : 12))) {
+          if (ground.edge[k][r] > TK_HALF + (city ? 0.5 : ground.twin[r] ? 0.9 : 1.2) && Math.abs(y1 - y0) < 0.3 * len && (crossing || clear(mx, mz, TK_HALF + (city ? 0.4 : 1), city ? 6.5 : 12))) {
             // (in the streets it is all walls and fences: their cameras stand higher)
             var h = Math.atan2(q[0] - p[0], q[2] - p[2]), wall = city || (noise(s, k + 1) > 0.52 || s < 400 || s > line.length - 500) && !filmed(mx, mz);
             if (wall && shoreAt(k, r)) wall = false;          // by the water a low rail, so the water is seen over it
             if (!k) h += Math.PI;
             // a little over 4 m long, so that the posts and walls of two pieces meet with no sky between them
-            put(wall ? "fence" : "armco", mx, mz, h, {y: (y0 + y1) / 2 - 0.03, slope: (y1 - y0) / 4 * (k ? 1 : -1), scale: [1, 1, 1.07]});
+            put(wall ? "fence" : "armco", mx, mz, h, {y: (y0 + y1) / 2 - 0.03, slope: (y1 - y0) / len * (k ? 1 : -1), scale: [1, 1, (len + 0.28) / 4]});
             if (Math.max(ground.soft[k][r], ground.hard[k][r]) > 0.75 && Math.abs(bend[r]) > 1 / 130 && (!city || ground.edge[k][r] > TK_HALF + 4.5))
               put("tyrewall", mx - sg * -line.hz[r] * 1.45, mz - sg * line.hx[r] * 1.45, h, {y: (y0 + y1) / 2 - 0.02, slope: (y1 - y0) / 4 * (k ? 1 : -1)});
             // advertising boards in runs in front of the barrier, one kind to a run

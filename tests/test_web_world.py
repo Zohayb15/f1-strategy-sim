@@ -508,6 +508,22 @@ class Real(unittest.TestCase):
         if not found:
             self.skipTest("no circuit in the local cache")
 
+    def test_the_wall_runs_round_monaco_hairpin_every_year(self):
+        # 2025's lap turns the hairpin tighter: round its inside the wall's edge hardly moves, and it had a 25 m gap
+        client = CacheOnly(cache_dir=ROOT / "data")
+        for year in (2024, 2025):
+            with self.subTest(year=year):
+                try:
+                    race = load_race(year, "Monaco", client)
+                    track = build_track(race, client)
+                except unittest.SkipTest:
+                    continue
+                setting = setting_for(str(race.session.get("circuit_short_name") or ""))
+                bounds = {k: [m["lods"][0]["min"], m["lods"][0]["max"]] for k, m in _world_meshes().items()}
+                case = _REAL.replace("__TRACK__", json.dumps(track)).replace("__SETTING__", json.dumps(setting)).replace("__BOUNDS__", json.dumps(bounds))
+                o = json.loads(run_node(_js(case)))["real"]
+                self.assertEqual((o["gaps"], o["inFront"], o["onRoad"]), ([], [], 0))
+
 
 def _world_meshes() -> dict:
     data = (ROOT / "f1sim" / "assets" / "world.tkm").read_bytes()
