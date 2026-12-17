@@ -747,6 +747,26 @@ precision highp float; in vec2 at; out vec4 color; uniform sampler2D scene, dept
 // a wet road (wetE.w 1; wetE.xyz the eye): where the scene's alpha says it mirrors (1 - 0.45 of it), what stands
 // above it, found along the mirrored ray in the picture (seen: the view, unseen: back from it)
 uniform mat4 seen, unseen; uniform vec4 wetE;
+// rain (rainA: x how hard, y the page's clock, z how fast the camera goes with the car, w the picture's width over
+// its height; foe: where on the picture the car is heading): three sheets of drops 1.6, 4.5 and 13 m away, each
+// hidden behind what is nearer; falling straight from a camera that stands, streaming out from the heading at speed
+float drops(vec2 q, float share, float len, float seed) {
+  vec2 id = floor(q), f = fract(q); float w = max(fwidth(q.x), 1e-4), r = fract(sin(dot(id, vec2(127.1, 311.7)) + seed) * 43758.5453);
+  float u = fract(f.y - fract(r * 71.3));
+  return step(r, share) * (1.0 - smoothstep(0.5, 1.5, abs(f.x - 0.2 - 0.6 * fract(r * 13.7)) / w)) * smoothstep(0.0, 0.08, u) * (1.0 - smoothstep(len * 0.5, len, u));
+}
+uniform vec4 rainA; uniform vec2 foe;
+float rainfall(vec2 at, float far) {
+  vec2 p = vec2(at.x * rainA.w, at.y), o = p - vec2(foe.x * rainA.w, foe.y); float t = rainA.y, sum = 0.0, rr = length(o);
+  float ang = atan(o.y, o.x) / 6.2831853 + 0.5;
+  for (int k = 0; k < 3; k++) {
+    float K = float(k), D = 1.6 * pow(2.8, K), S = 9.0 * pow(2.1, K), seen = smoothstep(D * 0.8, D * 1.25, far);
+    float fall = drops(vec2((p.x + 0.07 * p.y) * S, p.y * S * 0.16 + t * (6.0 - 1.5 * K)), 0.5, 0.7, K * 7.0);
+    float a2 = fract(ang + K * 0.13), stream = rainA.z > 0.0 ? drops(vec2(a2 * S * 9.0, log(max(rr, 1e-3)) * S * 0.45 - t * (26.0 - 6.0 * K)), 0.4, 0.9, K * 3.0 + 1.0) * smoothstep(0.06, 0.4, rr) : 0.0;
+    sum += mix(fall, stream, rainA.z) * seen * (0.55 - 0.13 * K);
+  }
+  return min(sum, 1.0);
+}
 vec4 mirrored(vec2 at, float z, float j) {
   vec4 p = unseen * vec4(at, z * 2.0 - 1.0, 1.0); vec3 P = p.xyz / p.w, V = normalize(P - wetE.xyz), R = vec3(V.x, -V.y, V.z);
   float t = 0.35 * (1.0 + j);
@@ -781,6 +801,10 @@ void main() {
   if (wetE.w > 0.5 && c.a > 0.5 && c.a < 0.995) {
     vec4 m = mirrored(at, texture(depth, uv).r, fract(sin(dot(gl_FragCoord.xy, vec2(41.3, 289.1))) * 9631.7));
     s = mix(s, m.rgb * 0.92, m.a * (1.0 - c.a) / 0.45);
+  }
+  if (rainA.x > 0.0) {
+    float z = texture(depth, uv).r; vec4 p = unseen * vec4(at, z * 2.0 - 1.0, 1.0);
+    s = mix(s, vec3(0.8, 0.82, 0.86), rainfall(at, z > 0.99999 ? 1e4 : distance(p.xyz / p.w, wetE.xyz)) * rainA.x * 0.3);
   }
   s += texture(glow, uv).rgb * bloom;
   s *= 1.0 - 0.13 * dot(at, at) * 0.5;
@@ -1690,6 +1714,10 @@ _GL_JS = r"""
       bind(UNITS.scene, gl.TEXTURE_2D, T.scene); bind(UNITS.depth, gl.TEXTURE_2D, T.depth); bind(UNITS.glow, gl.TEXTURE_2D, q[3] ? T.glow[0].t : black);
       gl.uniformMatrix4fv(G.last.U.then, false, new Float32Array(then)); gl.uniform4f(G.last.U.part, pw, 1, 0, 0); gl.uniform2f(G.last.U.pixel, 1 / T.w, 1 / T.h); gl.uniform1f(G.last.U.rush, go); gl.uniform1f(G.last.U.bloom, hour.light ? 0.7 : 0.35); gl.uniform1f(G.last.U.grain, (focus ? Math.abs(focus.x * 7.13 + focus.z * 3.7) : 0) % 1);
       gl.uniformMatrix4fv(G.last.U.seen, false, new Float32Array(view)); gl.uniformMatrix4fv(G.last.U.unseen, false, new Float32Array(undo)); gl.uniform4f(G.last.U.wetE, eye[0], eye[1], eye[2], wetW > 0 ? 1 : 0);
+      var ahead = focus ? [eye[0] + focus.hx * 1000, eye[1], eye[2] + focus.hz * 1000] : eye, cw = view[3] * ahead[0] + view[7] * ahead[1] + view[11] * ahead[2] + view[15];
+      var streams = !cam.still && focus && cw > 1 ? Math.min(1, focus.kmh / 230) : 0;
+      gl.uniform4f(G.last.U.rainA, wetR, clock(cam) % 600, streams, aspect);
+      gl.uniform2f(G.last.U.foe, streams ? (view[0] * ahead[0] + view[4] * ahead[1] + view[8] * ahead[2] + view[12]) / cw : 0, streams ? (view[1] * ahead[0] + view[5] * ahead[1] + view[9] * ahead[2] + view[13]) / cw : 0);
       whole();
       return view;
     }
