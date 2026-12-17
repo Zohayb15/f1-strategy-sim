@@ -1,0 +1,317 @@
+"""The scenery of the city and the desert (f1sim.web_world), run with node.
+
+Open country must come out exactly as before; in a city no building may stand on the
+road, in the pit lane, on another building or between a trackside camera and its road,
+and none may float on a slope. The real circuits are checked too where their races are
+in the local cache (data/); without it those tests are skipped.
+"""
+
+import json
+import re
+import shutil
+import struct
+import unittest
+from pathlib import Path
+
+from f1sim.data import OpenF1Client, load_race
+from f1sim.track import build_track
+from f1sim.web_setting import SETTINGS, setting_for
+from f1sim.web_track import TRACK_JS
+from f1sim.web_world import WORLD_JS
+from tests.test_track import FakeClient, circle_race
+from tests.test_web_traffic import run_node
+
+ROOT = Path(__file__).resolve().parent.parent
+PURE = TRACK_JS[TRACK_JS.index("  // Where a car is"):TRACK_JS.index("  var TK_SHADERS")]
+
+# What tkGround and tkDress made of the test circle with no setting before the city and the desert came
+# (commit 949d253): open country must stay exactly that.
+COUNTRY_GROUND, COUNTRY_DRESS = "367a03cd", "7ed8b5f6"
+
+_CHECK = r"""
+var D = {track: null}, TK;
+__PURE__
+function digest(s) { var h = 2166136261; for (var i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0).toString(16); }
+// Exact distance from a point to a polyline, near the point the grid gives
+function closest(l, near) {
+  return function (x, z) {
+    var q = near(x, z), best = 1e9, m = l.x.length;
+    if (q.i < 0) return 1e9;
+    for (var k = -4; k <= 4; k++) {
+      var a = q.i + k, b = a + 1;
+      if (l.closed) { a = (a + m) % m; b = (b + m) % m; } else if (a < 0 || b >= m) continue;
+      var dx = l.x[b] - l.x[a], dz = l.z[b] - l.z[a], u = Math.max(0, Math.min(1, ((x - l.x[a]) * dx + (z - l.z[a]) * dz) / (dx * dx + dz * dz || 1)));
+      best = Math.min(best, Math.hypot(x - l.x[a] - dx * u, z - l.z[a] - dz * u));
+    }
+    return best;
+  };
+}
+function rect(o, size) {               // the corners of a footprint: front at x = 0, depth size[1] behind it, size[0] long
+  var c = Math.cos(o.heading), s = Math.sin(o.heading), ax = [c, -s], az = [s, c], back = size[1], ahead = size[2] || 0;
+  return [[ahead, -size[0] / 2], [ahead, size[0] / 2], [-back, size[0] / 2], [-back, -size[0] / 2]].map(function (p) { return [o.x + ax[0] * p[0] + az[0] * p[1], o.z + ax[1] * p[0] + az[1] * p[1]]; });
+}
+function inside(r, x, z) {
+  var sign = 0;
+  for (var i = 0; i < 4; i++) {
+    var a = r[i], b = r[(i + 1) % 4], c = (b[0] - a[0]) * (z - a[1]) - (b[1] - a[1]) * (x - a[0]);
+    if (c * sign < 0) return false; if (c) sign = c;
+  }
+  return true;
+}
+function cross(p, q, a, b) {           // do segments pq and ab cross?
+  function o(u, v, w) { return Math.sign((v[0] - u[0]) * (w[1] - u[1]) - (v[1] - u[1]) * (w[0] - u[0])); }
+  return o(p, q, a) * o(p, q, b) < 0 && o(a, b, p) * o(a, b, q) < 0;
+}
+function hits(r, p, q) { return inside(r, p[0], p[1]) || inside(r, q[0], q[1]) || r.some(function (a, i) { return cross(p, q, a, r[(i + 1) % 4]); }); }
+function overlap(r1, r2) { return r1.some(function (p) { return inside(r2, p[0], p[1]); }) || r2.some(function (p) { return inside(r1, p[0], p[1]); }) || r1.some(function (a, i) { return r2.some(function (b, j) { return cross(a, r1[(i + 1) % 4], b, r2[(j + 1) % 4]); }); }); }
+
+function run(line, lanes, plan, setting) {
+  var bend = tkBend(line), kmh = line.x.map(function () { return 200; });
+  line.cams = null;
+  var t0 = Date.now(), G = tkGround(line, lanes, bend, kmh, plan, setting), t1 = Date.now(), things = tkDress(line, lanes, bend, G, [], plan, setting), t2 = Date.now();
+  var out = {ground: t1 - t0, dress: t2 - t1, total: things.length, count: {}, gd: digest(Array.prototype.join.call(G.verts, ",")), dd: digest(JSON.stringify(things))};
+  things.forEach(function (o) { out.count[o.mesh] = (out.count[o.mesh] || 0) + 1; });
+  var road = closest(line, tkNearest(line.x, line.z)), lane = lanes.length ? closest(Object.assign({closed: false}, lanes[0]), tkNearest(lanes[0].x, lanes[0].z)) : function () { return 1e9; };
+  // the buildings, and the small things that must not stand in a camera's way
+  var rects = [], small = [];
+  things.forEach(function (o) {
+    var size = TK_BUILDINGS[o.mesh] ? [TK_BUILDINGS[o.mesh][0], TK_BUILDINGS[o.mesh][1], TK_BUILDINGS[o.mesh][3]] : TK_FOOT[o.mesh];
+    if (size) rects.push({o: o, r: rect(o, size), building: !!TK_BUILDINGS[o.mesh], size: size});
+    if (/^(floodmast|palm_|streetlamp)/.test(o.mesh)) small.push(rect(o, [1, 0.5, 0.5]));
+  });
+  var houses = rects.filter(function (b) { return b.building; });
+  out.buildings = houses.length; out.onRoad = 0; out.onLane = 0; out.inPit = 0; out.touching = 0; out.floating = 0; out.buried = 0; out.road = 1e9;
+  houses.forEach(function (b) {
+    var r = b.r, worst = 1e9;
+    for (var u = 0; u <= 1; u += 0.1) for (var v = 0; v <= 1; v += 0.1) {
+      var x = r[0][0] + (r[1][0] - r[0][0]) * v + (r[3][0] - r[0][0]) * u, z = r[0][1] + (r[1][1] - r[0][1]) * v + (r[3][1] - r[0][1]) * u;
+      worst = Math.min(worst, road(x, z));
+      if (lane(x, z) < 4.8 + 1) out.onLane++;
+      if (plan && plan.covers(x, z)) out.inPit++;
+    }
+    out.road = Math.min(out.road, worst);
+    if (worst < TK_HALF + 1.5) out.onRoad++;
+    // stands on the land: the walls (2 m into it) reach the lowest corner, or a concrete base does
+    var lo = 1e9;
+    r.concat([[(r[0][0] + r[2][0]) / 2, (r[0][1] + r[2][1]) / 2]]).forEach(function (p) { lo = Math.min(lo, G.height(p[0], p[1])); });
+    var base = things.some(function (s) { return s.mesh === "slab" && Math.hypot(s.x - (r[0][0] + r[2][0]) / 2, s.z - (r[0][1] + r[2][1]) / 2) < 0.5 && s.y >= b.o.y && s.y - s.scale[1] <= lo + 0.1; });
+    if (b.o.y - 2 > lo + 0.1 && !base) out.floating++;
+    if (b.o.y < lo - 0.1) out.buried++;
+  });
+  for (var i = 0; i < rects.length; i++) for (var j = i + 1; j < rects.length; j++) {
+    var a = rects[i], b = rects[j];
+    if (!a.building && !b.building) continue;
+    if (Math.hypot(a.o.x - b.o.x, a.o.z - b.o.z) > 90) continue;
+    if (overlap(a.r, b.r)) out.touching++;
+  }
+  // the cameras' lines of sight to their own stretch of road
+  var cams = tkCams(line, bend, setting), hidden = 0, blockers = houses.map(function (b) { return b.r; }).concat(small);
+  cams.forEach(function (m) {
+    for (var i = 0; i < line.n; i++) {
+      var d = Math.abs(m[3] - line.s[i] - 40) % line.length; d = Math.min(d, line.length - d);
+      if (d >= line.cams.every / 2 + 15) continue;
+      var p = [m[0], m[2]], q = [line.x[i], line.z[i]];
+      if (blockers.some(function (r) { return Math.abs(r[0][0] - p[0]) < 700 && hits(r, p, q); })) hidden++;
+    }
+  });
+  out.hidden = hidden;
+  // floodlight masts: their gaps along the lap
+  out.masts = things.filter(function (o) { return o.mesh === "floodmast"; }).map(function (o) { return line.s[tkNearest(line.x, line.z)(o.x, o.z).i]; }).sort(function (a, b) { return a - b; });
+  return out;
+}
+var res = {};
+__CASES__
+console.log(JSON.stringify(res));
+"""
+
+# the test circle (tests.test_track), with its pit lane
+_CIRCLE = r"""
+D.track = TK = __TRACK__;
+(function () {
+  var w = tkWorld(), plan = tkPitPlan(w.line, w.lane, 10), lanes = w.lane ? [w.lane] : [];
+  __SETTINGS__.forEach(function (s, i) { res["circle" + i] = run(w.line, lanes, plan, s); });
+})();
+"""
+
+# Two 900 m straights joined by half circles, "apart" metres between their middles, one "high" metres
+# above the other near the middle: a circuit that doubles back on itself up a hill, as at Monaco
+_HILL = r"""
+D.track = TK = __TRACK__;
+(function () {
+  function circuit(apart, high) {
+    var points = [], half = 450, r = apart / 2, end = Math.PI * r, all = 2 * (2 * half + end), N = 480;
+    for (var i = 0; i <= N; i++) {
+      var s = all * i / N, a = s < 900 ? 0 : s < 900 + end ? (s - 900) / r : s < 1800 + end ? Math.PI : Math.PI + (s - 1800 - end) / r;
+      var x = s < 900 ? s - half : s < 900 + end ? half + r * Math.sin(a) : s < 1800 + end ? half - (s - 900 - end) : -half + r * Math.sin(a);
+      var up = Math.max(0, Math.min(1, (x < 0 ? x + half : half - x) / 200));
+      points.push([x, r - r * Math.cos(a), high / 2 + (s < 900 + end / 2 || s > all - end / 2 ? -1 : 1) * high / 2 * up, 200]);
+    }
+    return tkLine(points, true, 4, 1, 6);
+  }
+  res.hill = run(circuit(120, 30), [], null, __CITY__);
+  res.close = run(circuit(34, 30), [], null, __CITY__);
+})();
+"""
+
+
+def _js(cases: str) -> str:
+    return _CHECK.replace("__PURE__", PURE).replace("__CASES__", cases)
+
+
+def circle(settings: list) -> dict:
+    race = circle_race()
+    track = json.dumps(build_track(race, FakeClient(race)))
+    case = _CIRCLE.replace("__TRACK__", track).replace("__SETTINGS__", json.dumps(settings))
+    return json.loads(run_node(_js(case)))
+
+
+class CacheOnly(OpenF1Client):
+    """The local cache and nothing else: a race that is not in it is skipped."""
+
+    def get(self, endpoint, refresh=False, **params):
+        if not self._cache_path(endpoint, params).exists():
+            raise unittest.SkipTest(f"{endpoint} is not in the local cache")
+        return super().get(endpoint, **params)
+
+
+@unittest.skipUnless(shutil.which("node"), "node is not installed")
+class Country(unittest.TestCase):
+    def test_open_country_is_as_before(self):
+        got = circle([None, setting_for("Monza")])
+        for case in ("circle0", "circle1"):
+            self.assertEqual((got[case]["gd"], got[case]["dd"]), (COUNTRY_GROUND, COUNTRY_DRESS), case)
+
+
+@unittest.skipUnless(shutil.which("node"), "node is not installed")
+class Made(unittest.TestCase):
+    """Made-up circuits: the test circle, and two roads close together up a hill."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.city = {**setting_for("Monte Carlo"), "light": "night"}
+        cls.got = circle([cls.city, setting_for("Sakhir"), setting_for("Miami")])
+        race = circle_race()
+        track = json.dumps(build_track(race, FakeClient(race)))
+        cls.hill = json.loads(run_node(_js(_HILL.replace("__TRACK__", track).replace("__CITY__", json.dumps(setting_for("Monte Carlo"))))))
+
+    def check_streets(self, o):
+        self.assertGreater(o["buildings"], 50)
+        self.assertLessEqual(o["buildings"], 1500)
+        self.assertLessEqual(o["total"], 12500)
+        self.assertEqual((o["onRoad"], o["onLane"], o["inPit"], o["touching"]), (0, 0, 0, 0), o)
+        self.assertEqual((o["floating"], o["buried"]), (0, 0), o)
+        self.assertEqual(o["hidden"], 0)
+        self.assertNotIn("tree_a", o["count"])
+
+    def test_city(self):
+        o = self.got["circle0"]
+        self.check_streets(o)
+        self.assertGreater(o["count"].get("fence", 0), 100)
+        self.assertNotIn("armco", o["count"])
+        self.assertNotIn("lightpole", o["count"])
+        self.assertLess(o["dress"], 500)
+
+    def test_a_city_up_a_hill_and_back(self):
+        for case in ("hill", "close"):
+            with self.subTest(case=case):
+                self.check_streets(self.hill[case])
+        self.assertGreater(self.hill["hill"]["count"].get("slab", 0), 0)     # bases under some
+
+    def test_desert(self):
+        o = self.got["circle1"]
+        for name in ("rock", "scrub", "palm_a", "floodmast"):
+            self.assertGreater(o["count"].get(name, 0), 3, name)
+        for name in ("tree_a", "bush", "lightpole"):
+            self.assertNotIn(name, o["count"])
+        self.assertEqual((o["onRoad"], o["touching"], o["hidden"]), (0, 0, 0), o)
+        self.assertLessEqual(o["total"], 12500)
+
+    def test_floodlights_are_evenly_spaced(self):
+        for case in ("circle0", "circle1"):
+            s = self.got[case]["masts"]
+            self.assertGreater(len(s), 10)
+            gaps = [b - a for a, b in zip(s, s[1:])]
+            self.assertGreater(min(gaps), 45, case)
+            self.assertLess(sorted(gaps)[len(gaps) // 2], 70, case)
+
+    def test_miami_has_palms_among_its_trees(self):
+        o = self.got["circle2"]
+        palms = sum(o["count"].get(p, 0) for p in ("palm_a", "palm_b", "palm_c"))
+        trees = sum(c for m, c in o["count"].items() if m.startswith("tree_"))
+        self.assertGreater(palms, trees)
+        self.assertGreater(trees, 0)
+
+
+# real circuits, from the local cache
+_REAL = r"""
+D.track = TK = __TRACK__;
+(function () {
+  var w = tkWorld(), plan = tkPitPlan(w.line, w.lane, 10), lanes = w.lane ? [w.lane] : [];
+  res.real = run(w.line, lanes, plan, __SETTING__);
+})();
+"""
+
+
+@unittest.skipUnless(shutil.which("node"), "node is not installed")
+class Real(unittest.TestCase):
+    def test_real_circuits(self):
+        client = CacheOnly(cache_dir=ROOT / "data")
+        found = 0
+        for place in ("Monaco", "Baku", "Jeddah", "Singapore", "Las Vegas", "Sakhir", "Lusail", "Yas Marina"):
+            with self.subTest(place=place):
+                try:
+                    race = load_race(2024, place, client)
+                    track = build_track(race, client)
+                except unittest.SkipTest:
+                    continue
+                found += 1
+                setting = setting_for(str(race.session.get("circuit_short_name") or ""))
+                self.assertIn(setting["around"], ("city", "desert"))
+                case = _REAL.replace("__TRACK__", json.dumps(track)).replace("__SETTING__", json.dumps(setting))
+                o = json.loads(run_node(_js(case)))["real"]
+                self.assertEqual((o["onRoad"], o["onLane"], o["inPit"], o["touching"]), (0, 0, 0, 0), o)
+                self.assertEqual((o["floating"], o["buried"], o["hidden"]), (0, 0, 0), o)
+                self.assertLessEqual(o["buildings"], 1500)
+                self.assertLessEqual(o["total"], 12500)
+                if setting["around"] == "city":
+                    self.assertGreater(o["buildings"], 300)
+        if not found:
+            self.skipTest("no circuit in the local cache")
+
+
+def _world_meshes() -> dict:
+    data = (ROOT / "f1sim" / "assets" / "world.tkm").read_bytes()
+    size = struct.unpack("<I", data[4:8])[0]
+    return json.loads(data[8:8 + size])["meshes"]
+
+
+def _table(name: str) -> dict:
+    body = re.search(r"var %s = \{(.*?)\};" % name, WORLD_JS, re.S).group(1)
+    return {k: json.loads(v) for k, v in re.findall(r"(\w+): (\[[^\]]*\])", body)}
+
+
+class Sizes(unittest.TestCase):
+    def test_the_table_matches_the_models(self):
+        meshes = _world_meshes()
+        for table in ("TK_BUILDINGS", "TK_FOOT"):
+            for name, size in _table(table).items():
+                if name not in meshes:
+                    continue                 # not made yet: the page leaves it out
+                with self.subTest(mesh=name):
+                    lo, hi = meshes[name]["lods"][0]["min"], meshes[name]["lods"][0]["max"]
+                    self.assertAlmostEqual(size[0], hi[2] - lo[2], delta=0.6)       # length along z, all of it
+                    self.assertAlmostEqual(size[1], -lo[0], delta=0.6)              # depth behind the front
+                    reach = size[3] if table == "TK_BUILDINGS" else size[2]
+                    self.assertAlmostEqual(reach, max(0, hi[0]), delta=0.6)           # reach in front
+                    if table == "TK_BUILDINGS":
+                        self.assertAlmostEqual(size[2], hi[1], delta=0.1 * size[2])  # height
+
+    def test_every_setting_has_its_buildings(self):
+        names = set(_table("TK_BUILDINGS"))
+        for kind in ("old", "flat", "glass", "low"):
+            self.assertTrue(any(n.startswith(kind + "_") for n in names), kind)
+        self.assertTrue(all(setting_for(c)["style"] in ("old", "modern", "glass") for c in SETTINGS))
+
+
+if __name__ == "__main__":
+    unittest.main()

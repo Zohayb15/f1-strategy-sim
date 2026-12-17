@@ -758,11 +758,17 @@ _TRACK_JS = r"""
   }
   // The trackside cameras, about one every 320 m on the outside of the bend: [x, y, z, metres round the lap,
   // the points of the line that it cannot see because a higher road and its wall are in between]. One more
-  // close to the road for a stretch that none of them sees.
-  function tkCams(line, bend) {
+  // close to the road for a stretch that none of them sees. In a city's streets (setting: f1sim.web_setting)
+  // they look down from 20 m up, as from a balcony, over the fences that bend round in front of them, and
+  // hang between the kerb and the wall, where no building stands.
+  function tkCams(line, bend, setting) {
     if (line.cams) return line.cams;
-    var cams = line.cams = [], count = Math.max(4, Math.round(line.length / 320)), n = line.n;
-    function add(q, out) { var sd = bend[q] > 0 ? -1 : 1, m = [line.x[q] - line.hz[q] * sd * out, line.y[q] + 4.5, line.z[q] + line.hx[q] * sd * out, line.s[q], []]; look(m); cams.push(m); }
+    var cams = line.cams = [], count = Math.max(4, Math.round(line.length / 320)), n = line.n, city = !!setting && setting.around === "city";
+    function add(q, out) {
+      var sd = bend[q] > 0 ? -1 : 1, up = city ? 20 : 4.5;
+      if (city) out = TK_HALF + 1.6;
+      var m = [line.x[q] - line.hz[q] * sd * out, line.y[q] + up, line.z[q] + line.hx[q] * sd * out, line.s[q], []]; look(m); cams.push(m);
+    }
     cams.around = line.length;
     cams.at = function (s) { return Math.floor(tkBack(line, 0, -s) * n) % n; };       // the line's point at metre s
     function apart(a, b) { var d = Math.abs(a - b); return Math.min(d, line.length - d); }
@@ -870,7 +876,7 @@ _TRACK_JS = r"""
     if (!window.DecompressionStream || !tkFile("car.tkm") && document.readyState !== "loading") ready(null);
     else tkGL(glCanvas, line, list, bend, kmh, livery.teams, plan, D.setting).then(ready, function (e) { if (window.console) window.console.warn(String(e)); ready(null); });
     glCanvas.addEventListener("webglcontextlost", function () { paint = null; ask(); });
-    var cams = tkCams(line, bend);
+    var cams = tkCams(line, bend, D.setting);
     var TYRES = {SOFT: [0.9, 0.16, 0.18], MEDIUM: [0.97, 0.8, 0.12], HARD: [0.95, 0.95, 0.95], INTERMEDIATE: [0.2, 0.68, 0.33], WET: [0.16, 0.42, 0.85]};
 
     var T = 0, end = 1, playing = false, last = 0, run = null, queued = false, seen = true, mini = false;
