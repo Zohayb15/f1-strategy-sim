@@ -767,7 +767,7 @@ _TRACK_JS = r"""
     var cams = line.cams = [], count = Math.max(4, Math.round(line.length / 320)), n = line.n, city = !!setting && setting.around === "city", sand = !!setting && setting.around === "desert";
     // a tunnel (tkMarks) has its own cameras, low on its open side between the columns (its left, the +x of
     // the model), every 50 m or so, and one past its exit looking back in; none looks down on its roof
-    var tunnels = tkMarks(line, setting).tunnels;
+    var marked = tkMarks(line, setting), tunnels = marked.tunnels.concat(marked.across);      // (and none in a landmark across the road)
     function under(s, a, b) { return tunnels.some(function (t) { var f = (s - t[0] + a + line.length) % line.length; return f <= t[1] - t[0] + a + b; }); }
     function add(q, out) {
       var sd = bend[q] > 0 ? -1 : 1, up = city ? 20 : sand ? 10 : 4.5;      // (in the desert, high over the wide run-off and its fence)
@@ -775,7 +775,7 @@ _TRACK_JS = r"""
       if (under(line.s[q], 30, 50)) return;
       var m = [line.x[q] - line.hz[q] * sd * out, line.y[q] + up, line.z[q] + line.hx[q] * sd * out, line.s[q], []]; look(m); cams.push(m);
     }
-    tunnels.forEach(function (t) {
+    marked.tunnels.forEach(function (t) {
       var count = Math.max(1, Math.round((t[1] - t[0]) / 10)), end = t[0] + 10 * count;
       for (var s = t[0] + 25; s < end - 5; s += 50) {
         var j = Math.round((s - t[0]) / 10) * 10 + t[0], p = tkAt(line, j), out = TK_HALF + 2.1;     // (on a joint, midway between two columns, just outside them)

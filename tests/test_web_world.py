@@ -170,9 +170,22 @@ function run(line, lanes, plan, setting) {
     for (var u = 0; u <= nu; u++) for (var v = 0; v <= nv; v++) {
       var mx = B[0] + (B[1] - B[0]) * u / nu, mz = B[2] + (B[3] - B[2]) * v / nv, p = place(mx, mz);
       if (o.mesh === "sphere" && Math.hypot(mx, mz) > B[1]) continue;      // (round)
+      if (o.mesh === "marina_hotel" && Math.abs(mx) < 13.5) continue;      // (the road runs between its blocks)
       if (road(p[0], p[1]) < TK_HALF + 1 || lane(p[0], p[1]) < 4.8 + 1) bad = true;
     }
     if (bad) out.markOnRoad.push(o.mesh + "@" + Math.round(line.s[G.near(o.x, o.z).i]));
+    if (o.mesh === "marina_hotel") {   // across the road: its walls short of its blocks, nothing else under it
+      out.hotel = {walls: 0, under: []};
+      for (var i = 0; i < line.n; i++) for (var k = 0; k < 2; k++) {
+        var e = G.at(i, (k ? 1 : -1) * G.edge[k][i], 0), dx = e[0] - o.x, dz = e[2] - o.z, ax = (dx * c - dz * s) / sc, az = (dx * s + dz * c) / sc;
+        if (Math.abs(az) < B[3] + 2 && Math.abs(ax) > 12.8 && Math.abs(ax) < 40) out.hotel.walls++;
+      }
+      things.forEach(function (t) {
+        if (t.mark || /^(armco|tyrewall)$/.test(t.mesh)) return;
+        var dx = t.x - o.x, dz = t.z - o.z, ax = (dx * c - dz * s) / sc, az = (dx * s + dz * c) / sc;
+        if (Math.abs(ax) < B[1] && Math.abs(az) < B[3]) out.hotel.under.push(t.mesh);
+      });
+    }
   });
   if (G.water) {
     for (var i = 0; i < line.n; i++) for (var k = -1; k <= 1; k += 2) { var e = G.at(i, k * (TK_HALF + 0.5), 0); if (G.water(e[0], e[2]) < 0) out.wetRoad++; }
@@ -189,6 +202,8 @@ function run(line, lanes, plan, setting) {
 // tunnel's walls 6.8 m out), no wall or land between it and the car or where it looks, and no jumps
 function chase(w, setting) {
   var line = w.line, G = line.ground, cams = tkCams(line, tkBend(line), setting), out = [];
+  function across(s) { return tkMarks(line, setting).across.some(function (a) { var f = (s - a[0] + line.length) % line.length; return f <= a[1] - a[0]; }); }
+  cams.forEach(function (m) { if (across(m[3])) out.push("tv " + Math.round(m[3])); });      // no TV camera in it
   function room(x, z, s) {         // metres inside the walls of the stretch at s (not of a bridge over it)
     var q = null;
     for (var a = s - 30; a < s + 10; a += 0.5) { var r = tkIndex(line, a), f = tkFar(x - line.x[r], z - line.z[r]); if (!q || f < q.d) q = {i: r, d: f, side: -(x - line.x[r]) * line.hz[r] + (z - line.z[r]) * line.hx[r]}; }
@@ -204,6 +219,7 @@ function chase(w, setting) {
       for (var u = 0.05; u < 0.96; u += 0.05) if (G.over(e[0] + (t[0] - e[0]) * u, e[2] + (t[2] - e[2]) * u, e[1] + (t[1] - e[1]) * u) > 0) bad = true;
     });
     if (G.over(e[0], e[2], e[1] - 0.5) > 0) bad = true;      // at least 0.5 m over what is under it
+    if (across(p.place) && e[1] > p.y + 7.5) bad = true;      // under a landmark across the road (its bridge 9 m up)
     if (bad && (!out.length || s - out[out.length - 1] > 30)) out.push(s);
   }
   // and it moves smoothly: over each half metre, at most 0.4 m more than it would with nothing in the way
@@ -379,6 +395,8 @@ class Real(unittest.TestCase):
                 case = _REAL.replace("__TRACK__", json.dumps(track)).replace("__SETTING__", json.dumps(setting))
                 o = json.loads(run_node(_js(case)))["real"]
                 self.assertEqual((o["markOnRoad"], o["wetRoad"], o["wetHouse"], o["wetCorner"]), ([], 0, 0, 0))
+                if any(m.get("mesh") == "marina_hotel" for m in setting["marks"]):
+                    self.assertEqual(o["hotel"], {"walls": 0, "under": []})      # across the road, clear under it
                 self.assertEqual(o["marks"] > 0, bool(setting["marks"]))
                 self.assertEqual(o["chase"], [])      # the chase camera never in or behind a wall
                 if any(m.get("mesh") == "tunnel" for m in setting["marks"]):

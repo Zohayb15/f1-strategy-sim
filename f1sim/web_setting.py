@@ -94,9 +94,9 @@ MARKS = {
         {"mesh": "ferris", "at": 0.981, "side": "left", "off": 150},
     ],
     "Yas Marina Circuit": [
-        {"water": True, "from": 0.826, "to": 0.885, "side": "left", "quay": 16},
-        {"mesh": "jetty", "from": 0.83, "to": 0.88, "side": "left", "every": 45, "long": [25, 45], "yachts": True, "boats": 12},
-        {"mesh": "marina_hotel", "at": 0.895, "side": "right", "off": 36, "accent": [0.35, 0.6, 1]},
+        {"water": True, "from": 0.826, "to": 0.868, "side": "left", "quay": 16},
+        {"mesh": "jetty", "from": 0.83, "to": 0.868, "side": "left", "every": 45, "long": [25, 45], "yachts": True, "boats": 12},
+        {"mesh": "marina_hotel", "at": 0.895, "side": "right", "off": 0, "accent": [0.35, 0.6, 1]},
     ],
 }
 

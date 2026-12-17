@@ -158,7 +158,7 @@ WORLD_JS = r"""
   function tkMarks(line, setting) {
     var list = setting && setting.marks || [], key = JSON.stringify(list) + (setting && setting.sea ? "sea" : "");
     if (line.marked && line.marked.key === key) return line.marked.val;
-    var L = line.length, out = {items: [], tunnels: [], water: []};
+    var L = line.length, out = {items: [], tunnels: [], water: [], across: []};
     function at(i, side) { return [line.x[i] - line.hz[i] * side, line.z[i] + line.hx[i] * side]; }
     function quay(m, f) {                // the quay's distance from the road's middle at share f
       if (typeof m.quay === "number") return m.quay;
@@ -181,7 +181,17 @@ WORLD_JS = r"""
         var poly = tkPoly(pts);
         out.water.push({near: poly.near, poly: poly, level: lo + (m.level === undefined ? -1.6 : m.level), quay: m, sg: sg, from: s0, to: s1});
       } else if (m.mesh === "tunnel") out.tunnels.push([s0, s1]);
-      out.items.push(Object.assign({}, m, {s0: s0, s1: s1, sg: sg, s: (m.at || 0) * L}));
+      var item = Object.assign({}, m, {s0: s0, s1: s1, sg: sg, s: (m.at || 0) * L}), b = TK_MARKS[m.mesh];
+      if (m.off === 0 && b && b[0] < 0 && b[1] > 0) {         // across the road (off 0): along the chord of its length,
+        var sc = typeof m.scale === "number" ? m.scale : 1, half = (b[3] - b[2]) / 2 * sc, s = item.s;      // the road's bends
+        var a = tkAt(line, s - half), e = tkAt(line, s + half), ux = e.x - a.x, uz = e.z - a.z, d = tkFar(ux, uz) || 1, lo = 1e9, hi = -1e9;
+        ux /= d; uz /= d;                                    // shared either side of its middle
+        for (var t = -half; t <= half; t += 2) { var q = tkAt(line, s + t), lat = -(q.x - a.x) * uz + (q.z - a.z) * ux; lo = Math.min(lo, lat); hi = Math.max(hi, lat); }
+        var mid = (lo + hi) / 2, c = tkAt(line, s);
+        item.across = {x: (a.x + e.x) / 2 - uz * mid, z: (a.z + e.z) / 2 + ux * mid, h: Math.atan2(ux, uz), y: c.y, drift: (hi - lo) / 2};
+        out.across.push([s - half - 10, s + half + 10]);
+      }
+      out.items.push(item);
     });
     out.quay = function (m, s) { return quay(m, s / L); };
     line.marked = {key: key, val: out};
@@ -278,6 +288,8 @@ WORLD_JS = r"""
       if (marks.tunnels.length) for (i = 0; i < n; i++) if (tunnel(line.s[i])) kerb[k][i] = 0;
       // on the inside of a hairpin the verge stops short of the bend's middle, or the road's sides fold over
       // the road coming out of it
+      // under a landmark across the road its sides stop well short of its feet (13.5 m out)
+      marks.across.forEach(function (a) { for (var s = a[0]; s <= a[1]; s += 1) { var r = tkIndex(line, s); wide[k][r] = Math.min(wide[k][r], 11); } });
       for (i = 0; i < n; i++) if ((bend[i] > 0) === (k === 1) && wide[k][i] * Math.abs(bend[i]) > 0.85) wide[k][i] = Math.max(TK_HALF + 0.4, 0.85 / Math.abs(bend[i]));
       // nor does it reach over another stretch of road near its height (the leg out of a hairpin; two level
       // roads side by side already share the room between them)
@@ -716,7 +728,7 @@ WORLD_JS = r"""
     ferris: [-15, 19.6, -23.5, 23.5], three_towers: [-60, 0, -125, 215], tunnel: [-7.8, 7.8, -5, 5], tunnel_end: [-10.8, 10.8, -1.7, 0.3],
     yacht_a: [-4.4, 4.4, -24.1, 22.5], yacht_b: [-3.1, 3.1, -14.1, 12.5], boat: [-1.5, 1.5, -5.1, 4.5], jetty: [-1.5, 1.5, -10, 10],
     casino: [-32.5, 1.6, -30.8, 30.8], oldwall: [-3, 0.6, -4, 4], oldwall_tower: [-7.1, 4.1, -5.6, 5.6], maiden_tower: [-8.5, 12.2, -8.5, 8.5],
-    flame_tower: [-27, 28.2, -27, 27], marina_hotel: [-34, 0, -100, 100]
+    flame_tower: [-27, 28.2, -27, 27], marina_hotel: [-46, 46, -100, 100]
   };
   // what else a building keeps clear of: [length along z, depth behind the front, reach in front of it]
   var TK_FOOT = {stand_a: [20, 16.5, 1.6], stand_b: [20, 10.4, 0], screen: [9.6, 1.5, 0.6], marshal: [3.2, 2.2, 0.9]};
@@ -1288,10 +1300,10 @@ WORLD_JS = r"""
       var sc = more && typeof more.scale === "number" ? more.scale : 1, f = markFoot(mesh, x, z, h, sc), lo = 1e9;
       if (y === undefined) corners(f, function (a, b) { lo = Math.min(lo, ground.height(a, b)); });
       var o = {mesh: mesh, x: x, y: y === undefined ? lo : y, z: z, heading: h, slope: 0, scale: sc, tint: null, mark: true};
-      for (var k in more || {}) if (k !== "scale" && more[k] !== undefined) o[k] = more[k];
+      for (var k in more || {}) if (k !== "scale" && k !== "across" && more[k] !== undefined) o[k] = more[k];
       landmarks.push(o); keep(f);
       var g = Object.assign({}, f, {hx: f.hx + (pad === undefined ? 2 : pad), hz: f.hz + (pad === undefined ? 2 : pad)});
-      g.r = tkFar(g.hx, g.hz); g.over = /^tunnel/.test(mesh); cellsOf(g, 0, function (c) { (zones[c] = zones[c] || []).push(g); });
+      g.r = tkFar(g.hx, g.hz); g.over = /^tunnel/.test(mesh); g.across = !!(more && more.across); cellsOf(g, 0, function (c) { (zones[c] = zones[c] || []).push(g); });
       return o;
     }
     function looks(m) { return {scale: m.scale, tint: m.tint, second: m.second, accent: m.accent}; }
@@ -1323,6 +1335,8 @@ WORLD_JS = r"""
             landmark(mesh, pts[i][0], pts[i][1], h, looks(m), undefined, 1.5);
             next += 8;
           }
+        } else if (m.across) {             // across the road, at the road's height
+          landmark(m.mesh, m.across.x, m.across.z, m.across.h, Object.assign(looks(m), {across: true}), m.across.y);
         } else {                            // one, "off" metres from the road's middle, facing it
           i = tkIndex(line, m.s); q = ground.at(i, m.sg * m.off, 0);
           h = Math.atan2(line.hx[i], line.hz[i]) + (m.sg > 0 ? 0 : Math.PI) + (m.turn || 0) * Math.PI / 180;
@@ -1371,7 +1385,7 @@ WORLD_JS = r"""
     if (city) streets(); else if (sand) desert(); else trees();
     if (landmarks.length) out = out.filter(function (o) {      // nothing else on a landmark's ground; the road's
       var wall = /^(fence|armco|tyrewall|hoarding|gantry|bridge)/.test(o.mesh), B = TK_BUILDINGS[o.mesh], f = B ? foot(o.x, o.z, o.heading, B[0], B[1], B[3]) : foot(o.x, o.z, 0, 1, 0.5, 0.5);
-      return cellsOf(f, 0, function (c) { return !(zones[c] || []).some(function (g) { return (g.over || !wall) && !apart(f, g, 0); }); });      // own walls give way only to a tunnel
+      return cellsOf(f, 0, function (c) { return !(zones[c] || []).some(function (g) { return (g.over || !wall || g.across && !/^(armco|tyrewall)/.test(o.mesh)) && !apart(f, g, 0); }); });      // own walls give way only to a tunnel; under a landmark across the road only low barriers
     }).concat(landmarks);
     out = out.filter(function (o) {      // no tree inside a stand, nothing inside the pit complex
       var tree = /^(tree|bush)/.test(o.mesh);
