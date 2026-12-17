@@ -4,7 +4,7 @@ import json
 import shutil
 import unittest
 
-from f1sim.web_gl import GL_JS
+from f1sim.web_gl import GL_JS, _FRAME as _SHADERS_FRAME, _SHADERS
 from f1sim.web_track import _TRACK_JS as _TRACK
 from f1sim.web_world import WORLD_JS
 from tests.test_web_traffic import run_node
@@ -18,6 +18,7 @@ for (i = 0; i < 150; i++) { lane.x.push(line.x[i] + 18); lane.z.push(line.z[i]);
 var m = tkLightMap(line, [lane], null), withMasts = tkLightMap(line, [lane], [[250, 0]]);
 function at(map, x, z) { var a = Math.floor((x - map.at[0]) / map.span * map.size), b = Math.floor((z - map.at[1]) / map.span * map.size); return map.data[(b * map.size + a) * 2]; }
 console.log(JSON.stringify({
+  clamps: [undefined, null, NaN, "abc", -1, 0, 0.4, "0.5", 2, Infinity].map(tkClamp01),
   hours: [undefined, {}, {light: "day", around: "desert"}, {light: "dusk", around: "desert"}, {light: "night", around: "city", tall: 3}].map(tkHour),
   roof: (function () {
     var r = tkRoofMap([{x: 100, y: 4, z: 50, heading: Math.PI / 2, scale: 1}, {x: 110, y: 4, z: 50, heading: Math.PI / 2, scale: 1}]);
@@ -135,6 +136,38 @@ class Hour(unittest.TestCase):
         self.assertLess(o["inside"], 0.05)                   # the middle of the oval, 140 m from any road
         self.assertEqual(o["height"], 3)
         self.assertGreater(o["mast"], o["noMast"])
+
+    def test_rain_values_that_are_missing_or_bad_count_as_dry(self):
+        self.assertEqual(self.o["clamps"], [0, 0, 0, 0, 0, 0, 0.4, 0.5, 1, 1])
+
+
+class Wet(unittest.TestCase):
+    """The rain (cam.rain, cam.wet) and the grey sky (overcast): read from the page's own text, since at 0
+    every part of it must leave the picture as it was."""
+
+    def test_the_frame_block_and_its_buffer_agree(self):
+        block = _SHADERS_FRAME[_SHADERS_FRAME.index("{") + 1:_SHADERS_FRAME.index("}")]
+        floats = sum(16 if part.strip().startswith("mat4") else 4 for part in block.split(";") if part.strip())
+        self.assertEqual(floats, 76)
+        self.assertIn("new Float32Array(76)", GL_JS)
+        self.assertIn("gl.bufferData(gl.UNIFORM_BUFFER, 304,", GL_JS)
+        self.assertIn("frame.set([wetR, wetW, wetG, 0], 72)", GL_JS)
+
+    def test_every_wet_part_is_skipped_when_dry(self):
+        text = GL_JS + "".join(_SHADERS.values())
+        for gate in ("if (rain.z <= 0.0) return c;",              # the grey sky and light
+                     "if (rain.y > 0.0 && K.z < 1.5) {",           # the wet road
+                     "if (wetE.w > 0.5 && c.a > 0.5 && c.a < 0.995) {",   # its mirror
+                     "if (rainA.x > 0.0) {",                       # the falling rain
+                     "if (wetW > 0 && list.length) {",             # the spray
+                     "if (wetG > 0) {", "if (wetR > 0) haze",
+                     "flash = wetR > 0 ?"):                        # the rain light
+            self.assertIn(gate, text)
+
+    def test_the_spray_has_its_own_program_and_no_shadow_lookups(self):
+        self.assertIn('spray: program("sprayV", "sprayF")', GL_JS)
+        self.assertNotIn("shade0", _SHADERS["sprayF"])
+        self.assertNotIn("discard", _SHADERS["sprayF"])
 
 
 if __name__ == "__main__":

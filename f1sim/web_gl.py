@@ -19,7 +19,7 @@ precision highp float; precision highp int; precision highp sampler2DShadow; pre
 """
 
 _FRAME = _HEAD + """
-layout(std140) uniform Frame { mat4 VP; mat4 S0; mat4 S1; vec4 eye; vec4 sun; vec4 sunC; vec4 air; vec4 lamp; vec4 roof; };
+layout(std140) uniform Frame { mat4 VP; mat4 S0; mat4 S1; vec4 eye; vec4 sun; vec4 sunC; vec4 air; vec4 lamp; vec4 roof; vec4 rain; };
 """
 
 # After dark (lamp.w 1) the light that casts shadows (sun, sunC) is the floodlights straight above,
@@ -79,7 +79,15 @@ float glint(float NH, float NL, float NV, float rough) {     // GGX times the sh
   float a = rough * rough, a2 = a * a, d = NH * NH * (a2 - 1.0) + 1.0;
   return a2 / (d * d) * 0.5 / max(mix(2.0 * NL * NV, NL + NV, a), 1e-3);
 }
-vec3 sky(vec3 R, float rough) { return textureLod(env, R, sqrt(rough) * 5.0).rgb; }
+// In the rain (rain: x how hard it rains, y how wet the road is, z how grey the sky, 0 to 1; all 0 when dry):
+// the sky under cloud is flat and pale, lighter overhead, keeping a little of its clouds' shapes; d: the way
+vec3 grey(vec3 c, vec3 d) {
+  if (rain.z <= 0.0) return c;
+  float h = clamp(d.y, -1.0, 1.0), l = clamp(dot(c, vec3(0.3, 0.6, 0.1)), 0.0, 1.5);
+  vec3 g = mix(vec3(0.12, 0.125, 0.13), vec3(0.46, 0.49, 0.53) * (0.72 + 0.38 * max(h, 0.0)), smoothstep(-0.04, 0.04, h)) * (0.88 + 0.16 * l) * (lamp.w > 0.5 ? 0.13 : 1.0);   // after dark: a dark cloud
+  return mix(c, g, rain.z);
+}
+vec3 sky(vec3 R, float rough) { return grey(textureLod(env, R, sqrt(rough) * 5.0).rgb, R); }
 // surf: base colour, metal and roughness; coat: clear lacquer on top; ao: how open to the sky;
 // s: how much of the sun (or the lamps above) reaches it; fl: flood(), for the lamps' light from the sides
 vec3 lit(vec3 base, float metal, float rough, float coat, vec3 N, vec3 NC, vec3 E, float ao, float s, float wrap, float fl) {
@@ -88,7 +96,7 @@ vec3 lit(vec3 base, float metal, float rough, float coat, vec3 N, vec3 NC, vec3 
   vec3 F = F0 + (1.0 - F0) * pow(1.0 - EH, 5.0);
   vec3 c = (diff * max((raw + wrap) / (1.0 + wrap), 0.0) + F * min(glint(NH, NL, NV, rough), 60.0) * NL) * sunC.rgb * s;
   vec2 k = skyPart(rough, NV); float shut = clamp(pow(NV + ao, exp2(-16.0 * rough - 1.0)) - 1.0 + ao, 0.0, 1.0);
-  vec3 fill = textureLod(irr, N, 0.0).rgb; fill = mix(fill, vec3(dot(fill, vec3(0.3, 0.6, 0.1))), 0.45);   // shade is cool, not navy
+  vec3 fill = grey(textureLod(irr, N, 0.0).rgb, N); fill = mix(fill, vec3(dot(fill, vec3(0.3, 0.6, 0.1))), 0.45);   // shade is cool, not navy
   // under a roof the sky's light mostly goes (the sun's goes by the shadow maps), and strip lamps above light it
   // (no sunlight at all under it: no hard patches between the columns, no hard shadows of the cars; only soft
   // daylight near the columns)
@@ -106,7 +114,8 @@ vec3 lit(vec3 base, float metal, float rough, float coat, vec3 N, vec3 NC, vec3 
 vec3 hazed(vec3 c, vec3 P) {
   vec3 d = P - eye.xyz; float l = length(d); d /= l;
   float f = 1.0 - exp(-pow(l * air.x, 1.25));
-  return mix(c, textureLod(env, normalize(vec3(d.x, 0.05 + max(d.y, 0.0), d.z)), 2.5).rgb * vec3(0.92, 0.97, 1.0), f);
+  vec3 w = normalize(vec3(d.x, 0.05 + max(d.y, 0.0), d.z));
+  return mix(c, grey(textureLod(env, w, 2.5).rgb, w) * vec3(0.92, 0.97, 1.0), f);
 }
 vec3 film(vec3 c) {                                 // a film curve with a soft shoulder, then sRGB
   c *= air.y;
@@ -436,7 +445,7 @@ void main() {
     }
     grass = look.y < 1.5 ? 0.0 : green;
   }
-  float macro = 0.72 + 0.56 * big.r, wear = clamp(1.0 - ap / 3.4, 0.0, 1.0);
+  float macro = 0.72 + 0.56 * big.r, wear = clamp(1.0 - ap / 3.4, 0.0, 1.0), driven = 0.0;
   layer(0.0, tiles[0], road, vec3(0.60, 0.645, 0.71), 0.82, 0.5);
   layer(1.0, tiles[1], lane, vec3(0.8, 0.845, 0.91), 0.84, 0.5);
   layer(0.0, tiles[0], tar, vec3(0.84, 0.89, 0.97), 0.88, 0.5);
@@ -460,7 +469,7 @@ void main() {
     // rubber: a dark, slightly polished band where the cars drive, more in corners and braking zones
     float drift = (texture(noise, vec2(v / 420.0, 0.31)).r - 0.5) * 1.6, w = (u - drift) / 2.5, line = exp(-w * w), busy = 0.5 + 0.5 * texture(noise, vec2(v / 160.0, u / 40.0)).g;
     float streak = texture(noise, vec2(v / 45.0, u * 0.9)).r * 0.6 + texture(noise, vec2(v / 13.0, u * 2.3)).g * 0.4;
-    float rubber = line * (0.85 + 0.35 * X.x) * busy + line * 0.5 * (streak - 0.5);
+    float rubber = line * (0.85 + 0.35 * X.x) * busy + line * 0.5 * (streak - 0.5); driven = line * road;
     // two black lines where somebody locked up
     float marks = 0.0;
     for (int i = 0; i < 3; i++) {
@@ -501,12 +510,25 @@ void main() {
   bump *= 1.0 - smoothstep(25.0, 120.0, far);
   n = normalize(n + vec3(bump.x, 0.0, bump.z) * 0.8);
   rough = clamp(rough + 0.1 * fade, 0.3, 1.0);
+  // a wet road (rain.y): darker, and smooth enough to mirror; water standing at the edges and in low places,
+  // the line the cars drive drying first as the road dries; grass and gravel only darker. mirror: how much of
+  // what stands above the last step mirrors on it (the scene's alpha carries it there)
+  float mirror = 0.0;
+  if (rain.y > 0.0 && K.z < 1.5) {
+    float paved = clamp(road + lane + tar + stone + kerb, 0.0, 1.0), w = rain.y * (1.0 - 0.85 * driven * smoothstep(0.9, 0.35, rain.y));
+    float pool = smoothstep(0.6, 0.85, big.g * 0.5 + mid.b * 0.3 + fine.g * 0.08 + 0.4 * smoothstep(4.6, 6.4, au) * road + 0.25 * lane) * smoothstep(0.4, 0.85, rain.y) * paved;
+    a *= mix(1.0, 0.52, w * paved) * mix(1.0, 0.8, w * (1.0 - paved));
+    rough = mix(rough, 0.16 - 0.1 * pool, w * paved); rough = mix(rough, rough * 0.8, w * (1.0 - paved));
+    n = normalize(mix(n, normalize(N), (0.6 + 0.4 * pool) * w * paved));
+    mirror = w * paved * (0.55 + 0.45 * pool);
+  }
   // after dark: the pools under the lamps stronger on the ground, and the light all round from the lamps too
   float s = sunlit(W, normalize(N)), fl = flood(W); fl *= sqrt(fl); float ao = lamp.w > 0.5 ? 0.3 + 0.7 * min(fl, 1.0) : 1.0;
   under(W);
   vec3 c = lit(a, 0.0, rough, 0.0, n, n, E, ao, s * fl, 0.0, fl);
   if (K.z > 1.5) c = water(E, far, s);      // (sunlit() a second time makes the shader too big for some cards)
-  color = vec4(film(hazed(c, W)), still);
+  float NV = clamp(dot(normalize(N), E), 0.0, 1.0);
+  color = vec4(film(hazed(c, W)), still - (mirror > 0.0 ? 0.45 * clamp(mirror * (0.08 + 0.92 * pow(1.0 - NV, 4.0)) * (1.0 - smoothstep(150.0, 400.0, far)), 0.0, 1.0) : 0.0));
 }
 """
 
@@ -690,7 +712,8 @@ in vec2 at; out vec4 color; uniform sampler2D skyMap; uniform mat4 undo;
 void main() {
   vec4 a = undo * vec4(at, 1.0, 1.0); vec3 d = normalize(a.xyz / a.w - eye.xyz); float t = atan(d.z, d.x) / 6.2831853;
   vec3 c = textureLod(skyMap, vec2(t < 0.0 ? t + 1.0 : t, sqrt((clamp(d.y, -0.02, 1.0) + 0.02) / 1.02)), 0.0).rgb;
-  if (lamp.w < 0.5) c += vec3(40.0, 34.0, 26.0) * smoothstep(0.99990, 0.99996, dot(d, sun.xyz));
+  if (lamp.w < 0.5) c += vec3(40.0, 34.0, 26.0) * smoothstep(0.99990, 0.99996, dot(d, sun.xyz)) * (1.0 - rain.z);
+  if (rain.z > 0.0) c = mix(c, grey(c, d), smoothstep(-0.01, 0.03, d.y) * 0.7 + 0.3);         // the far hills fade into it too
   color = vec4(film(c), 1.0);
 }
 """
@@ -702,6 +725,30 @@ void main() { vec4 p = vec4(aP.x * size.x, 0.015, aP.y * size.y, 1.0); uv = aP +
 """
 _UNDER_FS = """#version 300 es
 precision mediump float; in vec2 uv; uniform sampler2D albedo; out vec4 color; void main() { color = vec4(0.0, 0.0, 0.0, texture(albedo, uv).r * 0.9); }
+"""
+
+# spray off a wet road (rain.y): puffs trailing behind each car, growing with its speed; thin near the camera
+# and round the car followed, so that it can still be seen through its own
+_SPRAY_VS = _FRAME + """
+layout(location = 5) in vec4 m0; layout(location = 6) in vec4 m1; layout(location = 7) in vec4 m2; layout(location = 8) in vec4 go;
+uniform vec3 right, up; out vec2 uv; out float a; flat out float seed;
+void main() {
+  int i = gl_VertexID / 6, k = gl_VertexID - i * 6; float f = float(i) / 6.0, v = clamp(go.x / 250.0, 0.0, 1.0);
+  vec2 c = vec2(k == 1 || k == 2 || k == 4 ? 0.5 : -0.5, k == 2 || k == 4 || k == 5 ? 0.5 : -0.5);
+  float r = (0.8 + 3.4 * f) * (0.55 + 0.45 * v), side = (i - (i / 2) * 2 == 0 ? -0.78 : 0.78) * (1.0 - f);
+  vec4 p = vec4(side, 0.2 + 0.42 * r, -2.2 - 24.0 * f * f * (0.35 + 0.65 * v), 1.0); vec3 C = vec3(dot(m0, p), dot(m1, p), dot(m2, p));
+  a = rain.y * smoothstep(30.0, 150.0, go.x) * pow(1.0 - f, 0.7) * 0.6 * (go.y > 0.5 ? 0.45 : 1.0) * smoothstep(2.5, 13.0, distance(eye.xyz, C));
+  uv = c + 0.5; seed = go.z + float(i) * 7.31;
+  gl_Position = VP * vec4(C + (right * c.x + up * c.y) * 2.0 * r, 1.0);
+}
+"""
+_SPRAY_FS = _HEAD + """
+in vec2 uv; in float a; flat in float seed; uniform sampler2D noise; uniform vec3 tone; out vec4 color;
+void main() {
+  float n = texture(noise, uv * 0.55 + vec2(seed * 0.137, seed * 0.071)).r * 0.6 + texture(noise, uv * 1.6 + seed * 0.29).g * 0.4;
+  float m = (1.0 - smoothstep(0.3, 1.0, length(uv - 0.5) * 2.0 + (n - 0.5) * 0.7)) * smoothstep(0.0, 0.4, uv.y);
+  color = vec4(tone * (0.9 + 0.2 * n), m * a);
+}
 """
 
 # bright spots, spread out a little
@@ -721,6 +768,46 @@ void main() {
 # the last step: blur of what rushes past, glow, and the small faults of a camera
 _LAST_FS = """#version 300 es
 precision highp float; in vec2 at; out vec4 color; uniform sampler2D scene, depth, glow, noise; uniform mat4 then; uniform vec4 part; uniform vec2 pixel; uniform float rush, grain, bloom;
+// a wet road (wetE.w 1; wetE.xyz the eye): where the scene's alpha says it mirrors (1 - 0.45 of it), what stands
+// above it, found along the mirrored ray in the picture (seen: the view, unseen: back from it)
+uniform mat4 seen, unseen; uniform vec4 wetE;
+// rain (rainA: x how hard, y the page's clock, z how fast the camera goes with the car, w the picture's width over
+// its height; foe: where on the picture the car is heading): three sheets of drops 1.6, 4.5 and 13 m away, each
+// hidden behind what is nearer; falling straight from a camera that stands, streaming out from the heading at speed
+float drops(vec2 q, float share, float len, float seed) {
+  vec2 id = floor(q), f = fract(q); float w = max(fwidth(q.x), 1e-4), r = fract(sin(dot(id, vec2(127.1, 311.7)) + seed) * 43758.5453);
+  float u = fract(f.y - fract(r * 71.3));
+  return step(r, share) * (1.0 - smoothstep(0.5, 1.5, abs(f.x - 0.2 - 0.6 * fract(r * 13.7)) / w)) * smoothstep(0.0, 0.08, u) * (1.0 - smoothstep(len * 0.5, len, u));
+}
+uniform vec4 rainA; uniform vec2 foe;
+float rainfall(vec2 at, float far) {
+  vec2 p = vec2(at.x * rainA.w, at.y), o = p - vec2(foe.x * rainA.w, foe.y); float t = rainA.y, sum = 0.0, rr = length(o);
+  float ang = atan(o.y, o.x) / 6.2831853 + 0.5;
+  for (int k = 0; k < 3; k++) {
+    float K = float(k), D = 1.6 * pow(2.8, K), S = 9.0 * pow(2.1, K), seen = smoothstep(D * 0.8, D * 1.25, far);
+    float fall = drops(vec2((p.x + 0.07 * p.y) * S, p.y * S * 0.16 + t * (6.0 - 1.5 * K)), 0.5, 0.7, K * 7.0);
+    float a2 = fract(ang + K * 0.13), stream = rainA.z > 0.0 ? drops(vec2(a2 * S * 9.0, log(max(rr, 1e-3)) * S * 0.45 - t * (26.0 - 6.0 * K)), 0.4, 0.9, K * 3.0 + 1.0) * smoothstep(0.06, 0.4, rr) : 0.0;
+    sum += mix(fall, stream, rainA.z) * seen * (0.55 - 0.13 * K);
+  }
+  return min(sum, 1.0);
+}
+vec4 mirrored(vec2 at, float z, float j) {
+  vec4 p = unseen * vec4(at, z * 2.0 - 1.0, 1.0); vec3 P = p.xyz / p.w, V = normalize(P - wetE.xyz), R = vec3(V.x, -V.y, V.z);
+  float t = 0.35 * (1.0 + j);
+  for (int i = 0; i < 18; i++) {
+    t *= 1.32; vec4 c = seen * vec4(P + R * t, 1.0); vec3 q = c.xyz / c.w;
+    if (c.w <= 0.0 || abs(q.x) > 1.0 || abs(q.y) > 1.0) break;
+    vec2 uv = (q.xy * 0.5 + 0.5) * part.xy; float d = texture(depth, uv).r * 2.0 - 1.0;
+    if (q.z > d) {                                  // the ray has gone behind something: it if near enough in front
+      vec4 s = unseen * vec4(q.xy, d, 1.0); float gap = distance(P + R * t, wetE.xyz) - distance(s.xyz / s.w, wetE.xyz);
+      if (gap > 0.6 * t + 1.0) break;
+      vec2 e = abs(q.xy); float keep = (1.0 - smoothstep(0.8, 1.0, max(e.x, e.y))) * (1.0 - float(i) / 18.0);
+      vec3 m = texture(scene, uv).rgb * 0.5 + (texture(scene, uv + vec2(0.0, pixel.y * 2.0)).rgb + texture(scene, uv - vec2(0.0, pixel.y * 2.0)).rgb) * 0.25;
+      return vec4(m, keep);
+    }
+  }
+  return vec4(0.0);
+}
 void main() {
   vec2 lim = part.xy - pixel * 0.5, uv = min((at * 0.5 + 0.5) * part.xy, lim); vec4 c = texture(scene, uv); vec3 s = c.rgb;
   if (rush > 0.0 && c.a > 0.02) {
@@ -735,6 +822,14 @@ void main() {
     vec3 a = texture(scene, uv + vec2(pixel.x, 0.0)).rgb + texture(scene, uv - vec2(pixel.x, 0.0)).rgb + texture(scene, uv + vec2(0.0, pixel.y)).rgb + texture(scene, uv - vec2(0.0, pixel.y)).rgb;
     s += clamp(s - a * 0.25, -0.06, 0.06) * 0.45;
   }
+  if (wetE.w > 0.5 && c.a > 0.5 && c.a < 0.995) {
+    vec4 m = mirrored(at, texture(depth, uv).r, fract(sin(dot(gl_FragCoord.xy, vec2(41.3, 289.1))) * 9631.7));
+    s = mix(s, m.rgb * 0.92, m.a * (1.0 - c.a) / 0.45);
+  }
+  if (rainA.x > 0.0) {
+    float z = texture(depth, uv).r; vec4 p = unseen * vec4(at, z * 2.0 - 1.0, 1.0);
+    s = mix(s, vec3(0.8, 0.82, 0.86), rainfall(at, z > 0.99999 ? 1e4 : distance(p.xyz / p.w, wetE.xyz)) * rainA.x * 0.3);
+  }
   s += texture(glow, uv).rgb * bloom;
   s *= 1.0 - 0.13 * dot(at, at) * 0.5;
   s += (texture(noise, gl_FragCoord.xy / 256.0 + grain).rgb - 0.5) * 0.018;
@@ -745,7 +840,7 @@ void main() {
 _SHADERS = {"thingV": _THING_VS, "thingF": _THING_FS, "castF": _CAST_FS, "groundV": _GROUND_VS,
             "groundF": _GROUND_FS, "fullV": _FULL_VS, "skyF": _SKY_FS, "envF": _ENV_FS,
             "backF": _BACK_FS, "underV": _UNDER_VS, "underF": _UNDER_FS, "glowF": _GLOW_FS,
-            "lastF": _LAST_FS}
+            "lastF": _LAST_FS, "sprayV": _SPRAY_VS, "sprayF": _SPRAY_FS}
 
 # ---- unpacking, and the renderer
 _GL_JS = r"""
@@ -885,6 +980,7 @@ _GL_JS = r"""
   // key: what casts the shadows (the sun, or after dark the floodlights, straight above), keyC its
   // colour; lamps: what the lamps of masts and street lights and the shop signs give (-1: switched off).
   var TK_GLOW = {white: 1, colour: 2, warm: 3};                  // a city's light in its windows (_ROOMS)
+  function tkClamp01(x) { x = +x; return x > 0 ? Math.min(1, x) : 0; }     // (also NaN and undefined: 0)
   function tkHour(setting) {
     var s = setting || {}, light = s.light === "night" ? 2 : s.light === "dusk" ? 1 : 0, around = s.around === "desert" ? 1 : s.around === "city" ? 2 : 0;
     var o = {light: light, around: around, tall: Math.max(0, Math.min(1, +s.tall || 0)), glow: TK_GLOW[s.glow] || 0, sun: TK_SUN, key: TK_SUN, keyC: [4.0, 3.68, 3.2], exposure: 1.12, haze: 0.0003, lamps: -1};
@@ -985,7 +1081,7 @@ _GL_JS = r"""
     if (document.readyState === "loading") await new Promise(function (go) { document.addEventListener("DOMContentLoaded", go); });
     var aniso = gl.getExtension("EXT_texture_filter_anisotropic"), together = gl.getExtension("KHR_parallel_shader_compile");
     var gone = false; canvas.addEventListener("webglcontextlost", function () { gone = true; });
-    var hour = tkHour(setting), SUN = hour.key;
+    var hour = tkHour(setting), SUN = hour.key, OVERCAST = tkClamp01(setting && setting.overcast);
 
     // ---- programs: started first, so the browser can build them while the rest loads
     // (WebGL2 promises only 16 units: the light map shares 14 with depth, which only the last step reads,
@@ -1013,7 +1109,7 @@ _GL_JS = r"""
     }
     var G = {thing: program("thingV", "thingF"), cut: program("thingV", "thingF", ["CUT"]), cast: program("thingV", "castF", ["CAST"]), castCut: program("thingV", "castF", ["CAST", "CUT"]),
       ground: program("groundV", "groundF"), castGround: program("groundV", "castF", ["CAST"]), sky: program("fullV", "skyF", ["DEEP 0.0"]), env: program("fullV", "envF", ["DEEP 0.0"]), back: program("fullV", "backF", ["DEEP 0.999999"]),
-      under: program("underV", "underF"), glow: program("fullV", "glowF", ["DEEP 0.0"]), last: program("fullV", "lastF", ["DEEP 0.0"])};
+      under: program("underV", "underF"), spray: program("sprayV", "sprayF"), glow: program("fullV", "glowF", ["DEEP 0.0"]), last: program("fullV", "lastF", ["DEEP 0.0"])};
 
     // ---- models and pictures
     var models = [await tkModel("car.tkm"), await tkModel("world.tkm")];
@@ -1240,6 +1336,9 @@ _GL_JS = r"""
     gl.bindVertexArray(underVao); gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-0.5, -0.5, -0.5, 0.5, 0.5, -0.5, 0.5, 0.5]), gl.STATIC_DRAW);
     gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0); gl.bindBuffer(gl.ARRAY_BUFFER, underCopies);
     [5, 6, 7].forEach(function (i) { gl.enableVertexAttribArray(i); gl.vertexAttribDivisor(i, 1); gl.vertexAttribPointer(i, 4, gl.FLOAT, false, 48, (i - 5) * 16); }); gl.bindVertexArray(null);
+    var sprayVao = gl.createVertexArray(), sprayCopies = gl.createBuffer();       // spray: the car's place, then km/h, followed, a seed
+    gl.bindVertexArray(sprayVao); gl.bindBuffer(gl.ARRAY_BUFFER, sprayCopies);
+    [5, 6, 7, 8].forEach(function (i) { gl.enableVertexAttribArray(i); gl.vertexAttribDivisor(i, 1); gl.vertexAttribPointer(i, 4, gl.FLOAT, false, 64, (i - 5) * 16); }); gl.bindVertexArray(null);
 
     // ---- numbers: the shape of each place comes from the model
     var decals = document.createElement("canvas"), pen = decals.getContext("2d"), places = {}, numbered = {}, count = 0, owns = 0;
@@ -1472,7 +1571,7 @@ _GL_JS = r"""
           if (m !== last) {
             last = m;
             if (m.two !== two) { two = m.two; if (two) gl.disable(gl.CULL_FACE); else gl.enable(gl.CULL_FACE); }
-            var lamp = lamps[m.name], glow = lamp === undefined ? m.pbr[3] : m.pbr[3] * lamp;
+            var lamp = lamps[m.name], glow = (lamp === undefined ? m.pbr[3] : m.pbr[3] * lamp) * (m.name === "rain_light" ? flash : 1);
             if (m.hour !== undefined) glow = m.hour < 0 ? -1 : glow * m.hour;            // lamps lit by the hour (-1: off, a dull lens)
             gl.uniform1i(U.kind, m.kind); gl.uniform1f(U.shifts, m.shift ? dash.lit : -1); gl.uniform4fv(U.base, m.base); gl.uniform4f(U.pbr, m.pbr[0], m.pbr[1], m.pbr[2], glow); gl.uniform4f(U.has, m.albedo ? 1 : 0, m.normals ? 1 : 0, m.orm ? 1 : 0, m.mask ? 1 : 0);
             gl.uniform2fv(U.repeat, m.repeat); if (m.cell) gl.uniform4fv(U.cell, m.cell);
@@ -1510,7 +1609,8 @@ _GL_JS = r"""
     var black = flat(0, 0, 0, 255);
 
     var lamps = {};                      // {material: share of its light}, from cam.lamps
-    var frame = new Float32Array(72), ubo = gl.createBuffer(); gl.bindBuffer(gl.UNIFORM_BUFFER, ubo); gl.bufferData(gl.UNIFORM_BUFFER, 288, gl.DYNAMIC_DRAW); gl.bindBufferBase(gl.UNIFORM_BUFFER, 0, ubo);
+    var flash = 1;                       // the red rain light: steady when dry, flashing (4 a second) in the rain
+    var frame = new Float32Array(76), ubo = gl.createBuffer(); gl.bindBuffer(gl.UNIFORM_BUFFER, ubo); gl.bufferData(gl.UNIFORM_BUFFER, 304, gl.DYNAMIC_DRAW); gl.bindBufferBase(gl.UNIFORM_BUFFER, 0, ubo);
     gl.enable(gl.CULL_FACE); gl.depthFunc(gl.LEQUAL);
     var radius = [things.wheel_front, things.wheel_rear].map(function (w) { return w.mesh.lods[0].max[1]; });
 
@@ -1602,7 +1702,14 @@ _GL_JS = r"""
       SHADOWS.forEach(function (s) { bind(s.unit, gl.TEXTURE_2D, s.t); });
 
       // what every shader knows
-      frame.set(view, 0); frame.set(shade[0], 16); frame.set(q[1] ? shade[1] : NOWHERE, 32); frame.set([eye[0], eye[1], eye[2], 1, SUN[0], SUN[1], SUN[2], 0, hour.keyC[0], hour.keyC[1], hour.keyC[2], q[4] ? 0 : 1, hour.haze, hour.exposure, cam.near < 0.1 ? 0 : 6.5, clock(cam)], 48); frame.set(LAMP, 64); frame.set(ROOF, 68);
+      // the rain (cam.rain, cam.wet, 0 to 1, eased by the page) and the grey sky (the setting's overcast, or the rain's):
+      // the sun weaker, the picture a little brighter to make up for it, the air thicker; all as before when dry
+      var wetR = tkClamp01(cam.rain), wetW = tkClamp01(cam.wet), wetG = Math.max(OVERCAST, Math.min(1, wetR * 1.6)), keyC = hour.keyC, exposure = hour.exposure, haze = hour.haze;
+      if (wetG > 0) { keyC = keyC.map(function (k) { return k * (1 - 0.82 * wetG); }); exposure *= 1 + 0.32 * wetG; }
+      if (wetR > 0) haze += 0.0032 * wetR;
+      flash = wetR > 0 ? 1 + wetR * ((clock(cam) * 4) % 1 < 0.5 ? 0.6 : -0.85) : 1;
+      frame.set(view, 0); frame.set(shade[0], 16); frame.set(q[1] ? shade[1] : NOWHERE, 32); frame.set([eye[0], eye[1], eye[2], 1, SUN[0], SUN[1], SUN[2], 0, keyC[0], keyC[1], keyC[2], q[4] ? 0 : 1, haze, exposure, cam.near < 0.1 ? 0 : 6.5, clock(cam)], 48); frame.set(LAMP, 64); frame.set(ROOF, 68);
+      frame.set([wetR, wetW, wetG, 0], 72);
       gl.bindBuffer(gl.UNIFORM_BUFFER, ubo); gl.bufferSubData(gl.UNIFORM_BUFFER, 0, frame);
       bind(UNITS.env, gl.TEXTURE_CUBE_MAP, env); bind(UNITS.irr, gl.TEXTURE_CUBE_MAP, irr); bind(UNITS.lightMap, gl.TEXTURE_2D, lightMap); bind(UNITS.roofMap, gl.TEXTURE_2D, roofMap);
 
@@ -1622,6 +1729,15 @@ _GL_JS = r"""
       // leaves and fences: their edges are spread over the dots' samples
       gl.enable(gl.SAMPLE_ALPHA_TO_COVERAGE); gl.colorMask(true, true, true, false); things3d(G.cut, 1); gl.colorMask(true, true, true, true); gl.disable(gl.SAMPLE_ALPHA_TO_COVERAGE);
       gl.enable(gl.BLEND); gl.depthMask(false); gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(-1, -2); things3d(G.thing, 2); gl.disable(gl.POLYGON_OFFSET_FILL); things3d(G.thing, 3); things3d(G.cut, 4); gl.depthMask(true); gl.disable(gl.BLEND);
+      if (wetW > 0 && list.length) {                 // spray, over all the rest (its alpha leaves the scene's alone)
+        var sprayRows = new Float32Array(list.length * 16), rl = Math.hypot(view[0], view[4], view[8]) || 1, ul = Math.hypot(view[1], view[5], view[9]) || 1;
+        list.forEach(function (o, i) { for (var r = 0; r < 3; r++) for (var c = 0; c < 4; c++) sprayRows[i * 16 + r * 4 + c] = o.M0[c * 4 + r]; sprayRows[i * 16 + 12] = o.c.kmh || 0; sprayRows[i * 16 + 13] = o.c === focus ? 1 : 0; sprayRows[i * 16 + 14] = i * 3.17; });
+        gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE); gl.depthMask(false);
+        gl.useProgram(G.spray.p); gl.uniform3f(G.spray.U.right, view[0] / rl, view[4] / rl, view[8] / rl); gl.uniform3f(G.spray.U.up, view[1] / ul, view[5] / ul, view[9] / ul);
+        gl.uniform3fv(G.spray.U.tone, hour.light ? [0.3, 0.31, 0.33] : [0.78, 0.8, 0.83]);
+        gl.bindBuffer(gl.ARRAY_BUFFER, sprayCopies); gl.bufferData(gl.ARRAY_BUFFER, sprayRows, gl.DYNAMIC_DRAW); gl.bindVertexArray(sprayVao); gl.drawArraysInstanced(gl.TRIANGLES, 0, 42, list.length);
+        gl.depthMask(true); gl.disable(gl.BLEND);
+      }
 
       // to one sample a dot, then the glow, then the canvas
       gl.bindFramebuffer(gl.READ_FRAMEBUFFER, T.ms); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, T.one);
@@ -1635,6 +1751,11 @@ _GL_JS = r"""
       gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(box[0], box[1], box[2], box[3]); gl.useProgram(G.last.p);
       bind(UNITS.scene, gl.TEXTURE_2D, T.scene); bind(UNITS.depth, gl.TEXTURE_2D, T.depth); bind(UNITS.glow, gl.TEXTURE_2D, q[3] ? T.glow[0].t : black);
       gl.uniformMatrix4fv(G.last.U.then, false, new Float32Array(then)); gl.uniform4f(G.last.U.part, pw, 1, 0, 0); gl.uniform2f(G.last.U.pixel, 1 / T.w, 1 / T.h); gl.uniform1f(G.last.U.rush, go); gl.uniform1f(G.last.U.bloom, hour.light ? 0.7 : 0.35); gl.uniform1f(G.last.U.grain, (focus ? Math.abs(focus.x * 7.13 + focus.z * 3.7) : 0) % 1);
+      gl.uniformMatrix4fv(G.last.U.seen, false, new Float32Array(view)); gl.uniformMatrix4fv(G.last.U.unseen, false, new Float32Array(undo)); gl.uniform4f(G.last.U.wetE, eye[0], eye[1], eye[2], wetW > 0 ? 1 : 0);
+      var ahead = focus ? [eye[0] + focus.hx * 1000, eye[1], eye[2] + focus.hz * 1000] : eye, cw = view[3] * ahead[0] + view[7] * ahead[1] + view[11] * ahead[2] + view[15];
+      var streams = !cam.still && focus && cw > 1 ? Math.min(1, focus.kmh / 230) : 0;
+      gl.uniform4f(G.last.U.rainA, wetR, clock(cam) % 600, streams, aspect);
+      gl.uniform2f(G.last.U.foe, streams ? (view[0] * ahead[0] + view[4] * ahead[1] + view[8] * ahead[2] + view[12]) / cw : 0, streams ? (view[1] * ahead[0] + view[5] * ahead[1] + view[9] * ahead[2] + view[13]) / cw : 0);
       whole();
       return view;
     }
