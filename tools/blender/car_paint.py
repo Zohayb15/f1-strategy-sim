@@ -437,8 +437,9 @@ def shrink(picture, k):
 FONT = os.path.join("datafiles", "fonts", "Inter.woff2")
 
 
-def tyre_marks(font, width=2048, height=128, words=("GRAND PRIX", "SLICK 18")):
-    """Half the side wall's ring: two arcs and two invented words, white on rubber."""
+def tyre_marks(font, width=2048, height=128, words=("GRAND PRIX", "RACING 18")):
+    """Half the side wall's ring: two arcs and two invented words, white on rubber (true of every compound,
+    slick, intermediate or wet: the colour says which)."""
     k = 4
     W, H = width * k, height * k
     big, signs = np.zeros((H, W)), []
