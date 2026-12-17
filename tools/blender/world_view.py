@@ -765,6 +765,18 @@ def scene_palms(m, cars):
     look((30, 5, 0), (0, 6.5, 0), 0.8)
 
 
+def scene_palmclose(m, cars):
+    """Palms by the road from a car's camera, 10 m away."""
+    ground("sand", -300, -300, 300, 300, -0.02)
+    ground("asphalt", 4.0, -300, 16, 300, 0)
+    m.place("palm_a", (1.5, 0, 0), 10)
+    m.place("palm_b", (1.0, 0, 9), 80)
+    m.place("palm_c", (2.0, 0, -7), 140)
+    m.place("palm_b", (1.2, 0, 22), 200)
+    m.place("palm_a", (1.5, 0, 34), 260)
+    look((11, 1.5, -12), (0, 5.0, 6), 1.0)
+
+
 def scene_lods(m, cars):
     """Each building in its three levels, side by side."""
     city_ground()
@@ -778,7 +790,7 @@ def scene_lods(m, cars):
 
 
 SCENES = {"street": scene_street, "shops": scene_shops, "streetup": scene_streetup, "skyline": scene_skyline, "towers": scene_towers, "desert": scene_desert,
-          "palms": scene_palms, "lods": scene_lods,
+          "palms": scene_palms, "palmclose": scene_palmclose, "lods": scene_lods,
           "crew": scene_crew, "crewback": scene_crewback, "crewfar": scene_crewfar, "pitlane": scene_pitlane, "pitstop": scene_pitstop, "pithigh": scene_pithigh, "garagefront": scene_garage,
           "pitprops": scene_pitprops, "straight": scene_straight, "corner": scene_corner, "trees": scene_trees, "treeclose": scene_treeclose,
           "dressing": scene_dressing, "stand": scene_stand}

@@ -494,11 +494,11 @@ def tower(p):
         k = pod(lod)
         if lod < 2:                                                      # a canopy over the way in
             L = p["podium"]["L"]
-            k.box("prop", (-0.3, 4.4, -L * 0.22), (3.6, 4.75, L * 0.22), R["metal"], (0.62, 0.63, 0.65))
-            k.box("neon", (3.55, 4.45, -L * 0.22 + 0.1), (3.62, 4.7, L * 0.22 - 0.1), PALM["white"], (1.0, 0.95, 0.85), skip="xyYzZ")
+            k.box("prop", (-0.3, 4.4, -L * 0.22), (1.7, 4.75, L * 0.22), R["metal"], (0.62, 0.63, 0.65))
+            k.box("neon", (1.65, 4.45, -L * 0.22 + 0.1), (1.72, 4.7, L * 0.22 - 0.1), PALM["white"], (1.0, 0.95, 0.85), skip="xyYzZ")
             if lod == 0:
                 for z in (-L * 0.2, L * 0.2):
-                    k.rod("prop", (3.3, 4.4, z), (3.3, 0.0, z), 0.09, 8, R["metal"], (0.55, 0.56, 0.58))
+                    k.rod("prop", (1.45, 4.4, z), (1.45, 0.0, z), 0.09, 8, R["metal"], (0.55, 0.56, 0.58))
         rng = np.random.default_rng(p["seed"])
         y0 = p["podium"]["g"] + p["podium"]["floors"] * spec(p["podium"]["style"])[1]
         tint = p.get("tint", WHITE)
