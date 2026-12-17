@@ -1,11 +1,28 @@
-"""The 3D view's quality ladder (f1sim.web_gl tkPace), run with node."""
+"""The 3D view's quality ladder (f1sim.web_gl tkPace) and its light by the hour, run with node."""
 
 import json
 import shutil
 import unittest
 
 from f1sim.web_gl import GL_JS
+from f1sim.web_track import _TRACK_JS as _TRACK
+from f1sim.web_world import WORLD_JS
 from tests.test_web_traffic import run_node
+
+# The hour's light (tkHour) and the light map after dark (tkLightMap), on a made-up circuit: an oval
+# about 1.3 km round with a pit lane beside part of it.
+_LIGHT = "var TK_HALF = 6.5;\n" + _TRACK[_TRACK.index("  function tkUnit("):].split("\n")[0] + "\n" + WORLD_JS + GL_JS[GL_JS.index("  var TK_SUN"):GL_JS.index("  // Makes the renderer")] + r"""
+var n = 1200, line = {n: n, x: [], y: [], z: [], s: []}, lane = {n: 150, x: [], y: [], z: [], s: []}, i;
+for (i = 0; i < n; i++) { var t = i / n * 2 * Math.PI; line.x.push(250 * Math.cos(t)); line.z.push(140 * Math.sin(t)); line.y.push(3); line.s.push(i); }
+for (i = 0; i < 150; i++) { lane.x.push(line.x[i] + 18); lane.z.push(line.z[i]); lane.y.push(3); lane.s.push(i); }
+var m = tkLightMap(line, [lane], null), withMasts = tkLightMap(line, [lane], [[250, 0]]);
+function at(map, x, z) { var a = Math.floor((x - map.at[0]) / map.span * map.size), b = Math.floor((z - map.at[1]) / map.span * map.size); return map.data[(b * map.size + a) * 2]; }
+console.log(JSON.stringify({
+  hours: [undefined, {}, {light: "day", around: "desert"}, {light: "dusk", around: "desert"}, {light: "night", around: "city", tall: 3}].map(tkHour),
+  size: m.size, road: at(m, -250, 0), lane: at(m, 268, 5), off20: at(m, -278, 0), off60: at(m, -318, 0), inside: at(m, 0, 0),
+  height: m.data[1], mast: at(withMasts, 250, 0), noMast: at(m, 250, 0),
+}));
+"""
 
 _PACE = GL_JS[GL_JS.index("  function tkPaceStart("):GL_JS.index("  function tkPause(")]
 
@@ -63,6 +80,42 @@ class Pace(unittest.TestCase):
 
     def test_bad_stored_values_are_safe(self):
         self.assertEqual(self.o["bad"], [2, 0, 0, 6, 0, 0, 0, 0, 1])
+
+
+@unittest.skipUnless(shutil.which("node"), "node is not installed")
+class Hour(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.o = json.loads(run_node(_LIGHT))
+
+    def test_country_by_day_is_as_before(self):
+        for h in self.o["hours"][:2]:
+            self.assertEqual([h["light"], h["around"], h["lamps"], h["exposure"], h["haze"]], [0, 0, -1, 1.12, 0.0003])
+            self.assertEqual(h["keyC"], [4.0, 3.68, 3.2])
+            self.assertEqual(h["key"], h["sun"])
+
+    def test_after_dark_the_lamps_light_from_above(self):
+        desert, dusk, night = self.o["hours"][2:]
+        self.assertEqual([desert["around"], desert["light"], desert["lamps"]], [1, 0, -1])
+        self.assertGreater(desert["haze"], 0.0003)           # desert air
+        for h in (dusk, night):
+            self.assertGreater(h["key"][1], 0.99)            # straight above: soft shadows under the cars
+            self.assertLess(h["sun"][1], 0)                  # the sun has set
+            self.assertGreater(h["lamps"], 0)
+        self.assertGreater(dusk["sun"][1], -0.1)             # only just
+        self.assertEqual([night["around"], night["tall"]], [2, 1])
+
+    def test_the_road_is_lit_and_the_rest_falls_off_into_the_dark(self):
+        o = self.o
+        self.assertLessEqual(o["size"], 512)                 # cheap to work out and to hold
+        self.assertGreater(o["road"], 0.75)
+        self.assertGreater(o["lane"], 0.75)
+        self.assertGreater(o["road"], o["off20"])
+        self.assertGreater(o["off20"], o["off60"])
+        self.assertLess(o["off60"], 0.1)
+        self.assertLess(o["inside"], 0.05)                   # the middle of the oval, 140 m from any road
+        self.assertEqual(o["height"], 3)
+        self.assertGreater(o["mast"], o["noMast"])
 
 
 if __name__ == "__main__":
