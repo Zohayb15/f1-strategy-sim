@@ -191,14 +191,16 @@ void main() {
   else if (kind == 8) b *= mix(vec3(1.0), A3.rgb, has.x > 0.5 ? texture(albedo, uv).a : 1.0);     // the picture's alpha: where the compound's colour goes
   vec3 shine = vec3(0.0);
   if (kind == 9) {                                  // a building: tinted walls, and windows whose glass mirrors the sky
-    b = mix(b * tint, vec3(0.16, 0.2, 0.25), pane); metal = mix(metal, 0.85, pane); rough = mix(rough, 0.07, pane);
+    // (the picture's alpha is 1 / 255 on walls, 1 on glass; the glass keeps the picture's own colour)
+    b = mix(b * tint, b, pane); metal = mix(metal, 0.5, pane); rough = mix(rough, 0.1, pane); coat = max(coat, 0.7 * pane);
     if (lamp.w > 0.5) {
       // after dark a share of the windows is lit, chosen by window and building; warm and cool; where
       // windows are finer than a few dots, only their average (no shimmer)
-      vec2 w = uv * cell.xy; float share = 0.18 + 0.4 * dice(vec2(7.0), B), r = dice(w, B), hue = dice(w + 0.5, B + 3.0);
-      vec3 room = mix(vec3(1.0, 0.62, 0.3), vec3(0.62, 0.78, 1.0), step(0.65, hue)) * (0.5 + 0.7 * dice(w + 0.25, B + 9.0));
+      // window numbers start again on each wall, so the wall's facing is part of the choice
+      vec2 w = uv * cell.xy, k = B + floor(normalize(N).xz * 4.0 + 0.5) * 61.0; float share = 0.18 + 0.4 * dice(vec2(7.0), B), r = dice(w, k), hue = dice(w + 0.5, k + 3.0);
+      vec3 room = mix(vec3(1.0, 0.62, 0.3), vec3(0.62, 0.78, 1.0), step(0.65, hue)) * (0.5 + 0.7 * dice(w + 0.25, k + 9.0));
       float even = smoothstep(0.15, 0.5, length(fwidth(w)));
-      shine = mix(room * step(r, share), vec3(0.85, 0.72, 0.56) * share * 0.85, even) * pane * 0.9;
+      shine = mix(room * step(r, share), vec3(0.85, 0.72, 0.56) * share * 0.6, even) * pane * 0.9;
     }
   }
   if (kind == 1 || kind == 2) {
