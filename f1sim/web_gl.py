@@ -158,7 +158,8 @@ _THING_FS = _LIGHT + _ROOMS + """
 in vec3 W, N, Q; in vec4 T, C; in vec2 uv; flat in vec4 A0, A1, A2, A3; flat in vec2 B;
 uniform int kind; uniform vec4 base, pbr, has, cell; uniform float still, shifts, thin, slab, town;   // pbr: metal, rough, coat, glow; has: albedo, normal, orm, mask; town: the glow (_ROOMS)
 // cell for a facade: windows across and up, 1 for a wash (coloured light on its walls after dark); for a light: w 2 for
-// a band, in the building's accent colour, 3 for the sphere's skin. slab: the height of a resort's roof (its anchor top)
+// a band, in the building's accent colour, 3 for the sphere's skin. A facade's w: 1 for a skin of LEDs.
+// A cut-out's yzw: the colour it is floodlit in after dark, or y -1 to glow in the accent colour. slab: the height of a resort's roof (its anchor top)
 uniform sampler2D albedo, normals, orm, mask, decals;
 out vec4 color;
 // kinds: 0 solid, 1 paint, 2 carbon, 3 rubber, 4 glass, 5 cut-out, 6 light, 7 decal, 8 tyre compound, 9 facade
@@ -240,11 +241,21 @@ void main() {
       vec3 one = room(hue, town) * (0.5 + 0.7 * dice(w + 0.25, k + 9.0));
       float even = smoothstep(0.15, 0.5, length(fwidth(w)));
       shine = mix(one * step(r, share), rooms(town) * share * 0.6, even) * pane * 0.9;
+      if (cell.w > 0.5) {                           // LEDs over the whole skin (cell.w 1): flames rising up it, the page's clock moving them
+        float h = clamp(Q.y / max(slab, 1.0), 0.0, 1.0), a = atan(Q.z, Q.x) / 6.2832;
+        float f1 = texture(noise, vec2(a * 4.0, h * 0.9 - air.w * 0.07)).r, f2 = texture(noise, vec2(a * 9.0 + 0.3, h * 2.0 - air.w * 0.16)).g;
+        float fire = smoothstep(0.5, 0.95, (f1 * 0.7 + f2 * 0.5) * 1.2 - h * 0.5 + 0.1);
+        shine = mix(vec3(0.8, 0.1, 0.01), vec3(1.0, 0.6, 0.12), fire * fire) * (0.12 + 1.2 * fire);
+      }
       // a resort's slab: its walls washed in the building's second colour, strongest at its foot (the podium's
       // roof, 14 m up) and under its top
       if (cell.z > 0.5) shine += wall * A1.rgb * (1.0 - pane) * (0.3 + 2.4 * max(exp(-max(Q.y - 14.0, 0.0) / 16.0), exp(-max(slab - Q.y, 0.0) / 12.0)));
     }
   }
+  // after dark: an iron lattice floodlit in its colour (cell.yzw), stronger low down; a grid shell (cell.y -1)
+  // glowing in the building's accent colour
+  if (kind == 5 && lamp.w > 0.5 && cell.y != 0.0)
+    shine += cell.y < 0.0 ? A2.rgb * (0.35 + 0.5 * dot(b, vec3(0.3, 0.6, 0.1))) : max(b, vec3(0.2)) * cell.yzw * (0.6 + 1.4 * exp(-Q.y / 50.0));
   if (kind == 1 || kind == 2) {
     // a car's front wing, low at the nose, is dull bare carbon: painted, or shining with the road, it reads as a gap
     float low = (1.0 - still) * (1.0 - smoothstep(0.17, 0.21, Q.y)) * smoothstep(2.45, 2.6, Q.z);
@@ -957,7 +968,7 @@ _GL_JS = r"""
       var c = (m.color || PLAIN[m.kind] || [1, 1, 1]).map(function (v) { return Math.pow(v, 2.2); }), place = TK_PLACES.indexOf(name.replace("decal:", ""));
       return {name: name, kind: KINDS[m.kind] || 0, base: [c[0], c[1], c[2], 0.45], pbr: [m.metal === undefined ? m.kind === "paint" ? 0.25 : m.orm ? 1 : 0 : m.metal, m.rough === undefined && m.orm ? 1 : m.rough === undefined ? ROUGH[m.kind] || 0.7 : m.rough, m.coat === undefined ? COAT[m.kind] || 0 : m.coat, m.glow === undefined ? m.kind === "light" ? 1 : 0 : m.glow],
         albedo: await picture(m.albedo, true), normals: await picture(m.normal), orm: await picture(m.orm), mask: await picture(m.mask), two: !!m.doubleSided || m.kind === "cutout",
-        repeat: m.repeat || [1, 1], cell: m.kind === "cutout" ? [m.blend ? 1 : 0, 0, 0, 0] : m.kind === "facade" ? [(m.cells || [1, 1])[0], (m.cells || [1, 1])[1], m.wash ? 1 : 0, 0] : m.kind === "light" ? [0, 0, 0, m.sphere ? 3 : name === "band" ? 2 : 0] : place < 0 ? null : [place % 2 / 2, Math.floor(place / 2) / 5, 0.5, 0.2],
+        repeat: m.repeat || [1, 1], cell: m.kind === "cutout" ? [m.blend ? 1 : 0].concat(m.floodlit || (m.glows ? [-1, 0, 0] : [0, 0, 0])) : m.kind === "facade" ? [(m.cells || [1, 1])[0], (m.cells || [1, 1])[1], m.wash ? 1 : 0, m.led ? 1 : 0] : m.kind === "light" ? [0, 0, 0, m.sphere ? 3 : name === "band" ? 2 : 0] : place < 0 ? null : [place % 2 / 2, Math.floor(place / 2) / 5, 0.5, 0.2],
         blend: !!m.blend, hidden: m.kind === "decal" && place < 0, hour: name === "neon" || name === "band" || m.sphere ? hour.lamps : undefined};
     }
     // a mesh ready to draw: for each level of detail its own buffers, with room for copies (64 bytes
@@ -1011,7 +1022,8 @@ _GL_JS = r"""
     }
     if (!things.body || !things.wheel_front || !things.wheel_rear || gone) return null;
     ["pitgantry", "pitlight"].forEach(function (name) { if (things[name]) things[name].lods.forEach(function (l) { l.thin = true; }); });
-    for (name in things) if (things[name].anchors.top) things[name].lods.forEach(function (l) { l.slab = things[name].anchors.top[1]; });
+    // slab: a resort's roof (its anchor top), or else the mesh's top (how high a skin of LEDs goes)
+    for (name in things) if (things[name].mesh) things[name].lods.forEach(function (l) { l.slab = things[name].anchors.top ? things[name].anchors.top[1] : things[name].mesh.lods[0].max[1]; });
     // plain blocks made here, for the paddock: [x0, y0, z0, x1, y1, z1, grey] each (+x towards the lane)
     var blockLook = {block: await material("block", {kind: "solid", rough: 0.55})};
     function blocks(name, list) {
