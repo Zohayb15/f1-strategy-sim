@@ -412,6 +412,23 @@ def house(p):
                         if sill > 0.7 and rng.random() < p["ac"] * 0.4:
                             side = rng.random() < 0.5
                             aircon(k, -(i + 0.5) * cw, g + f * ch + sill - 0.45, z1 if side else z0, -90 if side else 90)
+        # real sills and hoods on the lowest floors, where a car's camera sees them
+        if lod == 0 and style in ("old", "stone"):
+            bal = p.get("balconies", {})
+            m = 0.12 if style == "old" else 0.2
+            for f in range(min(3, n)):
+                y = g + f * ch
+                j = floor_row(style, f)
+                ww, wh, sill = rows[j]
+                head = y + sill + wh
+                for i in range(round(L / cw)):
+                    z = z1 - (i + 0.5) * cw
+                    if not (bal.get(f) or bal.get("all")):
+                        k.box("prop", (0.0, y + sill - 0.07, z - ww / 2 - m - 0.06), (0.13, y + sill + 0.01, z + ww / 2 + m + 0.06), R["plain"],
+                              (0.94, 0.93, 0.9), skip="x")
+                    if style == "stone" or j == len(rows) - 1:
+                        a, b = (head + m + 0.02, head + m + 0.13) if style == "old" else (head + m + 0.07, head + m + 0.2)
+                        k.box("prop", (0.0, a, z - ww / 2 - m - 0.12), (0.17, b, z + ww / 2 + m + 0.12), R["plain"], (0.95, 0.94, 0.91), skip="x")
         # the top
         t = p.get("top", "parapet")
         if t == "cornice" and lod < 2:
@@ -475,6 +492,13 @@ def tower(p):
 
     def build(lod):
         k = pod(lod)
+        if lod < 2:                                                      # a canopy over the way in
+            L = p["podium"]["L"]
+            k.box("prop", (-0.3, 4.4, -L * 0.22), (3.6, 4.75, L * 0.22), R["metal"], (0.62, 0.63, 0.65))
+            k.box("neon", (3.55, 4.45, -L * 0.22 + 0.1), (3.62, 4.7, L * 0.22 - 0.1), PALM["white"], (1.0, 0.95, 0.85), skip="xyYzZ")
+            if lod == 0:
+                for z in (-L * 0.2, L * 0.2):
+                    k.rod("prop", (3.3, 4.4, z), (3.3, 0.0, z), 0.09, 8, R["metal"], (0.55, 0.56, 0.58))
         rng = np.random.default_rng(p["seed"])
         y0 = p["podium"]["g"] + p["podium"]["floors"] * spec(p["podium"]["style"])[1]
         tint = p.get("tint", WHITE)
