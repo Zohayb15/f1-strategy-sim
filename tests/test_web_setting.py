@@ -13,10 +13,12 @@ class Settings(unittest.TestCase):
                 self.assertEqual(set(s), set(COUNTRY))
                 self.assertIn(s["around"], ("country", "desert", "city"))
                 self.assertIn(s["light"], ("day", "dusk", "night"))
-                self.assertIn(s["style"], ("old", "modern", "glass"))
+                self.assertIn(s["style"], ("old", "modern", "glass", "low"))
                 for share in ("walls", "tall", "palms"):
                     self.assertTrue(0 <= s[share] <= 1)
                 self.assertTrue(0 <= s["open"] <= 60)
+                self.assertIn(s["sea"], (True, False))
+                self.assertTrue(0 <= s["skyline"] <= 40 and s["skyline"] == int(s["skyline"]))
 
     def test_a_circuit_not_in_the_table_is_country_by_day(self):
         self.assertEqual(setting_for("Nowhere"), COUNTRY)

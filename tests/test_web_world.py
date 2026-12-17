@@ -116,6 +116,10 @@ function run(line, lanes, plan, setting) {
   });
   out.hidden = hidden;
   // floodlight masts: their gaps along the lap
+  var sea = tkSea(line, lanes, setting), wet = 0;
+  out.inSea = sea ? things.filter(function (o) { return sea(o.x, o.z) > 0; }).length : 0;
+  for (var c = 0; c < G.verts.length; c += TK_CORNER) if (G.verts[c + 11] > 0.5) wet++;
+  out.sea = wet / (G.verts.length / TK_CORNER);
   out.masts = things.filter(function (o) { return o.mesh === "floodmast"; }).map(function (o) { return line.s[tkNearest(line.x, line.z)(o.x, o.z).i]; }).sort(function (a, b) { return a - b; });
   return out;
 }
@@ -189,7 +193,7 @@ class Made(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.city = {**setting_for("Monte Carlo"), "light": "night"}
-        cls.got = circle([cls.city, setting_for("Sakhir"), setting_for("Miami")])
+        cls.got = circle([cls.city, setting_for("Sakhir"), setting_for("Miami"), setting_for("Jeddah")])
         race = circle_race()
         track = json.dumps(build_track(race, FakeClient(race)))
         cls.hill = json.loads(run_node(_js(_HILL.replace("__TRACK__", track).replace("__CITY__", json.dumps(setting_for("Monte Carlo"))))))
@@ -216,6 +220,14 @@ class Made(unittest.TestCase):
             with self.subTest(case=case):
                 self.check_streets(self.hill[case])
         self.assertGreater(self.hill["hill"]["count"].get("slab", 0), 0)     # bases under some
+
+    def test_a_low_town_by_the_sea(self):
+        o = self.got["circle3"]
+        self.check_streets(o)
+        self.assertGreater(o["sea"], 0.1)                  # a plain of sea on one side,
+        self.assertEqual(o["inSea"], 0)                    # with nothing on it
+        low = sum(o["count"].get(m, 0) for m in ("low_a", "low_b"))
+        self.assertGreater(low, 0.6 * o["buildings"])
 
     def test_desert(self):
         o = self.got["circle1"]
@@ -310,7 +322,7 @@ class Sizes(unittest.TestCase):
         names = set(_table("TK_BUILDINGS"))
         for kind in ("old", "flat", "glass", "low"):
             self.assertTrue(any(n.startswith(kind + "_") for n in names), kind)
-        self.assertTrue(all(setting_for(c)["style"] in ("old", "modern", "glass") for c in SETTINGS))
+        self.assertTrue(all(setting_for(c)["style"] in ("old", "modern", "glass", "low") for c in SETTINGS))
 
 
 if __name__ == "__main__":
