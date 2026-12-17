@@ -54,7 +54,7 @@ function closest(l, near) {
   };
 }
 function rect(o, size) {               // the corners of a footprint: front at x = 0, depth size[1] behind it, size[0] long
-  var c = Math.cos(o.heading), s = Math.sin(o.heading), ax = [c, -s], az = [s, c], back = size[1], ahead = size[2] || 0;
+  var c = Math.cos(o.heading), s = Math.sin(o.heading), ax = [c, -s], az = [s, c], back = size[1] * (Array.isArray(o.scale) ? o.scale[0] : 1), ahead = size[2] || 0;
   return [[ahead, -size[0] / 2], [ahead, size[0] / 2], [-back, size[0] / 2], [-back, -size[0] / 2]].map(function (p) { return [o.x + ax[0] * p[0] + az[0] * p[1], o.z + ax[1] * p[0] + az[1] * p[1]]; });
 }
 function inside(r, x, z) {

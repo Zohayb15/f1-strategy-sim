@@ -17,7 +17,8 @@ and drawn by ``f1sim.web_gl``. A circuit that is not in the table is open countr
 - town: how built up the desert is, 0 (a few low buildings) to 1 (a modern town all round)
 - skyline: how many towers stand far off, together, as a town's centre
 - resorts: true for the Strip's resort hotels along the longest straight
-- stone: the old town's stone, "honey" (limestone) or "" (pale pastels)
+- stone: the old town's stone, "honey" (pale cream limestone) or "" (pale pastels)
+- terrace: true where the streets are cut into a hill and buildings stand at the foot of its steep slopes
 - marks: the landmarks (MARKS below)
 - glow: the light of windows and the far skyline after dark: "white" (cool office light), "colour" (neon and
   LED), "warm" (sodium and lamplight), or "" (the plain default)
@@ -27,7 +28,7 @@ from __future__ import annotations
 
 import copy
 
-COUNTRY = {"around": "country", "light": "day", "walls": 0, "tall": 0, "style": "modern", "palms": 0, "raintrees": 0, "open": 0, "town": 0, "sea": False, "skyline": 0, "resorts": False, "stone": "", "glow": "", "marks": []}
+COUNTRY = {"around": "country", "light": "day", "walls": 0, "tall": 0, "style": "modern", "palms": 0, "raintrees": 0, "open": 0, "town": 0, "sea": False, "skyline": 0, "resorts": False, "stone": "", "glow": "", "terrace": False, "marks": []}
 
 # by OpenF1's circuit_short_name, which stays the same when the location's name changes
 SETTINGS = {
@@ -39,7 +40,8 @@ SETTINGS = {
     # the corniche: low and open, the Red Sea on one side, the towers of the city far off
     "Jeddah": {"around": "city", "light": "night", "walls": 1, "tall": 0.1, "style": "low", "palms": 1, "open": 18,
                "sea": True, "skyline": 8, "glow": "warm"},
-    "Monte Carlo": {"around": "city", "light": "day", "walls": 1, "tall": 0.45, "style": "old", "palms": 0.5},
+    # its streets cut into the hill: buildings stand at the foot of a steep slope, their backs dug into it
+    "Monte Carlo": {"around": "city", "light": "day", "walls": 1, "tall": 0.45, "style": "old", "palms": 0.5, "terrace": True},
     "Baku": {"around": "city", "light": "day", "walls": 1, "tall": 0.35, "style": "old", "palms": 0.1, "open": 3, "stone": "honey"},
     "Singapore": {"around": "city", "light": "night", "walls": 1, "tall": 1, "style": "glass", "palms": 0.7, "raintrees": 0.85,
                   "open": 8, "glow": "white"},

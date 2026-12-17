@@ -1044,10 +1044,49 @@ WORLD_JS = r"""
         s += gap + 4 * rnd();
       }
     }
+    // Where the street is cut into a hill (setting.terrace) and the land rises hard just behind the wall: a row of
+    // old buildings at the foot of the slope, their fronts on the pavement, their backs dug into it, tall
+    // enough to hide the bare face, and only as deep as the foot leaves room for
+    function terraces() {
+      var KINDS = ["old_b", "old_a", "old_c", "old_b"];
+      // (as short(), but a camera's line of sight only counts where it passes: one standing on the pavement in
+      // front looks over the building's foot to the road, away from it)
+      function fits(f) {
+        var nu = Math.max(1, Math.ceil(f.hx / 3)), nv = Math.max(1, Math.ceil(f.hz / 3));
+        for (var u = -nu; u <= nu; u++) for (var v = -nv; v <= nv; v++) {
+          var x = f.cx + f.ax[0] * f.hx * u / nu + f.az[0] * f.hz * v / nv, z = f.cz + f.ax[1] * f.hx * u / nu + f.az[1] * f.hz * v / nv, q = ground.near(x, z);
+          if (inSight(x, z, 1.5) || ground.lane(x, z).d < 9 || (plan && plan.covers(x, z, 2)) || (wet && wet(x, z) > 0)) return false;
+          if (q.d < ground.edge[q.side > 0 ? 1 : 0][q.i] + 0.6) return false;
+        }
+        return true;
+      }
+      for (var k = 0; k < 2; k++) {
+        var sg = k ? 1 : -1;
+        for (var s = 0; s < line.length - 30; ) {
+          var r = index(s), e = ground.edge[k][r] + 1.2, p = ground.at(r, sg * e, 0), y0 = ground.height(p[0], p[2]), rise = 0, room = 0;
+          for (var o = 2; o <= 26; o += 2) {
+            var u = ground.at(r, sg * (e + o), 0), up = ground.height(u[0], u[2]) - y0;
+            if (up < 3 && room === o - 2) room = o;
+            rise = Math.max(rise, up);
+          }
+          if (rise < 8) { s += 6; continue; }
+          var kind = KINDS[Math.floor(rnd() * KINDS.length)], B = TK_BUILDINGS[kind], q = ground.at(index(s + B[0]), sg * e, 0);
+          var tx = q[0] - p[0], tz = q[2] - p[2], h = k ? Math.atan2(tx, tz) : Math.atan2(-tx, -tz), deep = Math.max(0.45, Math.min(1, (room + 3) / B[1]));
+          var x = (p[0] + q[0]) / 2 - Math.cos(h) * B[3], z = (p[2] + q[2]) / 2 + Math.sin(h) * B[3], f = foot(x, z, h, B[0], B[1] * deep, B[3]), lo = 1e9;
+          while (deep > 0.5 && !fits(f)) { deep = Math.max(0.45, deep * 0.8); f = foot(x, z, h, B[0], B[1] * deep, B[3]); }      // shallower where the slope's top is near
+          if (tkFar(tx, tz) < 0.8 * B[0] || !roomFor(f, 0.4) || !fits(f)) { s += 4; continue; }
+          [[-1, -1], [-1, 1], [1, -1], [1, 1], [0, 0]].forEach(function (c) { lo = Math.min(lo, ground.height(f.cx + f.ax[0] * f.hx * c[0] + f.az[0] * f.hz * c[1], f.cz + f.ax[1] * f.hx * c[0] + f.az[1] * f.hz * c[1])); });
+          keep(f); built++;
+          put(kind, x, z, h, {y: lo, building: true, tint: tint(kind), scale: [deep, Math.max(1, Math.min(1.5, (rise + 4) / B[2])), 1]});
+          s += B[0] + 0.5;
+        }
+      }
+    }
     function streets() {
       var pitch = setting.style === "glass" ? 46 : setting.style === "old" ? 26 : 31, open = setting.open || 0;
       keepPlaced();
       if (masts) floodlights();
+      if (setting.terrace) terraces();
       pavement(1.4, true);
       if (open > 8) pavement(4.3 + open * (0.35 + 0.3 * rnd()), false);
       if (setting.resorts) resorts(open);

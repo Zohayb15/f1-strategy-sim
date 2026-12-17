@@ -778,7 +778,7 @@ _TRACK_JS = r"""
     tunnels.forEach(function (t) {
       var count = Math.max(1, Math.round((t[1] - t[0]) / 10)), end = t[0] + 10 * count;
       for (var s = t[0] + 25; s < end - 5; s += 50) {
-        var j = Math.round((s - t[0]) / 10) * 10 + t[0], p = tkAt(line, j), out = TK_HALF + 4.5;     // (on a joint, midway between two columns)
+        var j = Math.round((s - t[0]) / 10) * 10 + t[0], p = tkAt(line, j), out = TK_HALF + 2.1;     // (on a joint, midway between two columns, just outside them)
         var m = [p.x + p.hz * out, p.y + 2.2, p.z - p.hx * out, j + 15, []]; look(m); cams.push(m);
       }
       p = tkAt(line, end + 40);
