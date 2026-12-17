@@ -73,7 +73,7 @@ Material (everything optional but `kind`; colours are sRGB 0..1):
 | | geometry, gzipped | pictures |
 |---|---|---|
 | car | 1.6 MB | 0.8 MB |
-| world | 1.4 MB | 1.8 MB |
+| world | 1.6 MB | 1.8 MB |
 
 Car: LOD 0 about 60,000 triangles with its four wheels, LOD 1 about 9,000, LOD 2 about 1,000.
 
@@ -163,7 +163,7 @@ What the models give (`tools/blender/world_city.py`, `world_desert.py`, `world_f
   sign; their vertex tint is the colour (shops warm or cool white, signs coloured, a dim door). Also `neon` round the top of `glass_b`.
 - Heights: `old_*` 18 to 28 m, `flat_a` 30 m, `flat_b` 51 m, `flat_c` 20 m, `glass_a` 150 m (crown 156, mast 170),
   `glass_b` 112 m in three steps, `glass_c` 180 m (spire 206), `low_a` 9 m, `low_b` 7 m behind a 2.6 m wall on the street.
-  Each building has `length`; its front is at x = 0 but cornices, balconies, signs and awnings stand up to 1.7 m out (+x).
+  Each building has `length`; its front is at x = 0 but cornices, balconies, signs and awnings stand up to 1.8 m out (+x).
 - `palm_*`, `scrub`, `rock`: origin at the foot, on the ground. Their leaves are material `frond` (cut-out, world_palm.webp);
   trunks `trunk`; balcony railings `railing` (cut-out); rocks `concrete`.
 - `streetlamp` (9 m, arm 1.9 m over +x) and `floodmast` (26 m, a 3 x 5 bank of lamps 4.6 m over +x, 29 m up) light
