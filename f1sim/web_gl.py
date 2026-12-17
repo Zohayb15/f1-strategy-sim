@@ -483,6 +483,17 @@ void main() {
     if (look.x > 0.5) far *= dim;
     c = mix(c, far, smoothstep(top + 0.0012, top - 0.0012, y));
   }
+  if (look.y == 1.0 && look.z > 0.0) {             // a desert town's towers, far off and low over the sand, all in one direction
+    float a = t / (2.0 * PI), j = floor(a * 900.0), arc = exp(-pow((fract(a + 0.38) - 0.5) * 12.0, 2.0));
+    float top = arc * (0.003 + look.z * 0.032 * pow(hash(vec2(j, 51.0)), 1.5)) * step(0.3, hash(vec2(j, 53.0)));
+    if (y < top) {
+      c = mix(c, vec3(0.52, 0.54, 0.57) * mix(0.8, 1.0, hash(vec2(j, 5.0))), 0.55) * (look.x > 0.5 ? dim : 1.0);
+      if (look.x > 0.5) {
+        vec2 q = vec2(a * 900.0 * 5.0, y * 1400.0), f = fract(q), id = floor(q);
+        c += step(hash(id + 61.0), 0.45 * lights(look.w)) * step(0.25, f.x) * step(f.x, 0.75) * step(0.3, f.y) * step(f.y, 0.7) * step(y, top - 0.0008) * room(hash(id.yx + 5.0), look.w) * 0.5;
+      }
+    }
+  }
   if (y < 0.0) c = look.y == 0.0 && look.x == 0.0 ? vec3(0.24, 0.31, 0.27) : (look.y == 1.0 ? vec3(0.5, 0.42, 0.32) : vec3(0.25, 0.26, 0.27)) * dim;
   color = vec4(c, 1.0);
 }
@@ -779,6 +790,7 @@ _GL_JS = r"""
         }
       }
     }
+    // (the kerbs and the run-off beyond them catch the light too: full light 8 m past the road's edge)
     // under the masts: more light round each, on the road and off it; darker between them, so the pools show
     var pool = null;
     if (masts && masts.length) {
@@ -793,7 +805,7 @@ _GL_JS = r"""
     }
     var data = new Float32Array(size * size * 2);
     for (i = 0; i < size * size; i++) {
-      var e = Math.max(0, dist[i]), L = 0.9 * Math.exp(-e * e / 256) + 0.1 * Math.exp(-e / 40);
+      var e = Math.max(0, dist[i] - 8), L = 0.9 * Math.exp(-e * e / 256) + 0.1 * Math.exp(-e / 40);
       L *= pool ? 0.45 + 0.75 * pool[i] : 0.88 + 0.12 * Math.cos(at[i] * 2 * Math.PI / 52);
       if (pool) L = Math.max(L, 0.5 * pool[i]);
       data[i * 2] = Math.max(0.012, L); data[i * 2 + 1] = y[i];
