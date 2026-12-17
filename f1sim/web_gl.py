@@ -147,10 +147,20 @@ _THING_FS = _LIGHT + _ROOMS + """
 in vec3 W, N, Q; in vec4 T, C; in vec2 uv; flat in vec4 A0, A1, A2, A3; flat in vec2 B;
 uniform int kind; uniform vec4 base, pbr, has, cell; uniform float still, shifts, thin, slab, town;   // pbr: metal, rough, coat, glow; has: albedo, normal, orm, mask; town: the glow (_ROOMS)
 // cell for a facade: windows across and up, 1 for a wash (coloured light on its walls after dark); for a light: w 2 for
-// a band, in the building's accent colour. slab: the height of a resort's roof (its anchor top)
+// a band, in the building's accent colour, 3 for the sphere's skin. slab: the height of a resort's roof (its anchor top)
 uniform sampler2D albedo, normals, orm, mask, decals;
 out vec4 color;
 // kinds: 0 solid, 1 paint, 2 carbon, 3 rubber, 4 glass, 5 cut-out, 6 light, 7 decal, 8 tyre compound, 9 facade
+// the sphere's skin (q: longitude 0..1 round, latitude 0 at the top to 1 at the ground; t: the page's clock):
+// abstract colours that drift and slowly change, saturated so that they stay colours when bright
+vec3 skin(vec2 q, float t) {
+  vec2 p = vec2(q.x * 2.0, q.y);
+  float a = texture(noise, p * vec2(0.5, 0.35) + vec2(t * 0.003, 0.0)).r, c = texture(noise, p * vec2(1.0, 0.7) - vec2(0.0, t * 0.004)).g;
+  vec3 col = 0.5 + 0.5 * cos(6.2832 * (a * 0.45 + c * 0.2 + t * 0.008 + q.y * 0.25 + vec3(0.0, 0.33, 0.67)));
+  col = max(col - 0.25 * min(col.r, min(col.g, col.b)) - 0.1, 0.0) * 1.15;
+  float m = smoothstep(0.25, 0.75, c + 0.3 * sin(6.2832 * (q.x * 4.0 + q.y * 1.5) + t * 0.15));
+  return col * (0.3 + 0.7 * m);
+}
 float dice(vec2 q, vec2 k) {                        // a steady random number for a window q of the building at k
   uvec2 u = uvec2(ivec2(floor(q)) + 50000) * uvec2(1664525u, 22695477u) + uvec2(ivec2(floor(k)) + 50000) * uvec2(2654435761u, 40503u);
   u.x ^= u.y >> 13u; u.x *= 2246822519u; u.x ^= u.x >> 16u; u.x *= 3266489917u; u.x ^= u.x >> 15u;
@@ -181,8 +191,9 @@ void main() {
   vec3 tint = mix(vec3(1.0), A0.rgb, still * step(0.5, A2.a));
   // the steering wheel's shift lights (15 in a row, 6.8 mm apart): the first "shifts" of them glow
   float on = shifts < 0.0 ? 1.0 : step(floor((-Q.x + 0.0476) / 0.0068 + 0.5) + 0.5, shifts) * 0.97 + 0.03;
-  if (kind == 6 && pbr.w >= 0.0) { color = vec4(film(hazed(b * (cell.w > 1.5 ? A2.rgb : tint) * max(pbr.w, 0.02) * on, W)), still); return; }
-  if (kind == 6) { b *= 0.3; rough = 0.25; }       // a lamp switched off by the hour: a pale lens
+  if (kind == 6 && pbr.w >= 0.0) { color = vec4(film(hazed((cell.w > 2.5 ? skin(uv, air.w) : b * (cell.w > 1.5 ? A2.rgb : tint)) * max(pbr.w, 0.02) * on, W)), still); return; }
+  if (kind == 6 && cell.w > 2.5) { b = vec3(0.6, 0.6, 0.58); rough = 0.55; }      // the sphere by day: off-white panels
+  else if (kind == 6) { b *= 0.3; rough = 0.25; }  // a lamp switched off by the hour: a pale lens
   if (has.z > 0.5) { vec3 o = texture(orm, uv).rgb; ao *= o.r; rough *= o.g; metal *= o.b; }
   if (!gl_FrontFacing && kind != 5) n = -n;
   vec3 nc = n;
@@ -909,8 +920,8 @@ _GL_JS = r"""
       var c = (m.color || PLAIN[m.kind] || [1, 1, 1]).map(function (v) { return Math.pow(v, 2.2); }), place = TK_PLACES.indexOf(name.replace("decal:", ""));
       return {name: name, kind: KINDS[m.kind] || 0, base: [c[0], c[1], c[2], 0.45], pbr: [m.metal === undefined ? m.kind === "paint" ? 0.25 : m.orm ? 1 : 0 : m.metal, m.rough === undefined && m.orm ? 1 : m.rough === undefined ? ROUGH[m.kind] || 0.7 : m.rough, m.coat === undefined ? COAT[m.kind] || 0 : m.coat, m.glow === undefined ? m.kind === "light" ? 1 : 0 : m.glow],
         albedo: await picture(m.albedo, true), normals: await picture(m.normal), orm: await picture(m.orm), mask: await picture(m.mask), two: !!m.doubleSided || m.kind === "cutout",
-        repeat: m.repeat || [1, 1], cell: m.kind === "cutout" ? [m.blend ? 1 : 0, 0, 0, 0] : m.kind === "facade" ? [(m.cells || [1, 1])[0], (m.cells || [1, 1])[1], m.wash ? 1 : 0, 0] : m.kind === "light" ? [0, 0, 0, name === "band" ? 2 : 0] : place < 0 ? null : [place % 2 / 2, Math.floor(place / 2) / 5, 0.5, 0.2],
-        blend: !!m.blend, hidden: m.kind === "decal" && place < 0, hour: name === "neon" || name === "band" ? hour.lamps : undefined};
+        repeat: m.repeat || [1, 1], cell: m.kind === "cutout" ? [m.blend ? 1 : 0, 0, 0, 0] : m.kind === "facade" ? [(m.cells || [1, 1])[0], (m.cells || [1, 1])[1], m.wash ? 1 : 0, 0] : m.kind === "light" ? [0, 0, 0, m.sphere ? 3 : name === "band" ? 2 : 0] : place < 0 ? null : [place % 2 / 2, Math.floor(place / 2) / 5, 0.5, 0.2],
+        blend: !!m.blend, hidden: m.kind === "decal" && place < 0, hour: name === "neon" || name === "band" || m.sphere ? hour.lamps : undefined};
     }
     // a mesh ready to draw: for each level of detail its own buffers, with room for copies (64 bytes
     // each: three rows of the place, then four colours)
