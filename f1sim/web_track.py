@@ -103,9 +103,10 @@ def track_section(data: dict) -> str:
         f"evenly to each simulated lap time. {pit}The other cars keep the gaps they really had to "
         "the real car; nobody is held up here (In traffic covers that). Numbers and teams are "
         "the race's own. The paint is a likeness of each team's colours, and the cars' shape, "
-        "the track width, kerbs, barriers, trees and sky are decoration. So is everything beside "
-        "the track and round the pit lane: grandstands and crowds, big screens, bridges, "
-        "floodlights, marshal posts and race control, the garages and their order, the crews and "
+        "the track width, kerbs, barriers, buildings, trees, sky and the hour's light are decoration. "
+        "The surroundings are the right kind of place (a city, a desert, open country), not a copy "
+        "of the real one. Made up too is everything beside the track and round the pit lane: "
+        "grandstands and crowds, big screens, bridges, floodlights, marshal posts and race control, the garages and their order, the crews and "
         "how they move, the pit wall, stands, signs and boards. They show what the place is like, "
         "not where anything or any team really was, and the names on the boards are invented."
         "</p></details>\n")
