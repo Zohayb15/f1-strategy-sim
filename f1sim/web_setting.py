@@ -65,11 +65,15 @@ SETTINGS = {
 MARKS = {
     "Monte Carlo": [
         # the sea along the tunnel and the harbour from its exit round to the Rascasse, on the left
-        {"water": True, "from": 0.437, "to": 0.878, "side": "left", "quay": [[0.437, 11.5], [0.545, 11.5], [0.565, 17], [0.878, 17]],
+        {"water": True, "from": 0.437, "to": 0.878, "side": "left", "quay": [[0.437, 11.5], [0.545, 11.5], [0.565, 17], [0.635, 17], [0.645, 55], [0.715, 55], [0.725, 17], [0.878, 17]],
          "far": [[0.878, 70], [0.878, 1600], [0.8, 1600], [0.55, 1600], [0.437, 1600]]},
         {"mesh": "tunnel", "from": 0.4445, "to": 0.5396},
         {"mesh": "jetty", "from": 0.57, "to": 0.86, "side": "left", "every": 62, "long": [50, 95], "yachts": True, "boats": 40},
         {"mesh": "casino", "at": 0.257, "side": "left", "off": 24},
+        # from above: gardens by the casino and in the hairpin, the pool on the quay between the pool chicanes
+        {"mesh": "garden", "at": 0.2649, "side": "left", "off": 43},
+        {"mesh": "garden", "at": 0.3655, "side": "right", "off": 31, "scale": 0.7},
+        {"mesh": "pool", "at": 0.6875, "side": "left", "off": 30},
     ],
     "Las Vegas": [
         {"mesh": "sphere", "at": 0.3017, "side": "left", "off": 105},

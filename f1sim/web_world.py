@@ -741,7 +741,8 @@ WORLD_JS = r"""
     ferris: [-15, 19.6, -23.5, 23.5, 48.9], three_towers: [-60, 0, -125, 215, 201], tunnel: [-7.8, 7.8, -5, 5, 17.5], tunnel_end: [-10.8, 10.8, -1.7, 0.3, 9.5],
     yacht_a: [-4.4, 4.4, -24.1, 22.5, 15.9], yacht_b: [-3.1, 3.1, -14.1, 12.5, 6.6], boat: [-1.5, 1.5, -5.1, 4.5, 2.5], jetty: [-1.5, 1.5, -10, 10, 1.4],
     casino: [-32.5, 1.6, -30.8, 30.8, 36.5], oldwall: [-3, 0.6, -4, 4, 10.2], oldwall_tower: [-7.1, 4.1, -5.6, 5.6, 13.7], maiden_tower: [-8.5, 12.2, -8.5, 8.5, 29],
-    flame_tower: [-27, 28.2, -27, 27, 182], marina_hotel: [-46, 46, -100, 100, 60]
+    flame_tower: [-27, 28.2, -27, 27, 182], marina_hotel: [-46, 46, -100, 100, 60],
+    garden: [-15, 15, -20, 20, 4], pool: [-15.2, 15.2, -30.2, 30.2, 4.9]
   };
   // what else a building keeps clear of: [length along z, depth behind the front, reach in front of it]
   var TK_FOOT = {stand_a: [20, 16.5, 1.6], stand_b: [20, 10.4, 0], screen: [9.6, 1.5, 0.6], marshal: [3.2, 2.2, 0.9]};
@@ -1414,6 +1415,18 @@ WORLD_JS = r"""
           var o = landmark(m.mesh, q[0], q[2], h, looks(m));
           o.y += m.y || 0;
           if (TK_MARKS[m.mesh][4] > 25) viewsOf(o, markFoot(m.mesh, o.x, o.z, h, o.scale));
+          if (m.mesh === "garden" || m.mesh === "pool") {      // flat on top: its lawns, or its water (0.3 m down, in x 0 to 15), clear of the ground
+            var top = -1e9, x0 = m.mesh === "pool" ? 0 : -15, z0 = m.mesh === "pool" ? 25 : 20;
+            for (var u = 0; u <= 6; u++) for (var v = 0; v <= 6; v++) {
+              var mx = (x0 + (15 - x0) * u / 6) * o.scale, mz = (-z0 + 2 * z0 * v / 6) * o.scale;
+              top = Math.max(top, ground.height(o.x + mx * Math.cos(h) + mz * Math.sin(h), o.z - mx * Math.sin(h) + mz * Math.cos(h)));
+            }
+            o.y = top + (m.mesh === "pool" ? 0.3 : 0.05);
+          }
+          if (m.mesh === "garden") [[-14.3, -19.3], [14.3, 19.3], [14.3, -19.3], [-14.3, 19.3]].forEach(function (a, j) {   // its palms
+            var c = Math.cos(h), sn = Math.sin(h), px = o.x + (a[0] * c + a[1] * sn) * o.scale, pz = o.z + (a[1] * c - a[0] * sn) * o.scale;
+            landmarks.push({mesh: "palm_a", x: px, y: o.y, z: pz, heading: h + j, slope: 0, scale: 0.8 + 0.1 * j, tint: null});
+          });
         }
       });
     }
