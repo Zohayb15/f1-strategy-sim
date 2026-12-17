@@ -31,7 +31,6 @@ COUNTRY_GROUND, COUNTRY_DRESS = "367a03cd", "7ed8b5f6"
 _CHECK = r"""
 var D = {track: null}, TK;
 __PURE__
-TK_STANDIN = false;
 function digest(s) { var h = 2166136261; for (var i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0).toString(16); }
 // Exact distance from a point to a polyline, near the point the grid gives
 function closest(l, near) {
@@ -76,7 +75,7 @@ function run(line, lanes, plan, setting) {
   // the buildings, and the small things that must not stand in a camera's way
   var rects = [], small = [];
   things.forEach(function (o) {
-    var size = TK_BUILDINGS[o.mesh] ? [TK_BUILDINGS[o.mesh][0], TK_BUILDINGS[o.mesh][1], 0] : TK_FOOT[o.mesh];
+    var size = TK_BUILDINGS[o.mesh] ? [TK_BUILDINGS[o.mesh][0], TK_BUILDINGS[o.mesh][1], TK_BUILDINGS[o.mesh][3]] : TK_FOOT[o.mesh];
     if (size) rects.push({o: o, r: rect(o, size), building: !!TK_BUILDINGS[o.mesh], size: size});
     if (/^(floodmast|palm_|streetlamp)/.test(o.mesh)) small.push(rect(o, [1, 0.5, 0.5]));
   });
@@ -300,12 +299,12 @@ class Sizes(unittest.TestCase):
                     continue                 # not made yet: the page leaves it out
                 with self.subTest(mesh=name):
                     lo, hi = meshes[name]["lods"][0]["min"], meshes[name]["lods"][0]["max"]
-                    self.assertAlmostEqual(size[0], hi[2] - lo[2], delta=0.6)       # length along z
+                    self.assertAlmostEqual(size[0], hi[2] - lo[2], delta=0.6)       # length along z, all of it
                     self.assertAlmostEqual(size[1], -lo[0], delta=0.6)              # depth behind the front
+                    reach = size[3] if table == "TK_BUILDINGS" else size[2]
+                    self.assertAlmostEqual(reach, max(0, hi[0]), delta=0.6)           # reach in front
                     if table == "TK_BUILDINGS":
                         self.assertAlmostEqual(size[2], hi[1], delta=0.1 * size[2])  # height
-                    else:
-                        self.assertAlmostEqual(size[2], max(0, hi[0]), delta=0.6)  # reach in front
 
     def test_every_setting_has_its_buildings(self):
         names = set(_table("TK_BUILDINGS"))

@@ -488,17 +488,17 @@ WORLD_JS = r"""
     return out;
   }
 
-  // The city's and the desert's buildings (tools/blender/FORMAT.md, "The city and the desert"), in metres:
-  // [length along z, depth behind the front wall, height]. tests/test_assets.py checks them against world.tkm.
+  // The city's and the desert's buildings (tools/blender/FORMAT.md, "The city and the desert"), in metres, as
+  // the models in world.tkm measure (tests/test_web_world.py checks): [length along z, depth behind the front
+  // wall, height, reach in front of it (cornices, balconies, awnings)].
   var TK_BUILDINGS = {
-    old_a: [18, 14, 22], old_b: [22, 15, 25], old_c: [16, 12, 18],
-    flat_a: [24, 16, 22], flat_b: [28, 18, 40], flat_c: [20, 14, 14],
-    glass_a: [36, 32, 120], glass_b: [32, 30, 90], glass_c: [40, 34, 170],
-    low_a: [22, 16, 8], low_b: [16, 12, 6]
+    old_a: [19.2, 12.6, 24.9, 1.7], old_b: [26.6, 13.3, 32.3, 1.7], old_c: [25, 12.5, 23.8, 1.7],
+    flat_a: [22.2, 14.7, 35, 1.4], flat_b: [27.6, 18.3, 57.1, 0.3], flat_c: [22.2, 14.7, 26, 0.6],
+    glass_a: [36.6, 30.3, 164, 0.3], glass_b: [39.6, 31.8, 115, 0.3], glass_c: [35.8, 32.3, 206.4, 0.3],
+    low_a: [24.7, 16.3, 9.3, 1.8], low_b: [21.9, 17.7, 12.5, 0.1]
   };
   // what else a building keeps clear of: [length along z, depth behind the front, reach in front of it]
   var TK_FOOT = {stand_a: [20, 16.5, 1.6], stand_b: [20, 10.4, 0], screen: [9.6, 1.5, 0.6], marshal: [3.2, 2.2, 0.9]};
-  var TK_STANDIN = true;           // until the buildings are in world.tkm: grey blocks of their size, to look at
   // What stands around the circuit: a list of {mesh, x, y, z, heading, slope, scale, tint}.
   // heading: 0 looks along +z, in radians towards +x; scale: a number or [x, y, z]; tint: [r, g, b].
   // Parts in a team's colours take paint, second, accent and tyre ([r, g, b] each) and, for their
@@ -765,10 +765,10 @@ WORLD_JS = r"""
     var built = 0, BUILT = 1500;
     // Puts up one building whose front's middle is at x, z, looking along heading's +x; null if it does not fit.
     function building(kind, x, z, h, need, more) {
-      var size = TK_BUILDINGS[kind], f = foot(x, z, h, size[0], size[1], 0);
+      var size = TK_BUILDINGS[kind], f = foot(x, z, h, size[0], size[1], size[3]);
       if (built >= BUILT || !roomFor(f, 0.4)) return null;
       var miss = short(f, need);
-      if (miss > 0 && miss < 9) { x -= f.ax[0] * (miss + 0.3); z -= f.ax[1] * (miss + 0.3); f = foot(x, z, h, size[0], size[1], 0); if (!roomFor(f, 0.4)) return null; miss = short(f, need); }
+      if (miss > 0 && miss < 9) { x -= f.ax[0] * (miss + 0.3); z -= f.ax[1] * (miss + 0.3); f = foot(x, z, h, size[0], size[1], size[3]); if (!roomFor(f, 0.4)) return null; miss = short(f, need); }
       if (miss > 0) return null;
       var at = level(f);
       if (!at) return null;
@@ -939,12 +939,6 @@ WORLD_JS = r"""
     }
     barriers(); stands(); corner(); over(); lights(); paddock();
     if (city) streets(); else if (sand) desert(); else trees();
-    if (TK_STANDIN) out = out.map(function (o) {        // grey blocks of each building's size, until the models come
-      var size = TK_BUILDINGS[o.mesh];
-      if (!size) return o;
-      var ys = typeof o.scale === "number" ? o.scale : o.scale[1], h = size[2] * ys, f = foot(o.x, o.z, o.heading, size[0], size[1], 0);
-      return {mesh: "slab", x: f.cx, y: o.y + h, z: f.cz, heading: o.heading, slope: 0, scale: [size[1], h + 2, size[0]], tint: o.tint, building: o.mesh};
-    });
     out = out.filter(function (o) {      // no tree inside a stand, nothing inside the pit complex
       var tree = /^(tree|bush)/.test(o.mesh);
       if (/^(slab|truck|motorhome)$/.test(o.mesh) || o.building) return true;
