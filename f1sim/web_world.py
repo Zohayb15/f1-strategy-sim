@@ -1360,8 +1360,8 @@ WORLD_JS = r"""
     // From wherever the road runs towards a landmark (it within 30 degrees ahead, 30 m to 1.6 km off), the line
     // from the chase camera to its middle is kept clear: no building or tree taller than that line stands on it
     var views = {};
-    function viewsOf(o, f) {
-      var top = TK_MARKS[o.mesh][4] * o.scale, ty = o.y + 0.5 * top, R = Math.min(f.hx, f.hz);
+    function viewsOf(o, f, low) {        // (low: to its foot, so nothing at all stands in front of it)
+      var top = TK_MARKS[o.mesh][4] * o.scale, ty = o.y + (low ? 3 : 0.5 * top), R = Math.min(f.hx, f.hz);
       for (var s = 0; s < line.length; s += 8) {
         var r = index(s), ex = line.x[r] - line.hx[r] * 7, ez = line.z[r] - line.hz[r] * 7, ey = line.y[r] + 2.2, vx = f.cx - ex, vz = f.cz - ez, d = tkFar(vx, vz);
         if (d < 30 || d > 1600 || (vx * line.hx[r] + vz * line.hz[r]) / d < Math.cos(0.52)) continue;
@@ -1414,7 +1414,7 @@ WORLD_JS = r"""
           h = Math.atan2(line.hx[i], line.hz[i]) + (m.sg > 0 ? 0 : Math.PI) + (m.turn || 0) * Math.PI / 180;
           var o = landmark(m.mesh, q[0], q[2], h, looks(m));
           o.y += m.y || 0;
-          if (TK_MARKS[m.mesh][4] > 25) viewsOf(o, markFoot(m.mesh, o.x, o.z, h, o.scale));
+          if (TK_MARKS[m.mesh][4] > 25) viewsOf(o, markFoot(m.mesh, o.x, o.z, h, o.scale), m.clear);
           if (m.mesh === "garden" || m.mesh === "pool") {      // flat on top: its lawns, or its water (0.3 m down, in x 0 to 15), clear of the ground
             var top = -1e9, x0 = m.mesh === "pool" ? 0 : -15, z0 = m.mesh === "pool" ? 25 : 20;
             for (var u = 0; u <= 6; u++) for (var v = 0; v <= 6; v++) {

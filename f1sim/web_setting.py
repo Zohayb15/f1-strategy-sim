@@ -56,7 +56,8 @@ SETTINGS = {
 # The landmarks (tools/blender/FORMAT.md, "The landmarks"), placed by hand. Places are shares of the lap from the
 # line (past 1 goes round again), so that they fit every year's lap of the circuit; "side" is as the cars drive.
 # - one landmark: {"mesh", "at", "side", "off" (metres from the road's middle to its origin), "turn" (degrees),
-#   "scale", "tint", "second", "accent"}; it faces the road (its +x towards it), turned by "turn"
+#   "scale", "tint", "second", "accent", "clear" (nothing at all between it and the road ahead of it)}; it faces the
+#   road (its +x towards it), turned by "turn"
 # - the tunnel: {"mesh": "tunnel", "from", "to"}: modules over the road, a portal at each end
 # - a wall along the road: {"mesh", "from", "to", "side", "off" (to its front), "tower", "every": [min, max] modules}
 # - water: {"water": True, "from", "to", "side", "quay" (metres from the road's middle, or [[share, metres], ...]),
@@ -95,7 +96,7 @@ MARKS = {
         {"water": True, "from": 0.715, "to": 1.035, "side": "right", "quay": 55, "far": [[1.035, 3000], [0.87, 3000], [0.715, 3000]]},
     ],
     "Suzuka": [
-        {"mesh": "ferris", "at": 0.981, "side": "left", "off": 150},
+        {"mesh": "ferris", "at": 0.985, "side": "left", "off": 50, "turn": 60, "clear": True},
     ],
     "Yas Marina Circuit": [
         {"water": True, "from": 0.826, "to": 0.868, "side": "left", "quay": 16},
