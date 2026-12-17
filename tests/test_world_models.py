@@ -7,7 +7,7 @@ import unittest
 from tests.test_models import ASSETS, KINDS, cross, dot, load_tkm, picture_size, sub
 
 BUILDINGS = ["old_a", "old_b", "old_c", "flat_a", "flat_b", "flat_c", "glass_a", "glass_b", "glass_c", "low_a", "low_b"]
-OTHERS = ["palm_a", "palm_b", "palm_c", "floodmast", "streetlamp", "rock", "scrub"]
+OTHERS = ["palm_a", "palm_b", "palm_c", "floodmast", "streetlamp", "rock", "scrub", "raintree"]
 RESORTS = ["resort_a", "resort_b", "resort_c"]
 FACADES = ["facade_old", "facade_stone", "facade_flat", "facade_glass", "facade_fins", "facade_shed", "wash"]
 
