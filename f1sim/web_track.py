@@ -764,13 +764,13 @@ _TRACK_JS = r"""
   // hang between the kerb and the wall, where no building stands.
   function tkCams(line, bend, setting) {
     if (line.cams) return line.cams;
-    var cams = line.cams = [], count = Math.max(4, Math.round(line.length / 320)), n = line.n, city = !!setting && setting.around === "city";
+    var cams = line.cams = [], count = Math.max(4, Math.round(line.length / 320)), n = line.n, city = !!setting && setting.around === "city", sand = !!setting && setting.around === "desert";
     // a tunnel (tkMarks) has its own cameras, low on its open side between the columns (its left, the +x of
     // the model), every 50 m or so, and one past its exit looking back in; none looks down on its roof
     var tunnels = tkMarks(line, setting).tunnels;
     function under(s, a, b) { return tunnels.some(function (t) { var f = (s - t[0] + a + line.length) % line.length; return f <= t[1] - t[0] + a + b; }); }
     function add(q, out) {
-      var sd = bend[q] > 0 ? -1 : 1, up = city ? 20 : 4.5;
+      var sd = bend[q] > 0 ? -1 : 1, up = city ? 20 : sand ? 10 : 4.5;      // (in the desert, high over the wide run-off and its fence)
       if (city) out = TK_HALF + 1.6;
       if (under(line.s[q], 30, 50)) return;
       var m = [line.x[q] - line.hz[q] * sd * out, line.y[q] + up, line.z[q] + line.hx[q] * sd * out, line.s[q], []]; look(m); cams.push(m);

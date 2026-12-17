@@ -953,12 +953,12 @@ WORLD_JS = r"""
       flat: [[0.96, 0.96, 0.94], [0.86, 0.86, 0.84], [0.93, 0.89, 0.81], [0.77, 0.78, 0.8], [0.99, 0.97, 0.94], [0.88, 0.84, 0.78]],
       glass: [[0.82, 0.88, 0.93], [0.72, 0.78, 0.84], [0.9, 0.91, 0.93], [0.64, 0.7, 0.75], [0.86, 0.86, 0.82]],
       low: [[0.94, 0.88, 0.76], [0.97, 0.95, 0.9], [0.86, 0.81, 0.71], [0.9, 0.9, 0.88]],
-      // honey limestone (Baku's old town and boulevard), for "old" and "low" where the setting's stone is honey
-      honey: [[0.93, 0.79, 0.56], [0.88, 0.73, 0.5], [0.96, 0.85, 0.64], [0.84, 0.69, 0.48], [0.91, 0.78, 0.6], [0.97, 0.89, 0.72]]
+      // pale cream limestone (Baku's old town and boulevard), for "old" and "low" where the setting's stone is limestone
+      limestone: [[0.97, 0.93, 0.84], [0.94, 0.9, 0.8], [0.99, 0.96, 0.88], [0.92, 0.88, 0.78], [0.96, 0.92, 0.85], [0.98, 0.94, 0.86]]
     };
     var lastTint = -1;
     function tint(kind) {
-      var group = kind.replace(/_.*/, ""), list = TINTS[setting.stone === "honey" && (group === "old" || group === "low") ? "honey" : group], k = Math.floor(rnd() * list.length);
+      var group = kind.replace(/_.*/, ""), list = TINTS[setting.stone === "limestone" && (group === "old" || group === "low") ? "limestone" : group], k = Math.floor(rnd() * list.length);
       if (k === lastTint) k = (k + 1) % list.length;
       lastTint = k; var t = list[k], m = 0.95 + 0.08 * rnd();
       return [t[0] * m, t[1] * m, t[2] * m];
@@ -969,7 +969,7 @@ WORLD_JS = r"""
       // (towers mostly stand a street or two back, so that the road is not a canyon)
       if (style === "glass") kinds = u < (far ? 0.12 * tall : row ? 0.25 + 0.35 * tall : 0.05 + 0.15 * tall) ? ["glass_a", "glass_c"] : far && u < 0.75 ? ["flat_c", "low_a", "flat_a"] : ["flat_a", "flat_c"];     // (the cool towers)
       else if (style === "low") kinds = u < 0.8 ? ["low_a", "low_b"] : u < 0.97 ? ["flat_c", "low_b"] : ["flat_a", "flat_c"];
-      else if (style === "old") kinds = u < (far ? 0.35 : row ? 0.62 : 0.86) ? (setting.stone === "honey" ? ["old_b", "old_a", "old_b", "old_c"] : ["old_a", "old_b", "old_c"]) : u < 1 - 0.5 * tall * (row ? 1 : 0.3) ? ["flat_a", "flat_c", "old_c", "low_b"] : ["flat_b", "flat_a"];
+      else if (style === "old") kinds = u < (far ? 0.35 : row ? 0.62 : 0.86) ? (setting.stone === "limestone" ? ["old_b", "old_a", "old_b", "old_c"] : ["old_a", "old_b", "old_c"]) : u < 1 - 0.5 * tall * (row ? 1 : 0.3) ? ["flat_a", "flat_c", "old_c", "low_b"] : ["flat_b", "flat_a"];
       else kinds = u < (far ? 0.6 : 0.08) ? ["flat_c", "low_a", "low_b", "old_c"] : u < 1 - 0.6 * tall ? ["flat_a", "flat_c", "flat_b"] : ["flat_b", "glass_b"];
       var k = kinds[Math.floor(rnd() * kinds.length)];
       return k === last ? kinds[(kinds.indexOf(k) + 1) % kinds.length] : k;
@@ -994,6 +994,10 @@ WORLD_JS = r"""
         var kind = pick(r, last), L = TK_BUILDINGS[kind][0], p0 = point(a), p1 = point(a + L), tx = p1[0] - p0[0], tz = p1[1] - p0[1], len = tkFar(tx, tz);
         if (len < 0.8 * L) { a += 4; continue; }          // round the inside of a tight bend: no straight front fits
         if (rnd() > keepShare) { a += L + 3; continue; }  // an empty lot
+        if (strip && fromStrip(p0[0], p0[1]) > 260) {       // away from the Strip: low buildings among wide car parks
+          if (r > 2 || rnd() < 0.5) { a += L + 12 + 30 * rnd(); continue; }
+          kind = rnd() < 0.5 ? "low_a" : "low_b"; L = TK_BUILDINGS[kind][0]; p1 = point(a + L); tx = p1[0] - p0[0]; tz = p1[1] - p0[1];
+        }
         // set back from the pavement: hardly at all in an old town, more in a modern one, a plaza before a tower
         var h = k ? Math.atan2(tx, tz) : Math.atan2(-tx, -tz), back = (r ? 2.5 : setting.style === "old" ? 1.2 * rnd() : 4) * rnd() + (/^glass/.test(kind) ? 3 + 6 * rnd() : 0);
         var x = (p0[0] + p1[0]) / 2 - Math.cos(h) * back, z = (p0[1] + p1[1]) / 2 + Math.sin(h) * back;
@@ -1105,6 +1109,11 @@ WORLD_JS = r"""
     // The Strip: on the longest straight away from the pit lane, resort hotels side by side on both sides, set back
     // behind their forecourts, each washed in its own colour of light (second) with LED bands in another (accent).
     var GLOWS = [[0.58, 0.22, 0.95], [1, 0.32, 0.68], [0.22, 0.46, 1], [1, 0.74, 0.26], [0.2, 0.88, 0.84]];
+    var strip = null;                    // the Strip's two ends, once resorts() has found it
+    function fromStrip(x, z) {
+      var dx = strip[2] - strip[0], dz = strip[3] - strip[1], u = Math.max(0, Math.min(1, ((x - strip[0]) * dx + (z - strip[1]) * dz) / (dx * dx + dz * dz)));
+      return tkFar(x - strip[0] - dx * u, z - strip[1] - dz * u);
+    }
     function resorts(open) {
       var best = null, from = -1, i;
       for (i = 0; i <= n; i++) {
@@ -1113,6 +1122,7 @@ WORLD_JS = r"""
         if (!straight && from >= 0) { if (!best || line.s[i - 1] - line.s[from] > best[1] - best[0]) best = [line.s[from], line.s[i - 1]]; from = -1; }
       }
       if (!best || best[1] - best[0] < 300) return;
+      var a = tkAt(line, best[0]), b = tkAt(line, best[1]); strip = [a.x, a.z, b.x, b.z];
       var kinds = ["resort_a", "resort_b", "resort_c"];
       for (var k = 0; k < 2; k++) {
         var lastWash = -1, lastBand = -1, lastKind = -1;
@@ -1151,6 +1161,7 @@ WORLD_JS = r"""
         if (q.d > reach || q.d < ground.edge[q.side > 0 ? 1 : 0][q.i] + 6 + open) continue;
         var vx = line.x[q.i] - px, vz = line.z[q.i] - pz, kind = small[Math.floor(rnd() * small.length)];
         if (kind === last) kind = small[(small.indexOf(kind) + 1) % small.length];
+        if (strip && fromStrip(px, pz) > 260) { if (rnd() < 0.75) continue; kind = rnd() < 0.5 ? "low_a" : "low_b"; }      // (car parks)
         if (building(kind, px, pz, Math.atan2(-vz, vx), 3.7 + open, {tint: tint(kind), scale: [1, 0.86 + 0.24 * rnd(), 1]})) last = kind;
       }
     }
@@ -1178,7 +1189,7 @@ WORLD_JS = r"""
       if (plan && plan.bays.length) plan.bays.forEach(function (bay) {
         for (var m = -1; m <= 1; m += 2) { var q = plan.place(bay.s, (plan.yard || plan.back) + 5 + 2 * rnd(), m * 3); palm(q[0], q[1]); }
       });
-      // a few low buildings in twos and threes, and for a marina some taller ones further off; a desert town
+      // a few low buildings in twos and threes (never a tower: one alone in the sand stands out); a desert town
       // ("town") has many more, low and modern, and its centre's towers stand far off
       var town = setting.town || 0, groups = 0, many = Math.round(Math.max(6, Math.round(line.length / 600)) * (1 + 5 * town));
       for (var t = 0; t < 400 * (1 + 5 * town) && groups < many; t++) {
@@ -1186,9 +1197,10 @@ WORLD_JS = r"""
         var sg = k ? 1 : -1, away = ground.edge[k][i] + 40 + (town ? 130 : 220) * rnd(), placed = 0, h = heading(i) + (k ? 0 : Math.PI);
         for (var c = 0; c < 2 + Math.floor(rnd() * 3); c++) {
           // (a town's towers are its skyline, far off, never beside the track)
-          var tall = !town && (setting.tall || 0) > rnd() * 1.5, kind = tall ? (setting.style === "glass" && rnd() < 0.5 ? "glass_b" : "flat_b") : town ? ["low_a", "low_b", "flat_c", "flat_a", "low_a"][Math.floor(rnd() * 5)] : rnd() < 0.5 ? "low_a" : "low_b";
-          var p = ground.at(i, sg * (away + (tall ? 150 : 0)), 0), along = (c - 1) * 26;
-          if (building(kind, p[0] + Math.sin(h) * along, p[2] + Math.cos(h) * along, h, 30, {tint: tint(tall || town ? kind : "low"), scale: [1, 0.85 + 0.3 * rnd(), 1]})) placed++;
+          if (!town) rnd();
+          var kind = town ? ["low_a", "low_b", "flat_c", "flat_a", "low_a"][Math.floor(rnd() * 5)] : rnd() < 0.5 ? "low_a" : "low_b";
+          var p = ground.at(i, sg * away, 0), along = (c - 1) * 26;
+          if (building(kind, p[0] + Math.sin(h) * along, p[2] + Math.cos(h) * along, h, 30, {tint: tint(town ? kind : "low"), scale: [1, 0.85 + 0.3 * rnd(), 1]})) placed++;
         }
         if (placed) groups++;
       }

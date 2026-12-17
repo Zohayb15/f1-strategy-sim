@@ -21,7 +21,7 @@ class Settings(unittest.TestCase):
                 self.assertIn(s["resorts"], (True, False))
                 self.assertTrue(0 <= s["skyline"] <= 40 and s["skyline"] == int(s["skyline"]))
                 self.assertIn(s["glow"], ("white", "colour", "warm", ""))
-                self.assertIn(s["stone"], ("honey", ""))
+                self.assertIn(s["stone"], ("limestone", ""))
 
     def test_the_glow_of_each_night(self):
         want = {"Singapore": "white", "Las Vegas": "colour", "Jeddah": "warm", "Sakhir": "warm", "Lusail": "warm",
