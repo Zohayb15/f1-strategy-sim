@@ -17,7 +17,7 @@ from world_kit import METRES, WHITE, Kit, unit
 from world_paint import RNG, Sheet, fbm
 
 BRONZE = (0.36, 0.29, 0.22)
-HONEY = (0.93, 0.82, 0.64)
+HONEY = (1.0, 0.98, 0.95)                  # limestone: the picture is cream, the placed tint adds the rest
 COPPER = (0.44, 0.63, 0.53)
 
 
@@ -365,7 +365,7 @@ def hull(k, L, B, D, fb, tint, lod, sheer=0.6, stripe=None):
     grid(k, "prop", P, R["plain"].uv(uv), tint, centre=np.array([0.0, 0.0, 0.0]))
     k.plate("prop", P[0], (0, 0, -1), R["plain"], tint)
     deck = [P[j][0] for j in range(ns + 1)][::-1] + [P[j][-1] for j in range(ns + 1)]
-    k.plate("prop", deck, (0, 1, 0), R["plain"], (0.78, 0.66, 0.5))
+    k.plate("prop", deck, (0, 1, 0), R["plain"], (0.88, 0.8, 0.68))
     return P
 
 
@@ -398,35 +398,55 @@ def _cabin(k, z0, z1, w, y0, h, rake, lod, tint=WHITE, aft=2.5):
     roof[-1] = (hi[-1][0] - 0.2, y1, z0 - aft)
     k.plate("prop", roof, (0, 1, 0), R["plain"], (0.93, 0.93, 0.93))
     k.plate("prop", [(x, y1 - 0.15, z) for x, y_, z in roof], (0, -1, 0), R["plain"], (0.8, 0.8, 0.8))
-    k.plate("prop", [(x, y0 + 0.01, z) for x, z in [(w, z0), (w, z0 - aft), (-w, z0 - aft), (-w, z0)]], (0, 1, 0), R["plain"], (0.72, 0.6, 0.45))
+    k.plate("prop", [(x, y0 + 0.01, z) for x, z in [(w, z0), (w, z0 - aft), (-w, z0 - aft), (-w, z0)]], (0, 1, 0), R["plain"], (0.88, 0.8, 0.68))
     if lod == 0:
         for s_ in (-1, 1):                                              # posts under the roof's aft corners
             k.rod("prop", (s_ * (w - 0.5), y0, z0 - aft + 0.4), (s_ * (w - 0.5), y1 - 0.1, z0 - aft + 0.4), 0.06, 4, R["metal"], (0.85, 0.85, 0.86))
 
 
-def yacht(L, B, D, fb, decks, hull_tint, seed):
+def yacht(L, B, D, fb, decks, hull_tint, seed, sport=False, ports=False):
+    """A motor yacht: white hull, deckhouses that step back (or, ``sport``, one long low one under a
+    raked windscreen and an open hardtop), hull windows along its sides (``ports``)."""
     def build(lod):
         k = Kit(seed)
-        hull(k, L, B, D, fb, hull_tint, lod, sheer=L * 0.025)
+        hull(k, L, B, D, fb, hull_tint, lod, sheer=L * (0.035 if sport else 0.025))
         y = fb + 0.1
         if decks and lod < 2:                                           # a swim platform at the stern
-            k.box("prop", (-B / 2 * 0.85, 0.25, -L / 2 - 1.6), (B / 2 * 0.85, 0.55, -L / 2 + 0.05), R["plain"], (0.72, 0.6, 0.45))
-        for i in range(decks):
-            z0 = -L * (0.36 - 0.05 * i)
-            z1 = L * (0.22 - 0.07 * i)
-            w = B / 2 * (0.86 - 0.1 * i)
-            _cabin(k, z0, z1, w, y + i * 2.7, 2.7, L * (0.1 + 0.03 * i), lod, aft=L * 0.06)
-        if decks and lod < 2:                                           # a radar arch on the top deck
+            k.box("prop", (-B / 2 * 0.85, 0.25, -L / 2 - 1.6), (B / 2 * 0.85, 0.55, -L / 2 + 0.05), R["plain"], (0.84, 0.76, 0.64))
+        if ports and lod < 2:                                           # a dark band of hull windows each side, midships
+            for sd in (-1, 1):
+                x = sd * (B / 2 * 1.01 + 0.04)
+                z0, z1 = -L * 0.4, -L * 0.04
+                q = [(x, fb * 0.5, z0), (x, fb * 0.5, z1), (x, fb * 0.72, z1), (x, fb * 0.72, z0)]
+                if sd > 0:
+                    q = [q[1], q[0], q[3], q[2]]
+                face(k, "glass", [np.array(v) for v in q], (sd, 0, 0), R["plain"])
+        if sport:                                                       # one long low deckhouse, a steep rake, an open hardtop
+            if decks:
+                _cabin(k, -L * 0.3, L * 0.26, B / 2 * 0.84, y, 2.1, L * 0.2, lod, aft=L * 0.04)
+            if decks > 1 and lod < 2:
+                yt, w, zc = y + 2.1, B / 2 * 0.6, -L * 0.1
+                for sd in (-1, 1):
+                    k.box("prop", (sd * w - 0.12, yt, zc - 0.2), (sd * w + 0.12, yt + 2.0, zc + 0.2), R["plain"], WHITE)
+                k.box("prop", (-w - 0.3, yt + 2.0, zc - 3.2), (w + 0.3, yt + 2.2, zc + 1.4), R["plain"], WHITE)
+                k.quad("glass", (w, yt, zc + 1.6), (-w, yt, zc + 1.6), (-w, yt + 1.0, zc + 1.2), (w, yt + 1.0, zc + 1.2), R["plain"], both=True)
+        else:
+            for i in range(decks):
+                z0 = -L * (0.36 - 0.06 * i)
+                z1 = L * (0.22 - 0.09 * i)
+                w = B / 2 * (0.86 - 0.12 * i)
+                _cabin(k, z0, z1, w, y + i * 2.7, 2.7, L * (0.1 + 0.04 * i), lod, aft=L * (0.06 + 0.03 * i))
+        if decks and not sport and lod < 2:                             # a radar arch and a mast on the top deck
             yt = y + decks * 2.7
-            w = B / 2 * (0.86 - 0.1 * (decks - 1)) * 0.7
+            w = B / 2 * (0.86 - 0.12 * (decks - 1)) * 0.7
             zc = -L * 0.05
-            for s in (-1, 1):
-                k.box("prop", (s * w - 0.15, yt, zc - 0.8), (s * w + 0.15, yt + 2.0, zc + 0.3), R["plain"], WHITE)
+            for sd in (-1, 1):
+                k.box("prop", (sd * w - 0.15, yt, zc - 0.8), (sd * w + 0.15, yt + 2.0, zc + 0.3), R["plain"], WHITE)
             k.box("prop", (-w - 0.15, yt + 2.0, zc - 0.9), (w + 0.15, yt + 2.3, zc + 0.4), R["plain"], WHITE)
-            k.rod("prop", (0, yt + 2.3, zc), (0, yt + 3.2, zc), 0.08, 4, R["metal"], (0.3, 0.3, 0.3))
-            if lod == 0:                                                # a rail round the foredeck
-                k.tube("prop", [(B / 2 * 0.92, fb + 1.0 + 0.3, L * 0.1), (B / 4, fb + 1.0 + 0.5, L * 0.42), (0, fb + 1.0 + 0.6, L * 0.48),
-                                (-B / 4, fb + 1.0 + 0.5, L * 0.42), (-B / 2 * 0.92, fb + 1.0 + 0.3, L * 0.1)], 0.04, 3, R["metal"], (0.85, 0.85, 0.86), caps=False)
+            k.rod("prop", (0, yt + 2.3, zc), (0, yt + 4.5, zc - 0.3), 0.1, 4, R["metal"], (0.9, 0.9, 0.9))
+        if decks and lod == 0:                                          # a rail round the foredeck
+            k.tube("prop", [(B / 2 * 0.92, fb + 1.0 + 0.3, L * 0.1), (B / 4, fb + 1.0 + 0.5, L * 0.42), (0, fb + 1.0 + 0.6, L * 0.48),
+                            (-B / 4, fb + 1.0 + 0.5, L * 0.42), (-B / 2 * 0.92, fb + 1.0 + 0.3, L * 0.1)], 0.04, 3, R["metal"], (0.85, 0.85, 0.86), caps=False)
         if not decks:                                                   # an open boat: a console, a screen, an outboard
             k.box("prop", (-0.5, fb, -0.6), (0.5, fb + 1.0, 0.4), R["plain"], WHITE, skip="y")
             k.quad("glass", (0.5, fb + 1.0, 0.45), (-0.5, fb + 1.0, 0.45), (-0.5, fb + 1.5, 0.2), (0.5, fb + 1.5, 0.2), R["plain"], both=True)
@@ -505,9 +525,9 @@ def oldwall(lod):
     k = Kit(312)
     stone(k, (0.0, 4.0), (0.0, -4.0), DEEP, 9.0)
     stone(k, (-3.0, -4.0), (-3.0, 4.0), DEEP, 9.6, (0.85, 0.75, 0.6))
-    k.plate("limestone", [(0, 9.0, 4), (0, 9.0, -4), (-3, 9.0, -4), (-3, 9.0, 4)], (0, 1, 0), METRES, (0.8, 0.72, 0.58))
+    k.plate("limestone", [(0, 9.0, 4), (0, 9.0, -4), (-3, 9.0, -4), (-3, 9.0, 4)], (0, 1, 0), METRES, (0.86, 0.84, 0.8))
     if lod < 2:
-        k.quad("limestone", (0.55, DEEP, 4), (0.55, DEEP, -4), (0.0, 2.2, -4), (0.0, 2.2, 4), METRES, (0.88, 0.78, 0.62), st=(0, -2.2, 8, 2))
+        k.quad("limestone", (0.55, DEEP, 4), (0.55, DEEP, -4), (0.0, 2.2, -4), (0.0, 2.2, 4), METRES, (0.94, 0.92, 0.88), st=(0, -2.2, 8, 2))
         for z in (-3.0, -1.0, 1.0, 3.0):
             m = 0.6 if lod == 0 else 0.6
             k.box("limestone", (-0.7, 9.0, z - m), (0.0, 10.2, z + m), METRES, HONEY, skip="y")
@@ -524,10 +544,10 @@ def oldwall_tower(lod):
     n = (20, 12, 8)[lod]
     drum(k, (-1.5, 0.0), 5.0, DEEP, 12.5, n)
     k.plate("limestone", [(-1.5 + 5 * math.cos(a), 12.5, 5 * math.sin(a)) for a in np.linspace(0, 2 * math.pi, n, endpoint=False)], (0, 1, 0),
-            METRES, (0.8, 0.72, 0.58))
+            METRES, (0.86, 0.84, 0.8))
     if lod < 2:
         M = np.eye(4); M[:3, 3] = (-1.5, 0, 0)
-        k.lathe("limestone", [(5.6, DEEP), (5.6, 1.5), (5.0, 3.0)], n, METRES, (0.88, 0.78, 0.62), M=M, st=(0, 0, 30, 5))
+        k.lathe("limestone", [(5.6, DEEP), (5.6, 1.5), (5.0, 3.0)], n, METRES, (0.94, 0.92, 0.88), M=M, st=(0, 0, 30, 5))
         for i in range(10 if lod == 0 else 6):
             a = 2 * math.pi * i / (10 if lod == 0 else 6)
             m = Kit()
@@ -541,18 +561,18 @@ def maiden_tower(lod):
     k = Kit(314)
     n = (28, 16, 10)[lod]
     r = 8.25
-    drum(k, (0.0, 0.0), r, DEEP, 29.0, n, (0.84, 0.74, 0.58), arc=(0.42, 2 * math.pi - 0.42))
-    stone(k, (r * math.cos(0.42), -r * math.sin(0.42)), (r + 4.0, -2.8), DEEP, 28.0, (0.86, 0.76, 0.6), out=(0.3, 0, -1))
-    stone(k, (r + 4.0, -2.8), (r + 4.0, 2.8), DEEP, 28.0, (0.88, 0.78, 0.62), out=(1, 0, 0))
-    stone(k, (r + 4.0, 2.8), (r * math.cos(0.42), r * math.sin(0.42)), DEEP, 28.0, (0.86, 0.76, 0.6), out=(0.3, 0, 1))
+    drum(k, (0.0, 0.0), r, DEEP, 29.0, n, (0.9, 0.87, 0.82), arc=(0.42, 2 * math.pi - 0.42))
+    stone(k, (r * math.cos(0.42), -r * math.sin(0.42)), (r + 4.0, -2.8), DEEP, 28.0, (0.92, 0.9, 0.85), out=(0.3, 0, -1))
+    stone(k, (r + 4.0, -2.8), (r + 4.0, 2.8), DEEP, 28.0, (0.94, 0.92, 0.88), out=(1, 0, 0))
+    stone(k, (r + 4.0, 2.8), (r * math.cos(0.42), r * math.sin(0.42)), DEEP, 28.0, (0.92, 0.9, 0.85), out=(0.3, 0, 1))
     k.plate("limestone", [(r * math.cos(a), 29.0, r * math.sin(a)) for a in np.linspace(0.42, 2 * math.pi - 0.42, n)],
-            (0, 1, 0), METRES, (0.75, 0.66, 0.52))
+            (0, 1, 0), METRES, (0.82, 0.8, 0.76))
     k.plate("limestone", [(r * math.cos(0.42), 28.0, -r * math.sin(0.42)), (r + 4.0, 28.0, -2.8), (r + 4.0, 28.0, 2.8), (r * math.cos(0.42), 28.0, r * math.sin(0.42))],
-            (0, 1, 0), METRES, (0.75, 0.66, 0.52))
+            (0, 1, 0), METRES, (0.82, 0.8, 0.76))
     if lod < 2:
         M = np.eye(4)
         for y in (17.0, 23.0):                                          # the bands round its upper part
-            k.lathe("limestone", [(r + 0.25, y), (r + 0.25, y + 0.5)], n, METRES, (0.9, 0.8, 0.64), M=M, st=(0, 0, 50, 0.5))
+            k.lathe("limestone", [(r + 0.25, y), (r + 0.25, y + 0.5)], n, METRES, (0.95, 0.93, 0.89), M=M, st=(0, 0, 50, 0.5))
         for y in (6.0, 12.0, 18.0, 24.0):                               # small windows
             for a in (1.6, 3.1, 4.7):
                 p = np.array([r * math.cos(a) * 1.002, y, r * math.sin(a) * 1.002])
@@ -592,30 +612,130 @@ def flame_tower(lod):
 # ---- Yas Marina
 
 def marina_hotel(lod):
-    """A long hotel under a grid shell of diamond panels that rises over it and comes down to the ground."""
+    """Two hotel blocks either side of the road, a two-floor bridge across it, one grid shell over all.
+
+    The road runs through along z at x = 0; nothing comes lower than 9 m within 12 m of it."""
     k = Kit(316)
-    L, H = 140.0, 40.0
-    C = ring(-26.0, -7.5, -L / 2, L / 2)
-    for i in range(4):
-        wall(k, "facade_glass", C[i], C[(i + 1) % 4], DEEP, H, 0.0, 0.0, "glass", seg=1e9 if lod == 2 else 24.0, tint=(0.95, 0.97, 1.0))
-    k.plate("prop", [(x, H, z) for x, z in C[::-1]], (0, 1, 0), R["plain"], (0.5, 0.5, 0.52))
-    if lod < 2:                                                         # a glass ground floor and a canopy
-        k.box("prop", (-7.6, 5.6, -L / 2), (-4.0, 6.2, L / 2), R["plain"], (0.92, 0.92, 0.93))
-        k.quad("neon", (-7.4, 0.2, L / 2 - 2), (-7.4, 0.2, -L / 2 + 2), (-7.4, 5.4, -L / 2 + 2), (-7.4, 5.4, L / 2 - 2), PALM["shop_2"], (1.0, 0.92, 0.8))
-    # the shell: arches over x = -34 to 0, swelling to 58 m, closed down at both ends
-    nz, na = ((48, 20), (24, 10), (10, 5))[lod]
+    glass = (0.95, 0.97, 1.0)
+    for x0, x1, hl, H, s in ((-36.0, -13.5, 60.0, 36.0, 1), (13.5, 34.0, 55.0, 32.0, -1)):
+        C = ring(x0, x1, -hl, hl)
+        for i in range(4):
+            wall(k, "facade_glass", C[i], C[(i + 1) % 4], DEEP, H, 0.0, 0.0, "glass", seg=1e9 if lod == 2 else 24.0, tint=glass)
+        k.plate("prop", [(x, H, z) for x, z in C[::-1]], (0, 1, 0), R["plain"], (0.5, 0.5, 0.52))
+        if lod < 2:                                                     # a canopy and a lit lobby on the road side
+            xf = x1 if s > 0 else x0
+            k.box("prop", (min(xf, xf + 1.2 * s), 5.6, -hl + 4), (max(xf, xf + 1.2 * s), 6.2, hl - 4), R["plain"], (0.92, 0.92, 0.93))
+            xq = xf + 0.1 * s
+            for zc in np.arange(-hl + 8, hl - 7, 10.0):                # lit lobby windows, 6 m each
+                z0, z1 = (zc + 3, zc - 3) if s > 0 else (zc - 3, zc + 3)
+                k.quad("neon", (xq, 0.2, z0), (xq, 0.2, z1), (xq, 5.0, z1), (xq, 5.0, z0), PALM["shop_2"], (1.0, 0.92, 0.8))
+    # the bridge: two floors from 9 to 16 m, z = 18 to 32
+    B = ring(-13.6, 13.6, 18.0, 32.0)
+    for i in (1, 3):
+        wall(k, "facade_glass", B[i], B[(i + 1) % 4], 9.0, 16.0, 0.0, 9.0, "glass", tint=glass)
+    k.plate("prop", [(x, 16.0, z) for x, z in B[::-1]], (0, 1, 0), R["plain"], (0.5, 0.5, 0.52))
+    k.plate("prop", [(x, 9.0, z) for x, z in B], (0, -1, 0), R["plain"], (0.78, 0.78, 0.8))
+    if lod < 2:
+        for z in (17.6, 32.4):                                          # white edge beams
+            k.box("prop", (-13.6, 8.6, z - 0.4), (13.6, 9.4, z + 0.4), R["plain"], (0.94, 0.94, 0.95))
+    # the shell: arches across x, 92 m wide and 60 m high in the middle; at its ends it comes down
+    # either side of the road (x = +-14), an arch 16 m high over it
+    nz, na = ((48, 24), (24, 12), (10, 6))[lod]
     zs = np.linspace(-1, 1, nz + 1)
     a = np.linspace(0, math.pi, na + 1)
     rows = []
     for z in zs:
         e = (1 - abs(z) ** 3.0) ** 0.5
-        span = 17.0 * (0.06 + 0.94 * e)
-        top = 60.0 * (0.06 + 0.94 * e)
-        rows.append([(-17.0 + span * math.cos(t), top * math.sin(t) ** 0.5, z * 100.0) for t in a])
+        span = 14.0 + 32.0 * e
+        top = 16.0 + 44.0 * e
+        rows.append([(span * math.cos(t), top * math.sin(t) ** 0.5, z * 100.0) for t in a])
     P = np.array(rows)
     arc = np.concatenate([np.zeros((P.shape[0], 1)), np.cumsum(np.linalg.norm(np.diff(P, axis=1), axis=2), 1)], 1)
     UV = np.stack([P[..., 2], arc], -1)
-    grid(k, "gridshell", P, UV, centre=np.array([-17.0, 0.0, 0.0]))
+    grid(k, "gridshell", P, UV, centre=np.array([0.0, 0.0, 0.0]))
+    k.anchors["bridge"] = np.array([0.0, 9.0, 25.0])
+    return k
+
+
+def garden(lod):
+    """A formal garden 40 m by 30 m: lawn beds in clipped hedges, gravel paths, flowers, a round
+    pavilion in the middle; anchors palm_1 to palm_4 for low palms at its corners."""
+    k = Kit(317)
+    k.plate("gravel", [(15, 0.02, 20), (15, 0.02, -20), (-15, 0.02, -20), (-15, 0.02, 20)], (0, 1, 0), METRES, (1.0, 0.97, 0.9))
+    hedge = (0.55, 0.75, 0.5)
+    beds = [(sx * 2.0, sx * 13.5, sz * 8.0, sz * 18.5) for sx in (-1, 1) for sz in (-1, 1)] + [(sx * 8.0, sx * 13.5, -5.0, 5.0) for sx in (-1, 1)]
+    for bed in beds:
+        x0, x1 = sorted(bed[:2])
+        z0, z1 = sorted(bed[2:])
+        k.box("grass", (x0, 0.0, z0), (x1, 0.12, z1), METRES, (1.05, 1.1, 1.0), skip="y")
+        if lod == 2:
+            continue
+        for q in ((x0, z0, x1, z0 + 0.6), (x0, z1 - 0.6, x1, z1), (x0, z0 + 0.6, x0 + 0.6, z1 - 0.6), (x1 - 0.6, z0 + 0.6, x1, z1 - 0.6)):
+            k.box("grass", (q[0], 0.12, q[1]), (q[2], 0.95, q[3]), METRES, hedge, skip="y")
+        for i, c in enumerate(((0.9, 0.45, 0.55),) if lod == 0 else ()):   # rings of flowers, flat
+            e = 1.4 + 1.1 * i
+            xa, xb, za, zb = x0 + e, x1 - e, z0 + e, z1 - e
+            if xb - xa < 1.6 or zb - za < 1.6:
+                break
+            for q in ((xa, za, xb, za + 0.7), (xa, zb - 0.7, xb, zb), (xa, za + 0.7, xa + 0.7, zb - 0.7), (xb - 0.7, za + 0.7, xb, zb - 0.7)):
+                k.quad("prop", (q[2], 0.2, q[3]), (q[2], 0.2, q[1]), (q[0], 0.2, q[1]), (q[0], 0.2, q[3]), R["plain"], c, normal=(0, 1, 0))
+    # the round middle: a gravel circle, a ring of hedge, a pavilion of eight columns under a dome
+    if lod < 2:
+        k.lathe("grass", [(6.0, 0.0), (6.0, 0.9), (5.3, 0.9), (5.3, 0.12)], (24, 12)[lod], METRES, hedge)
+        k.lathe("gravel", [(5.3, 0.13), (0.0, 0.13)], (24, 12)[lod], METRES, (1.02, 1.0, 0.94))
+    stone = (0.95, 0.93, 0.88)
+    k.lathe("prop", [(3.4, 0.0), (3.4, 0.45), (0.0, 0.45)], (16, 10, 6)[lod], R["plain"], stone)
+    if lod < 2:
+        for i in range(8):
+            t = i * math.pi / 4
+            k.rod("prop", (2.9 * math.cos(t), 0.45, 2.9 * math.sin(t)), (2.9 * math.cos(t), 2.9, 2.9 * math.sin(t)), 0.16, 6, R["plain"], stone)
+    k.lathe("prop", [(3.3, 2.9), (3.3, 3.2), (2.6, 3.4), (1.6, 3.8), (0.2, 3.95)], (16, 10, 6)[lod], R["slats"], COPPER)
+    for i, (x, z) in enumerate(((-14.3, -19.3), (14.3, 19.3), (14.3, -19.3), (-14.3, 19.3))):
+        k.anchors[f"palm_{i + 1}"] = np.array([x, 0.0, z])                # low palms (palm_a) stand here
+    return k
+
+
+def pool(lod):
+    """The harbour's open-air pool, 60 m by 30 m: blue water in a white deck, low stands along -x,
+    small white buildings at both ends."""
+    k = Kit(318)
+    white = (0.95, 0.95, 0.94)
+    x0, x1, z0, z1 = -5.0, 13.0, -25.0, 25.0                            # the water
+    d = 0.3
+    for lo, hi in (((-15, 0, -30), (x0, d, 30)), ((x1, 0, -30), (15, d, 30)), ((x0, 0, -30), (x1, d, z0)), ((x0, 0, z1), (x1, d, 30))):
+        k.box("concrete", lo, hi, METRES, (1.12, 1.12, 1.1), skip="y")
+    blue = (0.22, 0.62, 0.82)
+    k.quad("prop", (x1, 0.02, z1), (x1, 0.02, z0), (x0, 0.02, z0), (x0, 0.02, z1), R["plain"], blue, normal=(0, 1, 0))
+    if lod < 2:                                                         # the basin's inner walls, the lane lines
+        for a, b in (((x0, z0), (x0, z1)), ((x1, z1), (x1, z0)), ((x1, z0), (x0, z0)), ((x0, z1), (x1, z1))):
+            A, B = np.array([a[0], 0, a[1]], float), np.array([b[0], 0, b[1]], float)
+            k.quad("prop", B + [0, 0.02, 0], A + [0, 0.02, 0], A + [0, d, 0], B + [0, d, 0], R["plain"], (0.7, 0.88, 0.95))
+        if lod == 0:
+            for i in range(1, 8):
+                x = x0 + i * (x1 - x0) / 8
+                k.quad("prop", (x + 0.12, 0.03, z1 - 2), (x + 0.12, 0.03, z0 + 2), (x - 0.12, 0.03, z0 + 2), (x - 0.12, 0.03, z1 - 2),
+                       R["plain"], (0.1, 0.3, 0.55), normal=(0, 1, 0))
+            for z in (z0 + 0.4, z1 - 0.4):                              # rope lines of floats at the ends
+                k.box("prop", (x0, 0.02, z - 0.08), (x1, 0.12, z + 0.08), R["plain"], (0.9, 0.3, 0.2), skip="y")
+    # low stands along -x: four steps, a thin roof on posts
+    for i in range(4):
+        k.box("prop", (-15.0, d, -18.0), (-7.0 - 1.6 * i, d + 0.5 * (i + 1), 18.0), R["plain"], white, skip="y")
+    if lod < 2:
+        for z in np.linspace(-18, 18, 5):
+            k.rod("prop", (-14.6, d + 2.0, z), (-14.6, 4.4, z), 0.1, 4, R["metal"], white)
+        k.box("prop", (-15.2, 4.4, -18.5), (-8.5, 4.6, 18.5), R["plain"], white)
+    # small white buildings across both ends: glass below, a flat roof
+    for za, zb in ((-30.0, -26.5), (26.5, 30.0)):
+        k.box("prop", (-15.0, 0.0, za), (15.0, 4.6, zb), R["plain"], white, skip="y")
+        if lod < 2:
+            zf = zb if za < 0 else za
+            sgn = 1 if za < 0 else -1
+            for xa in np.arange(-13.0, 13.0, 4.0):
+                p = [(xa + 3.0, 0.6, zf + 0.02 * sgn), (xa, 0.6, zf + 0.02 * sgn), (xa, 3.4, zf + 0.02 * sgn), (xa + 3.0, 3.4, zf + 0.02 * sgn)]
+                if sgn > 0:
+                    p = [p[1], p[0], p[3], p[2]]
+                k.quad("glass", *p, R["plain"])
+            k.box("prop", (-15.2, 4.6, za - 0.2), (15.2, 4.9, zb + 0.2), R["plain"], (0.88, 0.88, 0.86))
     return k
 
 
@@ -654,10 +774,10 @@ def paint_grid():
 
 
 def paint_ashlar():
-    """Limestone blocks in courses, 4 m square, near white (the tint gives the honey)."""
+    """Limestone blocks in courses, 4 m square, a pale warm cream (a near-white tint keeps it pale)."""
     n = 256
     px = n / 4.0
-    s = Sheet(n, n, (0.9, 0.88, 0.84))
+    s = Sheet(n, n, (0.95, 0.93, 0.88))
     rng = RNG(23)
     course = 0.5
     for r in range(8):
@@ -670,11 +790,11 @@ def paint_ashlar():
         for a, b in zip(edges[:-1], edges[1:]):
             tone = rng.uniform(0.93, 1.05)
             for off in (0, -4.0):
-                s.rect((a + off) * px, y0, (b + off) * px, y0 + course * px, (0.9 * tone, 0.88 * tone, 0.84 * tone))
-                s.rect((a + off) * px, y0, (a + off) * px + 1.5, y0 + course * px, (0.66, 0.63, 0.58))
-        s.rect(0, y0, n, y0 + 1.5, (0.66, 0.63, 0.58))
+                s.rect((a + off) * px, y0, (b + off) * px, y0 + course * px, (0.95 * tone, 0.93 * tone, 0.88 * tone))
+                s.rect((a + off) * px, y0, (a + off) * px + 1.5, y0 + course * px, (0.77, 0.74, 0.68))
+        s.rect(0, y0, n, y0 + 1.5, (0.77, 0.74, 0.68))
     s.rgb *= (1 + 0.06 * fbm(n, n, 8, 8, 4, rng) + 0.03 * fbm(n, n, 64, 64, 2, rng))[..., None]
-    s.grime(0.08, rng, 16, color=(0.62, 0.58, 0.52))
+    s.grime(0.06, rng, 16, color=(0.74, 0.71, 0.64))
     return np.clip(s.rgb, 0, 1)
 
 
@@ -688,8 +808,8 @@ MARKS = {
     "three_towers": (three_towers, 3, None, SHADE),
     "tunnel": (tunnel, 3, 10.0, MODULE),
     "tunnel_end": (tunnel_end, 3, None, SHADE),
-    "yacht_a": (yacht(45.0, 8.6, 3.0, 3.2, 3, (0.14, 0.18, 0.28), 307), 3, None, SHADE),
-    "yacht_b": (yacht(25.0, 6.0, 2.0, 2.2, 2, (0.95, 0.95, 0.95), 308), 3, None, SHADE),
+    "yacht_a": (yacht(45.0, 8.6, 3.0, 3.2, 3, (0.97, 0.97, 0.96), 307, ports=True), 3, None, SHADE),
+    "yacht_b": (yacht(25.0, 6.0, 2.0, 2.2, 2, (0.97, 0.97, 0.97), 308, sport=True), 3, None, SHADE),
     "boat": (yacht(9.0, 3.0, 0.8, 1.0, 0, (0.96, 0.96, 0.96), 309), 3, None, SHADE),
     "jetty": (jetty, 3, 20.0, MODULE),
     "casino": (casino, 3, None, SHADE),
@@ -698,4 +818,6 @@ MARKS = {
     "maiden_tower": (maiden_tower, 3, None, SHADE),
     "flame_tower": (flame_tower, 3, None, None),
     "marina_hotel": (marina_hotel, 3, None, None),
+    "garden": (garden, 3, None, None),
+    "pool": (pool, 3, None, SHADE),
 }

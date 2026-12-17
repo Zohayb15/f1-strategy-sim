@@ -21,8 +21,8 @@ console.log(JSON.stringify({
   hours: [undefined, {}, {light: "day", around: "desert"}, {light: "dusk", around: "desert"}, {light: "night", around: "city", tall: 3}].map(tkHour),
   roof: (function () {
     var r = tkRoofMap([{x: 100, y: 4, z: 50, heading: Math.PI / 2, scale: 1}, {x: 110, y: 4, z: 50, heading: Math.PI / 2, scale: 1}]);
-    function at(x, z) { var a = Math.floor((x - r.at[0]) / r.span * r.size), b = Math.floor((z - r.at[1]) / r.span * r.size); return r.data.slice((b * r.size + a) * 2, (b * r.size + a) * 2 + 2); }
-    return {inside: at(105, 52), side: at(105, 59), past: at(122, 50), size: r.size};
+    function at(x, z) { var a = Math.floor((x - r.at[0]) / r.span * r.size), b = Math.floor((z - r.at[1]) / r.span * r.size); return Array.from(r.data.slice((b * r.size + a) * 4, (b * r.size + a) * 4 + 3)); }
+    return {inside: at(105, 52), side: at(105, 59), past: at(122, 50), open: at(105, 44), shut: at(105, 56), size: r.size};
   })(),
   glows: ["white", "colour", "warm", undefined, "pink"].map(function (g) { return tkHour({light: "night", glow: g}).glow; }),
   size: m.size, road: at(m, -250, 0), lane: at(m, 268, 5), off20: at(m, -278, 0), off60: at(m, -318, 0), inside: at(m, 0, 0),
@@ -113,9 +113,11 @@ class Hour(unittest.TestCase):
 
     def test_a_tunnel_covers_its_road_and_nothing_else(self):
         r = self.o["roof"]                                   # two modules along x, from x 95 to 115
-        self.assertEqual(r["inside"], {"0": 1, "1": 4})      # covered, and the road's height
-        self.assertEqual(r["side"]["0"], 0)                  # 9 m to the side: past its walls
-        self.assertEqual(r["past"]["0"], 0)                  # 7 m past its end
+        self.assertEqual(r["inside"][:2], [1, 4])             # covered, and the road's height
+        self.assertEqual(r["side"][0], 0)                    # 9 m to the side: past its walls
+        self.assertEqual(r["past"][0], 0)                    # 7 m past its end
+        self.assertGreater(r["open"][2], 0.7)                # by the open columns (its +x, here -z): daylight
+        self.assertEqual(r["shut"][2], 0)                    # by its closed wall: none
         self.assertLessEqual(r["size"], 1024)
 
     def test_each_city_has_its_own_window_light(self):

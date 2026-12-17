@@ -863,7 +863,7 @@ def scene_baku(m, cars):
     """The old town's wall and its tower, the Maiden Tower, the flame towers on their hill."""
     city_ground()
     for i in range(10):
-        m.place("oldwall_tower" if i in (3, 8) else "oldwall", (0, 0, -40 + 8 * i), 0, tint=(0.9, 0.8, 0.62))
+        m.place("oldwall_tower" if i in (3, 8) else "oldwall", (0, 0, -40 + 8 * i), 0, tint=(0.97, 0.94, 0.86))
     m.place("maiden_tower", (-40, 0, 20), 0)
     for i, (x, z, s) in enumerate(((-300, -80, 1.0), (-340, -20, 0.92), (-280, 40, 0.85))):
         m.place("flame_tower", (x, 40, z), 120 * i + 30, scale=s)
@@ -895,8 +895,31 @@ def scene_yachts(m, cars):
 def scene_yas(m, cars):
     """Yas Marina's hotel from the road beside it."""
     city_ground()
-    m.place("marina_hotel", (-6, 0, 0), 0, tint=(0.95, 0.96, 0.98))
-    look((12, 2.0, -140), (-20, 25, 0), 0.95)
+    m.place("marina_hotel", (0, 0, 0), 0, tint=(0.95, 0.96, 0.98))
+    look((2, 1.6, -150), (0, 22, 0), 0.95)
+
+
+def scene_yasin(m, cars):
+    """Under Yas Marina's bridge, from a car."""
+    city_ground()
+    m.place("marina_hotel", (0, 0, 0), 0, tint=(0.95, 0.96, 0.98))
+    look((-2, 1.4, -20), (0, 12, 40), 1.0)
+
+
+def scene_park(m, cars):
+    """Monaco's garden and pool from a helicopter."""
+    city_ground()
+    m.place("garden", (-25, 0, -10), 0)
+    m.place("pool", (25, 0, 0), 0)
+    look((70, 55, -70), (0, 0, 0), 0.9)
+
+
+def scene_parkroad(m, cars):
+    """The pool and the garden from the road beside them."""
+    city_ground()
+    m.place("garden", (-25, 0, -40), 0)
+    m.place("pool", (-20, 0, 20), 0)
+    look((4, 1.5, -60), (-15, 2, 10), 0.95)
 
 
 def scene_fair(m, cars):
@@ -917,7 +940,7 @@ def scene_wall(m, cars):
     """The old town's wall from a car 6 m away."""
     city_ground()
     for i in range(10):
-        m.place("oldwall_tower" if i in (3, 8) else "oldwall", (-2, 0, -40 + 8 * i), 0, tint=(0.9, 0.8, 0.62))
+        m.place("oldwall_tower" if i in (3, 8) else "oldwall", (-2, 0, -40 + 8 * i), 0, tint=(0.97, 0.94, 0.86))
     look((6, 1.4, -45), (-2, 4, 0), 1.0)
 
 
@@ -936,7 +959,7 @@ def scene_lods(m, cars):
 SCENES = {"street": scene_street, "shops": scene_shops, "streetup": scene_streetup, "skyline": scene_skyline, "towers": scene_towers, "desert": scene_desert,
           "palms": scene_palms, "palmclose": scene_palmclose, "lods": scene_lods, "strip": scene_strip,
           "stripclose": scene_stripclose, "raintrees": scene_raintrees, "vegas": scene_vegas, "tunnel": scene_tunnel,
-          "inside": scene_inside, "harbour": scene_harbour, "baku": scene_baku, "asia": scene_asia, "yachts": scene_yachts, "yas": scene_yas, "fair": scene_fair, "sphere": scene_sphere, "wall": scene_wall,
+          "inside": scene_inside, "harbour": scene_harbour, "baku": scene_baku, "asia": scene_asia, "yachts": scene_yachts, "yas": scene_yas, "yasin": scene_yasin, "park": scene_park, "parkroad": scene_parkroad, "fair": scene_fair, "sphere": scene_sphere, "wall": scene_wall,
           "crew": scene_crew, "crewback": scene_crewback, "crewfar": scene_crewfar, "pitlane": scene_pitlane, "pitstop": scene_pitstop, "pithigh": scene_pithigh, "garagefront": scene_garage,
           "pitprops": scene_pitprops, "straight": scene_straight, "corner": scene_corner, "trees": scene_trees, "treeclose": scene_treeclose,
           "dressing": scene_dressing, "stand": scene_stand}
