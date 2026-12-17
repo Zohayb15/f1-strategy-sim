@@ -453,8 +453,16 @@ WORLD_JS = r"""
     // stands as a wall; and the land just ashore stays above the water.
     var shore = bodies.length ? new Uint8Array(W * H) : null, sx = shore && new Float64Array(W * H), sz = shore && new Float64Array(W * H);     // shore: 1 ashore, 2 on the quay, 3 in the water
     function size(i, j) { return Math.max(nx[Math.min(W - 1, i + 1)] - nx[i], nx[i] - nx[Math.max(0, i - 1)], nz[Math.min(H - 1, j + 1)] - nz[j], nz[j] - nz[Math.max(0, j - 1)]); }
+    // a park (setting.marks {"park": true}): garden earth under it, not the town's paving, in 4 m squares
+    var parked = {};
+    marks.items.forEach(function (m) {
+      if (!m.park) return;
+      for (var s = m.s0; s <= m.s1; s += 2) for (var off = m.off[0] - 3; off <= m.off[1] + 3; off += 2) {
+        var p = at(tkIndex(line, s), m.sg * off, 0); parked[Math.floor(p[0] / 4) + "," + Math.floor(p[2] / 4)] = 1;
+      }
+    });
     for (j = 0; j < H; j++) for (i = 0; i < W; i++) {
-      var px = nx[i], pz = nz[j], py = land[j * W + i], stone = 0;
+      var px = nx[i], pz = nz[j], py = land[j * W + i], stone = 0, earth = parked[Math.floor(px / 4) + "," + Math.floor(pz / 4)] || 0;
       if (shore) {
         var cs = size(i, j), wq = water(px, pz), o1 = j * W + i;
         shore[o1] = 1;
@@ -463,7 +471,7 @@ WORLD_JS = r"""
         else if (wq.d < 2.6 * cs) py = Math.max(py, wq.level + 1);
         sx[o1] = px; sz[o1] = pz;
       }
-      corner([px, py, pz], [99, 0, 99, 0, 0, 0, stone, 0, 0, 0]);
+      corner([px, py, pz], [99, 0, 99, 0, stone ? 0 : earth, 0, stone, 0, 0, 0]);
     }
     for (var bj = 0; bj < H - 1; bj += 14) for (var bi = 0; bi < W - 1; bi += 14) {
       mark = index.length;
