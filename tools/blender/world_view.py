@@ -899,6 +899,28 @@ def scene_yas(m, cars):
     look((12, 2.0, -140), (-20, 25, 0), 0.95)
 
 
+def scene_fair(m, cars):
+    """Suzuka's fair wheel from the road 60 m away."""
+    city_ground()
+    m.place("ferris", (-30, 0, 30), 0)
+    look((12, 2.0, -40), (-30, 22, 30), 0.95)
+
+
+def scene_sphere(m, cars):
+    """The sphere from the road beside it."""
+    city_ground()
+    m.place("sphere", (-95, 0, 60), 0)
+    look((10, 2.0, -110), (-95, 50, 60), 0.95)
+
+
+def scene_wall(m, cars):
+    """The old town's wall from a car 6 m away."""
+    city_ground()
+    for i in range(10):
+        m.place("oldwall_tower" if i in (3, 8) else "oldwall", (-2, 0, -40 + 8 * i), 0, tint=(0.9, 0.8, 0.62))
+    look((6, 1.4, -45), (-2, 4, 0), 1.0)
+
+
 def scene_lods(m, cars):
     """Each building in its three levels, side by side."""
     city_ground()
@@ -914,7 +936,7 @@ def scene_lods(m, cars):
 SCENES = {"street": scene_street, "shops": scene_shops, "streetup": scene_streetup, "skyline": scene_skyline, "towers": scene_towers, "desert": scene_desert,
           "palms": scene_palms, "palmclose": scene_palmclose, "lods": scene_lods, "strip": scene_strip,
           "stripclose": scene_stripclose, "raintrees": scene_raintrees, "vegas": scene_vegas, "tunnel": scene_tunnel,
-          "inside": scene_inside, "harbour": scene_harbour, "baku": scene_baku, "asia": scene_asia, "yachts": scene_yachts, "yas": scene_yas,
+          "inside": scene_inside, "harbour": scene_harbour, "baku": scene_baku, "asia": scene_asia, "yachts": scene_yachts, "yas": scene_yas, "fair": scene_fair, "sphere": scene_sphere, "wall": scene_wall,
           "crew": scene_crew, "crewback": scene_crewback, "crewfar": scene_crewfar, "pitlane": scene_pitlane, "pitstop": scene_pitstop, "pithigh": scene_pithigh, "garagefront": scene_garage,
           "pitprops": scene_pitprops, "straight": scene_straight, "corner": scene_corner, "trees": scene_trees, "treeclose": scene_treeclose,
           "dressing": scene_dressing, "stand": scene_stand}
