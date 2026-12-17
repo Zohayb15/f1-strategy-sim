@@ -370,7 +370,8 @@ void main() {
   bump *= 1.0 - smoothstep(25.0, 120.0, far);
   n = normalize(n + vec3(bump.x, 0.0, bump.z) * 0.8);
   rough = clamp(rough + 0.1 * fade, 0.3, 1.0);
-  float s = sunlit(W, normalize(N)), ao = 1.0, fl = flood(W);
+  // after dark: the pools under the lamps stronger on the ground, and the light all round from the lamps too
+  float s = sunlit(W, normalize(N)), fl = flood(W); fl *= sqrt(fl); float ao = lamp.w > 0.5 ? 0.3 + 0.7 * min(fl, 1.0) : 1.0;
   vec3 c = lit(a, 0.0, rough, 0.0, n, n, E, ao, s * fl, 0.0, fl);
   color = vec4(film(hazed(c, W)), still);
 }
@@ -401,8 +402,9 @@ vec3 dark(vec3 d, vec3 S) {                         // the sky after sunset: dus
     vec3 rim = mix(vec3(0.2, 0.2, 0.3), vec3(1.3, 0.52, 0.16), pow(toward, 3.0));
     return mix(z, rim, low * mix(0.4, 1.0, pow(toward, 2.0)));
   }
-  vec3 glow = look.y > 1.5 ? vec3(0.06, 0.042, 0.028) : vec3(0.03, 0.027, 0.025);
-  return mix(vec3(0.0012, 0.0019, 0.0045), vec3(0.003, 0.0042, 0.0085), exp(-h * 4.0)) + glow * exp(-h * 16.0);
+  // night: deep navy, and low over a city an orange glow of its lamps
+  vec3 glow = look.y > 1.5 ? vec3(0.1, 0.045, 0.014) : vec3(0.045, 0.03, 0.018);
+  return mix(vec3(0.003, 0.0055, 0.016), vec3(0.007, 0.011, 0.028), exp(-h * 4.0)) + glow * exp(-h * 11.0);
 }
 // a skyline round the horizon at x (0..1 round it): the height of its roofs, and which building
 vec2 skyline(float x, float n, float o) {
@@ -518,7 +520,7 @@ vec3 first(vec3 d) {
   if (look.x > 0.5) {                               // the floodlights round the track: bright spots for paint and glass to mirror
     for (int i = 0; i < 3; i++) {                   // far masts low down, near ones higher up
       float o = float(i), k = t * (60.0 - 18.0 * o) + 0.37 * o, m = fract(k) - 0.5, e = d.y - (0.06 + 0.12 * o + 0.06 * hash(vec2(floor(k), 7.0 + o)));
-      s += vec3(1.0, 0.98, 0.95) * (40.0 - 10.0 * o) * exp(-m * m * (700.0 - 200.0 * o) - e * e * (60000.0 - 25000.0 * o)) * step(0.35, hash(vec2(floor(k), 9.0 + o)));
+      s += vec3(1.0, 0.98, 0.95) * (64.0 - 16.0 * o) * exp(-m * m * (700.0 - 200.0 * o) - e * e * (60000.0 - 25000.0 * o)) * step(0.35, hash(vec2(floor(k), 9.0 + o)));
     }
   }
   return mix(ground, s, smoothstep(-0.012, 0.012, d.y));
@@ -777,14 +779,14 @@ _GL_JS = r"""
         }
       }
     }
-    // under the masts: more light round each, on the road and off it
+    // under the masts: more light round each, on the road and off it; darker between them, so the pools show
     var pool = null;
     if (masts && masts.length) {
-      pool = new Float32Array(size * size); var M = 36 / step;
+      pool = new Float32Array(size * size); var M = 24 / step;
       masts.forEach(function (m) {
         var cx = (m[0] - x0) / step - 0.5, cz = (m[1] - z0) / step - 0.5;
         for (b = Math.max(0, Math.floor(cz - M)); b <= Math.min(size - 1, Math.ceil(cz + M)); b++) for (a = Math.max(0, Math.floor(cx - M)); a <= Math.min(size - 1, Math.ceil(cx + M)); a++) {
-          var q = ((a - cx) * (a - cx) + (b - cz) * (b - cz)) * step * step / (18 * 18);
+          var q = ((a - cx) * (a - cx) + (b - cz) * (b - cz)) * step * step / (12 * 12);
           if (q < 4) pool[b * size + a] = Math.max(pool[b * size + a], Math.exp(-q));
         }
       });
@@ -792,7 +794,7 @@ _GL_JS = r"""
     var data = new Float32Array(size * size * 2);
     for (i = 0; i < size * size; i++) {
       var e = Math.max(0, dist[i]), L = 0.9 * Math.exp(-e * e / 256) + 0.1 * Math.exp(-e / 40);
-      L *= pool ? 0.82 + 0.3 * pool[i] : 0.88 + 0.12 * Math.cos(at[i] * 2 * Math.PI / 52);
+      L *= pool ? 0.45 + 0.75 * pool[i] : 0.88 + 0.12 * Math.cos(at[i] * 2 * Math.PI / 52);
       if (pool) L = Math.max(L, 0.5 * pool[i]);
       data[i * 2] = Math.max(0.012, L); data[i * 2 + 1] = y[i];
     }
