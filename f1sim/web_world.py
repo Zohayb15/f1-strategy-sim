@@ -809,6 +809,7 @@ WORLD_JS = r"""
           if (ground.edge[k][r] > TK_HALF + (city ? 0.5 : ground.twin[r] ? 0.9 : 1.2) && Math.abs(y1 - y0) < 1.2 && (crossing || clear(mx, mz, TK_HALF + (city ? 0.4 : 1), city ? 6.5 : 12))) {
             // (in the streets it is all walls and fences: their cameras stand higher)
             var h = Math.atan2(q[0] - p[0], q[2] - p[2]), wall = city || (noise(s, k + 1) > 0.52 || s < 400 || s > line.length - 500) && !filmed(mx, mz);
+            if (wall && shoreAt(k, r)) wall = false;          // by the water a low rail, so the water is seen over it
             if (!k) h += Math.PI;
             // a little over 4 m long, so that the posts and walls of two pieces meet with no sky between them
             put(wall ? "fence" : "armco", mx, mz, h, {y: (y0 + y1) / 2 - 0.03, slope: (y1 - y0) / 4 * (k ? 1 : -1), scale: [1, 1, 1.07]});
@@ -1005,7 +1006,7 @@ WORLD_JS = r"""
     // Puts up one building whose front's middle is at x, z, looking along heading's +x; null if it does not fit.
     function building(kind, x, z, h, need, more) {
       var size = TK_BUILDINGS[kind], f = foot(x, z, h, size[0], size[1], size[3]);
-      if (built >= BUILT || !roomFor(f, 0.4)) return null;
+      if (built >= BUILT || !roomFor(f, 0.4) || onShore(f)) return null;
       var miss = short(f, need);
       if (miss > 0 && miss < 9) { x -= f.ax[0] * (miss + 0.3); z -= f.ax[1] * (miss + 0.3); f = foot(x, z, h, size[0], size[1], size[3]); if (!roomFor(f, 0.4)) return null; miss = short(f, need); }
       if (miss > 0) return null;
@@ -1153,9 +1154,43 @@ WORLD_JS = r"""
         }
       }
     }
+    // A seafront: where the water comes within 160 m of the road on one side, with no other stretch between,
+    // nothing is built between them (shore). A promenade runs along the water: lamps, and palms or rain trees.
+    var shores = {};
+    function onShore(f) { return !cellsOf(f, 0, function (c) { return !(shores[c] || []).some(function (g) { return !apart(f, g, 0); }); }); }
+    function shoreAt(k, r) {             // metres from the road's middle to the water on side k at point r, or 0
+      if (!wet) return 0;
+      var sg = k ? 1 : -1;
+      for (var d = ground.edge[k][r] + 2; d < 160; d += 3) {
+        var p = ground.at(r, sg * d, 0), q = ground.near(p[0], p[2]), f = Math.abs(line.s[q.i] - line.s[r]);
+        if (ground.water(p[0], p[2]) < 0) return d;
+        if (Math.min(f, line.length - f) > 40) return 0;
+      }
+      return 0;
+    }
+    function shore() {
+      var PALMS = ["palm_a", "palm_b", "palm_c"];
+      for (var k = 0; k < 2; k++) {
+        var sg = k ? 1 : -1, c = 0;
+        for (var s = 0; s < line.length; s += 4) {
+          var r = index(s), e = ground.edge[k][r], dw = shoreAt(k, r), h = heading(r) + (k ? 0 : Math.PI);
+          if (!dw) continue;
+          var w = ground.at(r, sg * dw, 0), g = foot(w[0], w[2], h, 7, 3, dw - e - 1);
+          g.r = tkFar(g.hx, g.hz); cellsOf(g, 0, function (cell) { (shores[cell] = shores[cell] || []).push(g); });
+          if ((s / 4) % 4 || dw - e < 6) continue;             // the promenade, 4 m in from the water
+          var p = ground.at(r, sg * (dw - 4), 0), lamp = c++ % 2 === 0, f = foot(p[0], p[2], h, 1.2, 1.2, 0);
+          if (seen(p[0], p[2]) || ground.lane(p[0], p[2]).d < 8 || (plan && plan.covers(p[0], p[2], 2)) || !roomFor(f, 0.5)) continue;
+          keep(f);
+          if (lamp) put("streetlamp", p[0], p[2], h + Math.PI);
+          else if (dw - e > 16 && rnd() < (setting.raintrees || 0)) put("raintree", p[0], p[2], rnd() * 6.28, {scale: 0.45 + 0.15 * rnd(), tint: [0.9 + 0.12 * rnd(), 0.95 + 0.08 * rnd(), 0.88]});
+          else put(PALMS[Math.floor(rnd() * 3)], p[0], p[2], rnd() * 6.28, {scale: 0.85 + 0.4 * rnd(), tint: [0.92 + 0.12 * rnd(), 0.95 + 0.08 * rnd(), 0.9]});
+        }
+      }
+    }
     function streets() {
       var pitch = setting.style === "glass" ? 46 : setting.style === "old" ? 26 : 31, open = setting.open || 0;
       keepPlaced();
+      shore();
       if (masts) floodlights();
       if (setting.terrace) terraces();
       pavement(1.4, true);

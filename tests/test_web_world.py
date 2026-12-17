@@ -125,7 +125,7 @@ function run(line, lanes, plan, setting) {
   out.hidden = hidden;
   // floodlight masts: their gaps along the lap
   var sea = tkSea(line, lanes, setting), wet = 0;
-  out.inSea = sea ? things.filter(function (o) { return sea(o.x, o.z) > 0; }).length : 0;
+  out.inSea = sea ? things.filter(function (o) { return sea(o.x, o.z) > 0.5; }).length : 0;      // (past the quay, halfway up its ramp)
   for (var c = 0, land = 0; c < G.verts.length; c += TK_CORNER) if (G.verts[c + 6] === 99 && G.verts[c + 12] < 1.5) {      // the land's corners under water
     land++; if (G.water && G.water(G.verts[c], G.verts[c + 2]) < 0) wet++;
   }
@@ -137,11 +137,11 @@ function run(line, lanes, plan, setting) {
     var row = hotels.filter(function (h) { return h.side === side; }).sort(function (a, b) { return a.s - b.s; });
     for (var i = 1; i < row.length; i++) if (String(row[i].o.second) === String(row[i - 1].o.second) || String(row[i].o.accent) === String(row[i - 1].o.accent)) out.alike++;
   });
-  // in the streets: where along the road's edges there is no wall (but where the pit lane meets
+  // in the streets: where along the road's edges there is no wall or rail (but where the pit lane meets
   // the road), and what solid stands in front of the wall
   out.gaps = []; out.inFront = [];
   if (setting && setting.around === "city") {
-    var walls = things.filter(function (o) { return o.mesh === "fence"; }), wnear = tkNearest(walls.map(function (o) { return o.x; }), walls.map(function (o) { return o.z; }));
+    var walls = things.filter(function (o) { return o.mesh === "fence" || o.mesh === "armco"; }), wnear = tkNearest(walls.map(function (o) { return o.x; }), walls.map(function (o) { return o.z; }));
     for (var k = 0; k < 2; k++) for (var i = 0, from = -1; i <= line.n; i++) {
       var r = i % line.n, p = G.at(r, (k ? 1 : -1) * G.edge[k][r], 0), miss = i < line.n && wnear(p[0], p[2]).d > 3 && lane(p[0], p[2]) > 9 && !(G.tunnel && G.tunnel(line.s[r]));     // (the pit wall stands by the lane)
       if (miss && from < 0) from = i;
