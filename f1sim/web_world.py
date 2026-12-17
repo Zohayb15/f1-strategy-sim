@@ -215,8 +215,8 @@ WORLD_JS = r"""
           }
           hs.push(p[1] - line.y[r]); ss.push(c[0]);
           var run = tkStep(kw + 0.8, kw + 4.5, c[0]) * (1 - tkStep(e - 0.5, e + 2, c[0])), behind = 0;
-          // tarmac up to the wall, a pavement behind it, then the streets' tarmac again
-          if (paved) { behind = tkStep(e - 0.2, e + 0.6, c[0]) * (1 - tkStep(e + 4.6, e + 5.4, c[0])); run = 1 - behind; }
+          // tarmac up to the wall, a pavement behind it; past that the ground's shader makes streets and squares
+          if (paved) { run = 1 - tkStep(e - 0.2, e + 0.6, c[0]); behind = (1 - run) * (1 - tkStep(e + 4.6, e + 5.4, c[0])); }
           row.push(corner(p, [sg * c[0], along, lane.side, lane.s, soft[k][r] * run, hard[k][r] * run, behind, brake[r], c[2] && kk > 0.02 ? kk : 0, 0]));
         });
         heights[k].push(hs); sides[k].push(ss);
@@ -290,7 +290,7 @@ WORLD_JS = r"""
     chunk(mark);
     // the land, in blocks so that those out of sight can be left out
     var base = verts.length / TK_CORNER;
-    for (j = 0; j < H; j++) for (i = 0; i < W; i++) corner([nx[i], land[j * W + i], nz[j]], [99, 0, 99, 0, 0, paved, 0, 0, 0, 0]);
+    for (j = 0; j < H; j++) for (i = 0; i < W; i++) corner([nx[i], land[j * W + i], nz[j]], [99, 0, 99, 0, 0, 0, 0, 0, 0, 0]);
     for (var bj = 0; bj < H - 1; bj += 14) for (var bi = 0; bi < W - 1; bi += 14) {
       mark = index.length;
       for (j = bj; j < Math.min(H - 1, bj + 14); j++) for (i = bi; i < Math.min(W - 1, bi + 14); i++) {
@@ -792,7 +792,8 @@ WORLD_JS = r"""
     // which building: the setting's own kind near the road, a few of the others mixed in, cheaper ones far out
     function pick(row, last) {
       var style = setting.style, tall = setting.tall || 0, u = rnd(), far = row >= 3, kinds;
-      if (style === "glass") kinds = u < (far ? 0.12 * tall : row ? 0.3 + 0.4 * tall : 0.15 + 0.35 * tall) ? ["glass_a", "glass_b", "glass_c"] : far && u < 0.75 ? ["flat_c", "low_a", "flat_a"] : ["flat_a", "flat_b", "flat_c"];
+      // (towers mostly stand a street or two back, so that the road is not a canyon)
+      if (style === "glass") kinds = u < (far ? 0.12 * tall : row ? 0.25 + 0.35 * tall : 0.05 + 0.15 * tall) ? ["glass_a", "glass_b", "glass_c"] : far && u < 0.75 ? ["flat_c", "low_a", "flat_a"] : ["flat_a", "flat_b", "flat_c"];
       else if (style === "old") kinds = u < (far ? 0.35 : row ? 0.62 : 0.86) ? ["old_a", "old_b", "old_c"] : u < 1 - 0.5 * tall * (row ? 1 : 0.3) ? ["flat_a", "flat_c", "old_c", "low_b"] : ["flat_b", "flat_a"];
       else kinds = u < (far ? 0.6 : 0.08) ? ["flat_c", "low_a", "low_b", "old_c"] : u < 1 - 0.6 * tall ? ["flat_a", "flat_c", "flat_b"] : ["flat_b", "glass_b"];
       var k = kinds[Math.floor(rnd() * kinds.length)];
@@ -818,7 +819,8 @@ WORLD_JS = r"""
         var kind = pick(r, last), L = TK_BUILDINGS[kind][0], p0 = point(a), p1 = point(a + L), tx = p1[0] - p0[0], tz = p1[1] - p0[1], len = tkFar(tx, tz);
         if (len < 0.8 * L) { a += 4; continue; }          // round the inside of a tight bend: no straight front fits
         if (rnd() > keepShare) { a += L + 3; continue; }  // an empty lot
-        var h = k ? Math.atan2(tx, tz) : Math.atan2(-tx, -tz), back = r ? 2.5 * rnd() : 1.2 * rnd() * rnd();
+        // set back from the pavement: hardly at all in an old town, more in a modern one, a plaza before a tower
+        var h = k ? Math.atan2(tx, tz) : Math.atan2(-tx, -tz), back = (r ? 2.5 : setting.style === "old" ? 1.2 * rnd() : 4) * rnd() + (/^glass/.test(kind) ? 3 + 6 * rnd() : 0);
         var x = (p0[0] + p1[0]) / 2 - Math.cos(h) * back, z = (p0[1] + p1[1]) / 2 + Math.sin(h) * back;
         var b = building(kind, x, z, h, front.need + back, {tint: tint(kind), scale: [1, 0.86 + 0.24 * rnd() + 0.2 * (setting.tall || 0) * rnd(), 1]});
         if (!b) { a += 3; continue; }
