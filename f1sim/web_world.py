@@ -773,13 +773,13 @@ WORLD_JS = r"""
     // The trackside cameras of f1sim.web_track: no high fence in front of them, and no tree, stand or
     // screen between them and the stretch of road that each one films.
     var cams = tkCams(line, bend, setting).map(function (m) {
-      var sight = [m[0], m[2]], reach = 0;
+      var sight = [m[0], m[2]], reach = 0, ys = sight.ys = [m[1]];
       for (var i = 0; i < n; i++) {
         var d = Math.abs(m[3] - line.s[i] - 40) % line.length; d = Math.min(d, line.length - d);
         if (m.cover ? (line.s[i] - m.cover[0] + 2 * line.length) % line.length > m.cover[1] - m.cover[0] : d >= line.cams.every / 2 + 15) continue;
-        sight.push(line.x[i], line.z[i]); reach = Math.max(reach, tkFar(line.x[i] - m[0], line.z[i] - m[2]));
+        sight.push(line.x[i], line.z[i]); ys.push(line.y[i]); reach = Math.max(reach, tkFar(line.x[i] - m[0], line.z[i] - m[2]));
       }
-      if (m.target) { sight.push(m.target[0], m.target[1]); reach = Math.max(reach, tkFar(m.target[0] - m[0], m.target[1] - m[2])); }      // (and its landmark)
+      if (m.target) { sight.push(m.target[0], m.target[1]); ys.push(1e9); reach = Math.max(reach, tkFar(m.target[0] - m[0], m.target[1] - m[2])); }      // (and its landmark)
       sight.reach = reach; return sight;
     });
     function inSight(x, z, room) {       // is it within room metres of a line from a camera to its road?
@@ -791,6 +791,17 @@ WORLD_JS = r"""
           if (tkFar(px - dx * u, pz - dz * u) < room) return true;
         }
         return false;
+      });
+    }
+    function below(x, z, top, room) {     // within room metres of a camera's lines, is a thing top metres up low enough under them all?
+      return cams.every(function (m, k) {
+        var px = x - m[0], pz = z - m[1];
+        if (tkFar(px, pz) > m.reach + room) return true;
+        for (var i = 2; i < m.length; i += 2) {
+          var dx = m[i] - m[0], dz = m[i + 1] - m[1], u = Math.max(0, Math.min(1, (px * dx + pz * dz) / (dx * dx + dz * dz)));
+          if (tkFar(px - dx * u, pz - dz * u) < room && m.ys[0] + (m.ys[i / 2] + 0.6 - m.ys[0]) * u < top + 1.5) return false;
+        }
+        return true;
       });
     }
     function filmed(x, z) { return cams.some(function (p) { return tkFar(p[0] - x, p[1] - z) < 40; }); }
@@ -1205,10 +1216,48 @@ WORLD_JS = r"""
         }
       }
     }
+    // Parks (setting.marks {"park": true, "from", "to", "side", "off": [near, far], "palms": share}): ground left
+    // empty inside a hairpin or on a quay, planted as a public garden: palms, trees and bushes, lawns and paths
+    // left open between them; none by the road or in a camera's sight, none hiding a landmark
+    function parks() {
+      var PALMS = ["palm_a", "palm_b", "palm_c"], TREES = ["tree_a", "tree_b", "tree_c"];
+      marked.items.forEach(function (m) {
+        if (!m.park) return;
+        // first terraced gardens, stepping down the slope (low enough to stand under the cameras' lines)
+        for (var s = m.s0 + 12; s <= m.s1 - 12; s += 16) for (var off = m.off[0] + 8; off <= m.off[1]; off += 12) {
+          if (rnd() < 0.55) continue;                // (not a grid of them: some ground left for trees)
+          var r = index(s), p = ground.at(r, m.sg * off, 0), h = heading(r) + (m.sg > 0 ? 0 : Math.PI) + 0.3 * rnd() - 0.15, sc = 0.32 + 0.22 * rnd(), f = markFoot("garden", p[0], p[2], h, sc), ok = true, lo = 1e9, hi = -1e9;
+          if (!roomFor(f, 1.5) || !below(p[0], p[2], ground.height(p[0], p[2]) + 6, Math.max(f.hx, f.hz))) continue;
+          for (var a = -1; a <= 1 && ok; a += 0.5) for (var b = -1; b <= 1 && ok; b += 0.5) {
+            var x = f.cx + f.ax[0] * f.hx * a + f.az[0] * f.hz * b, z = f.cz + f.ax[1] * f.hx * a + f.az[1] * f.hz * b, q = ground.near(x, z), y = ground.height(x, z);
+            if (q.d < ground.edge[q.side > 0 ? 1 : 0][q.i] + 3 || ground.lane(x, z).d < 10 || (ground.water && ground.water(x, z) < 2) || (plan && plan.covers(x, z, 4))) ok = false;
+            lo = Math.min(lo, y); hi = Math.max(hi, y);
+          }
+          if (!ok || hi - lo > 3.5) continue;
+          var palms = true;                          // (its palms only where no camera looks past them)
+          corners(f, function (a, b) { palms = palms && !inSight(a, b, 3); });
+          terrace(landmark("garden", p[0], p[2], h, {scale: sc}), palms);
+        }
+        for (var s = m.s0; s <= m.s1; s += 7) for (var off = m.off[0]; off <= m.off[1]; off += 7) {
+          if (rnd() < 0.3) continue;                 // (lawns and paths)
+          var r = index(s + 5 * rnd() - 2.5), p = ground.at(r, m.sg * (off + 5 * rnd() - 2.5), 0), x = p[0], z = p[2], q = ground.near(x, z);
+          if (q.d < ground.edge[q.side > 0 ? 1 : 0][q.i] + 5 || ground.lane(x, z).d < 10 || (ground.water && ground.water(x, z) < 3) || (plan && plan.covers(x, z, 8))) continue;
+          var size = 0.6 + 0.45 * rnd(), u = rnd(), f = foot(x, z, 0, 6 * size, 3 * size, 3 * size), mesh = u < (m.palms || 0.5) ? PALMS[Math.floor(rnd() * 3)] : u < 0.88 ? TREES[Math.floor(rnd() * 3)] : "bush";
+          if (inSight(x, z, 4)) {                    // under a camera's line: only a bush, and only where it stays below it
+            mesh = "bush";
+            if (!below(x, z, ground.height(x, z) + 3.2, 4)) continue;
+          }
+          if (!roomFor(f, 0.5) || blocksView(f, ground.height(x, z), 14 * size)) continue;
+          keep(f);
+          put(mesh, x, z, rnd() * 6.28, {scale: mesh === "bush" ? 0.9 + 0.7 * rnd() : size, tint: [0.88 + 0.12 * rnd(), 0.94 + 0.08 * rnd(), 0.86]}).y -= 0.15;
+        }
+      });
+    }
     function streets() {
       var pitch = setting.style === "glass" ? 46 : setting.style === "old" ? 26 : 31, open = setting.open || 0;
       keepPlaced();
       shore();
+      parks();
       if (masts) floodlights();
       if (setting.terrace) terraces();
       pavement(1.4, true);
@@ -1390,7 +1439,7 @@ WORLD_JS = r"""
     function placeMarks() {
       marked.items.forEach(function (m) {
         var q, i, h;
-        if (m.water || m.camera) return;
+        if (m.water || m.camera || m.park) return;
         if (m.mesh === "tunnel") {         // modules of 10 m over the road, a portal at each end
           var count = Math.max(1, Math.round((m.s1 - m.s0) / 10));
           for (var c = 0; c < count; c++) { q = tkAt(line, m.s0 + 5 + 10 * c); landmark("tunnel", q.x, q.z, Math.atan2(q.hx, q.hz), looks(m), q.y, 4.8); }
@@ -1422,20 +1471,27 @@ WORLD_JS = r"""
           var o = landmark(m.mesh, q[0], q[2], h, looks(m));
           o.y += m.y || 0;
           if (TK_MARKS[m.mesh][4] > 25) viewsOf(o, markFoot(m.mesh, o.x, o.z, h, o.scale), m.clear);
-          if (m.mesh === "garden" || m.mesh === "pool") {      // flat on top: its lawns, or its water (0.3 m down, in x 0 to 15), clear of the ground
-            var top = -1e9, x0 = m.mesh === "pool" ? 0 : -15, z0 = m.mesh === "pool" ? 25 : 20;
-            for (var u = 0; u <= 6; u++) for (var v = 0; v <= 6; v++) {
-              var mx = (x0 + (15 - x0) * u / 6) * o.scale, mz = (-z0 + 2 * z0 * v / 6) * o.scale;
-              top = Math.max(top, ground.height(o.x + mx * Math.cos(h) + mz * Math.sin(h), o.z - mx * Math.sin(h) + mz * Math.cos(h)));
-            }
-            o.y = top + (m.mesh === "pool" ? 0.3 : 0.05);
-          }
-          if (m.mesh === "garden") [[-14.3, -19.3], [14.3, 19.3], [14.3, -19.3], [-14.3, 19.3]].forEach(function (a, j) {   // its palms
-            var c = Math.cos(h), sn = Math.sin(h), px = o.x + (a[0] * c + a[1] * sn) * o.scale, pz = o.z + (a[1] * c - a[0] * sn) * o.scale;
-            landmarks.push({mesh: "palm_a", x: px, y: o.y, z: pz, heading: h + j, slope: 0, scale: 0.8 + 0.1 * j, tint: null});
-          });
+          if (m.mesh === "garden" || m.mesh === "pool") terrace(o, true);
         }
       });
+    }
+    // A garden or the pool flat on top, its lawns or its water (0.3 m down, in x 0 to 15) clear of the ground: where
+    // the ground falls away under it, a stone terrace (a slab) holds it up. A garden has palms at its corners (palms:
+    // false where they would stand in a camera's line).
+    function terrace(o, palms) {
+      var h = o.heading, B = TK_MARKS[o.mesh], top = -1e9, lo = 1e9, x0 = o.mesh === "pool" ? 0 : B[0], z0 = o.mesh === "pool" ? 25 : B[3];
+      for (var u = 0; u <= 6; u++) for (var v = 0; v <= 6; v++) {
+        var mx = (x0 + (B[1] - x0) * u / 6) * o.scale, mz = (-z0 + 2 * z0 * v / 6) * o.scale;
+        top = Math.max(top, ground.height(o.x + mx * Math.cos(h) + mz * Math.sin(h), o.z - mx * Math.sin(h) + mz * Math.cos(h)));
+      }
+      o.y = top + (o.mesh === "pool" ? 0.3 : 0.05);
+      corners(markFoot(o.mesh, o.x, o.z, h, o.scale), function (a, b) { lo = Math.min(lo, ground.height(a, b)); });
+      if (o.y - lo > 0.3) landmarks.push({mesh: "slab", x: o.x, y: o.y - 0.03, z: o.z, heading: h, slope: 0, scale: [(B[1] - B[0] + 0.4) * o.scale, o.y - lo + 0.6, (B[3] - B[2] + 0.4) * o.scale], tint: [0.9, 0.87, 0.8]});
+      if (o.mesh === "garden" && palms) [[-14.3, -19.3], [14.3, 19.3], [14.3, -19.3], [-14.3, 19.3]].forEach(function (a, j) {
+        var c = Math.cos(h), sn = Math.sin(h), px = o.x + (a[0] * c + a[1] * sn) * o.scale, pz = o.z + (a[1] * c - a[0] * sn) * o.scale;
+        landmarks.push({mesh: "palm_a", x: px, y: o.y, z: pz, heading: h + j, slope: 0, scale: (0.8 + 0.1 * j) * Math.min(1, o.scale + 0.2), tint: null});
+      });
+      return o;
     }
     // Jetties every "every" metres out from the quay into the water, "long" metres; yachts moored side by side
     // along both sides of each, their sterns to it; small boats by the quay.
