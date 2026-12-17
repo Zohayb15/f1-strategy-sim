@@ -87,9 +87,11 @@ class Model:
         self.done[key] = me
         return me
 
-    def place(self, name, move=(0, 0, 0), turn=0.0, lod=0, team="orange", scale=1.0, slope=0.0):
-        """turn in degrees: 0 looks along +z, 90 along +x."""
+    def place(self, name, move=(0, 0, 0), turn=0.0, lod=0, team="orange", scale=1.0, slope=0.0, tint=None):
+        """turn in degrees: 0 looks along +z, 90 along +x. ``tint`` colours a building's walls."""
         ob = bpy.data.objects.new(name, self.mesh(name, lod, team))
+        if tint is not None:
+            ob.color = (*lin(tint), 1)
         bpy.context.scene.collection.objects.link(ob)
         M = matrix(move, turn, 0, -math.degrees(math.atan(slope)), scale)
         ob.matrix_world = Matrix((S @ M @ np.linalg.inv(S)).tolist())
@@ -170,6 +172,9 @@ def material(name, look, folder, team):
     if kind == "compound":
         base = (*lin((0.95, 0.8, 0.12)), 1)
     base = mix("MULTIPLY", 1, base, tint.outputs[0])
+    if kind == "facade" and albedo:                      # the walls take the building's tint, the glass doesn't
+        own = nodes.new("ShaderNodeObjectInfo")
+        base = mix("MIX", albedo.outputs[1], mix("MULTIPLY", 1, base, own.outputs["Color"]), base)
     if kind == "light":
         glow = nodes.new("ShaderNodeEmission")
         link(base, glow.inputs[0])
@@ -182,6 +187,8 @@ def material(name, look, folder, team):
         link(picture(look["orm"], True).outputs[0], split.inputs[0])
         ao = number("MULTIPLY", ao, split.outputs[0])
         rough, metal = split.outputs[1], split.outputs[2]
+    if kind == "facade" and albedo:                      # glass is smooth
+        rough = number("ADD", number("MULTIPLY", albedo.outputs[1], 0.05 - rough), rough)
     grey = nodes.new("ShaderNodeCombineColor")
     for k in range(3):
         link(ao, grey.inputs[k])
@@ -667,7 +674,112 @@ def scene_stand(m, cars):
     look((24, 2.2, 14), (0, 4.2, 1), 0.85)
 
 
-SCENES = {"crew": scene_crew, "crewback": scene_crewback, "crewfar": scene_crewfar, "pitlane": scene_pitlane, "pitstop": scene_pitstop, "pithigh": scene_pithigh, "garagefront": scene_garage,
+TINTS = [(0.98, 0.86, 0.68), (0.96, 0.8, 0.72), (0.95, 0.93, 0.86), (0.99, 0.9, 0.62), (0.88, 0.86, 0.8), (0.97, 0.78, 0.62), (0.9, 0.92, 0.94)]
+
+
+def street_row(m, names, z0, tints=TINTS, x=0.0, lod=0):
+    """Buildings side by side along z from z0, fronts at x, looking to +x."""
+    z = z0
+    for i, n in enumerate(names):
+        long = m.head["meshes"][n].get("length") or 20
+        m.place(n, (x, 0, z + long / 2), 0, lod=lod, tint=tints[i % len(tints)])
+        z += long + 0.4
+    return z
+
+
+def city_ground():
+    ground("concrete", -300, -300, 300, 300, -0.02)
+    ground("asphalt", 4.0, -300, 16, 300, 0)
+    strip(0.0, -300, 3.8, 300, 0.01, (0.62, 0.6, 0.56))
+
+
+def scene_street(m, cars):
+    """The old town at street level, as a chase camera sees it."""
+    city_ground()
+    street_row(m, ["old_a", "old_b", "old_c", "flat_c", "old_a", "flat_a"], -40)
+    for z in range(-38, 80, 14):
+        m.place("streetlamp", (3.2, 0, z), 0)
+    for z in (-30, -2, 26, 54):
+        m.place("palm_b", (2.2, 0, z + 7), 0)
+    look((12, 1.6, -22), (0, 6, 18), 0.9)
+
+
+def scene_streetup(m, cars):
+    """The same street from across the road, higher up."""
+    city_ground()
+    street_row(m, ["old_a", "old_b", "old_c", "flat_c", "old_a", "flat_a"], -40)
+    for z in range(-38, 80, 14):
+        m.place("streetlamp", (3.2, 0, z), 0)
+    for z in (-30, -2, 26, 54):
+        m.place("palm_b", (2.2, 0, z + 7), 0)
+    look((34, 9, 14), (0, 12, 10), 0.95)
+
+
+def scene_shops(m, cars):
+    """The ground floors from 10 m, as a car passing sees them."""
+    city_ground()
+    street_row(m, ["old_b", "old_a", "flat_c", "old_c"], -30)
+    for z in range(-28, 60, 14):
+        m.place("streetlamp", (3.2, 0, z), 0)
+    m.place("palm_b", (2.2, 0, 8), 0)
+    look((10, 1.5, -12), (0, 5.5, 6), 1.0)
+
+
+def scene_skyline(m, cars):
+    """Towers and flats from far away."""
+    city_ground()
+    street_row(m, ["flat_b", "glass_a", "flat_a", "glass_b", "low_a", "glass_c", "flat_b", "low_b"], -120, x=-10)
+    look((260, 30, -60), (0, 70, 0), 0.7)
+
+
+def scene_towers(m, cars):
+    """The towers' feet from the road."""
+    city_ground()
+    street_row(m, ["glass_a", "glass_b", "glass_c", "flat_b"], -60)
+    for z in range(-58, 120, 16):
+        m.place("streetlamp", (3.2, 0, z), 0)
+    look((14, 1.8, -50), (0, 22, 10), 1.0)
+
+
+def scene_desert(m, cars):
+    """Palms, scrub and rocks on sand, a flood mast over the road."""
+    ground("sand", -300, -300, 300, 300, -0.02)
+    ground("asphalt", 4.0, -300, 16, 300, 0)
+    for i, (n, z) in enumerate((("palm_a", -12), ("palm_b", -4), ("palm_c", 3), ("palm_a", 10), ("palm_b", 18))):
+        m.place(n, (-3 - 2 * (i % 2), 0, z), 40 * i)
+    for i in range(8):
+        m.place("scrub", (-8 - 3 * (i % 3), 0, -14 + 4.5 * i), 37 * i)
+    for z in (-8, 8):
+        m.place("rock", (-12, 0, z), 30 * z)
+    m.place("floodmast", (-1.5, 0, 24), 0)
+    m.place("low_b", (-20, 0, 6), 0, tint=(0.93, 0.85, 0.7))
+    look((14, 2.0, -24), (-4, 5, 6), 0.9)
+
+
+def scene_palms(m, cars):
+    """The three palms near, and their coarser levels behind."""
+    ground("sand", -300, -300, 300, 300, 0)
+    for i, n in enumerate(("palm_a", "palm_b", "palm_c")):
+        for lod in (0, 1, 2):
+            m.place(n, (-22.0 * lod, 0, -12 + 11 * i), 0, lod=lod)
+    look((30, 5, 0), (0, 6.5, 0), 0.8)
+
+
+def scene_lods(m, cars):
+    """Each building in its three levels, side by side."""
+    city_ground()
+    z = -90
+    for n in ("old_a", "old_b", "old_c", "flat_a", "flat_b", "flat_c", "low_a", "low_b"):
+        long = m.head["meshes"][n].get("length") or 20
+        for lod in (0, 1, 2):
+            m.place(n, (-40.0 * lod, 0, z + long / 2), 0, lod=lod, tint=TINTS[lod])
+        z += long + 3
+    look((160, 60, -10), (-30, 0, -10), 0.75)
+
+
+SCENES = {"street": scene_street, "shops": scene_shops, "streetup": scene_streetup, "skyline": scene_skyline, "towers": scene_towers, "desert": scene_desert,
+          "palms": scene_palms, "lods": scene_lods,
+          "crew": scene_crew, "crewback": scene_crewback, "crewfar": scene_crewfar, "pitlane": scene_pitlane, "pitstop": scene_pitstop, "pithigh": scene_pithigh, "garagefront": scene_garage,
           "pitprops": scene_pitprops, "straight": scene_straight, "corner": scene_corner, "trees": scene_trees, "treeclose": scene_treeclose,
           "dressing": scene_dressing, "stand": scene_stand}
 

@@ -1,4 +1,4 @@
-"""The tiling ground pictures: asphalt, pit lane, grass, gravel and concrete, with normal maps.
+"""The tiling ground pictures: asphalt, pit lane, grass, gravel, concrete and sand, with normal maps.
 
 Nothing in them stands out (no single crack, stain or tuft), because the same picture repeats
 along a whole circuit. The page breaks the repeat further by mixing in a second, larger scale.
@@ -16,10 +16,12 @@ GROUND = {
     "grass": (1024, 4.0, 0.95, 56, 62),
     "gravel": (512, 2.0, 0.95, 62, 58),
     "concrete": (512, 4.0, 0.85, 66, 56),
+    "sand": (512, 2.0, 0.95, 60, 56),
 }
 MEAN = {"asphalt": (0.284, 0.282, 0.28), "asphalt_pit": (0.446, 0.443, 0.435), "grass": (0.227, 0.28, 0.137),
-        "gravel": (0.501, 0.467, 0.402), "concrete": (0.598, 0.591, 0.575)}
-HALF = ("asphalt", "asphalt_pit", "grass")                  # their normal maps are half the size
+        "gravel": (0.501, 0.467, 0.402), "concrete": (0.598, 0.591, 0.575),
+        "sand": (0.74, 0.64, 0.5)}
+HALF = ("asphalt", "asphalt_pit", "grass", "sand")                  # their normal maps are half the size
 
 
 def _linear(c):
@@ -147,6 +149,29 @@ def concrete(n, rng):
     v = 0.6 + 0.028 * cloud + 0.012 * fine - 0.12 * pores - 0.07 * crack
     rgb = np.stack([v, v * 0.988, v * 0.962 - 0.01 * cloud], -1)
     return _even(rgb, 70, "concrete"), 0.12 * fine + 0.15 * cloud - 1.0 * pores - 0.8 * crack, 0.8
+
+
+def sand(n, rng):
+    """Desert sand the wind has combed into ripples about 9 cm apart: a long gentle side up
+    the wind and a short steep one down it, crests that wander, split and join; the coarse
+    darker grains gather on the crests."""
+    waves = 22                                               # across the tile, so it repeats
+    y, x = np.meshgrid(np.arange(n), np.arange(n), indexing="ij")
+    bend = 2.2 * fbm(n, n, 3, 3, 3, rng, 0.5) + 0.5 * fbm(n, n, 7, 7, 2, rng)
+    split = 0.5 * smooth(0.3, 0.6, fbm(n, n, 5, 5, 3, rng) * 0.5 + 0.5)     # where one crest becomes two
+    phase = x / n * waves + bend + 0.15 * np.sin(y / n * 2 * np.pi * 3)
+    f = phase % 1
+    up = smooth(0.0, 0.78, f) * smooth(1.0, 0.78, f)         # gentle rise, steep fall
+    h = up + split * 0.35 * np.cos(2 * np.pi * phase * 2) * (1 - up)
+    grain = spectrum(n, n, 0.15, rng, 0.35)
+    cloud = fbm(n, n, 4, 4, 4, rng, 0.6)
+    crest = smooth(0.55, 0.95, h)
+    tone = 0.5 + 0.035 * grain + 0.04 * cloud - 0.05 * crest + 0.03 * smooth(0.8, 0.2, h)
+    d1, _, who = cells(n, n, 110, 110, rng)
+    dark = smooth(0.28, 0.1, d1) * (rng.random(110 * 110)[who] > 0.78) * (0.3 + crest)     # a few dark grains
+    tone = tone - 0.12 * dark
+    rgb = np.stack([tone * 1.0, tone * 0.9, tone * 0.72], -1)
+    return _even(rgb, 50, "sand"), h * 2.2 + 0.25 * grain - 0.8 * dark, 1.6
 
 
 def paint(name, seed=7):
