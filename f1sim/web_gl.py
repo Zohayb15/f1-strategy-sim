@@ -727,6 +727,30 @@ _UNDER_FS = """#version 300 es
 precision mediump float; in vec2 uv; uniform sampler2D albedo; out vec4 color; void main() { color = vec4(0.0, 0.0, 0.0, texture(albedo, uv).r * 0.9); }
 """
 
+# spray off a wet road (rain.y): puffs trailing behind each car, growing with its speed; thin near the camera
+# and round the car followed, so that it can still be seen through its own
+_SPRAY_VS = _FRAME + """
+layout(location = 5) in vec4 m0; layout(location = 6) in vec4 m1; layout(location = 7) in vec4 m2; layout(location = 8) in vec4 go;
+uniform vec3 right, up; out vec2 uv; out float a; flat out float seed;
+void main() {
+  int i = gl_VertexID / 6, k = gl_VertexID - i * 6; float f = float(i) / 6.0, v = clamp(go.x / 250.0, 0.0, 1.0);
+  vec2 c = vec2(k == 1 || k == 2 || k == 4 ? 0.5 : -0.5, k == 2 || k == 4 || k == 5 ? 0.5 : -0.5);
+  float r = (0.8 + 3.4 * f) * (0.55 + 0.45 * v), side = (i - (i / 2) * 2 == 0 ? -0.78 : 0.78) * (1.0 - f);
+  vec4 p = vec4(side, 0.2 + 0.42 * r, -2.2 - 24.0 * f * f * (0.35 + 0.65 * v), 1.0); vec3 C = vec3(dot(m0, p), dot(m1, p), dot(m2, p));
+  a = rain.y * smoothstep(30.0, 150.0, go.x) * pow(1.0 - f, 0.7) * 0.6 * (go.y > 0.5 ? 0.45 : 1.0) * smoothstep(2.5, 13.0, distance(eye.xyz, C));
+  uv = c + 0.5; seed = go.z + float(i) * 7.31;
+  gl_Position = VP * vec4(C + (right * c.x + up * c.y) * 2.0 * r, 1.0);
+}
+"""
+_SPRAY_FS = _HEAD + """
+in vec2 uv; in float a; flat in float seed; uniform sampler2D noise; uniform vec3 tone; out vec4 color;
+void main() {
+  float n = texture(noise, uv * 0.55 + vec2(seed * 0.137, seed * 0.071)).r * 0.6 + texture(noise, uv * 1.6 + seed * 0.29).g * 0.4;
+  float m = (1.0 - smoothstep(0.3, 1.0, length(uv - 0.5) * 2.0 + (n - 0.5) * 0.7)) * smoothstep(0.0, 0.4, uv.y);
+  color = vec4(tone * (0.9 + 0.2 * n), m * a);
+}
+"""
+
 # bright spots, spread out a little
 _GLOW_FS = """#version 300 es
 precision mediump float; in vec2 at; out vec4 color; uniform sampler2D scene; uniform vec2 way, part; uniform float first;
@@ -816,7 +840,7 @@ void main() {
 _SHADERS = {"thingV": _THING_VS, "thingF": _THING_FS, "castF": _CAST_FS, "groundV": _GROUND_VS,
             "groundF": _GROUND_FS, "fullV": _FULL_VS, "skyF": _SKY_FS, "envF": _ENV_FS,
             "backF": _BACK_FS, "underV": _UNDER_VS, "underF": _UNDER_FS, "glowF": _GLOW_FS,
-            "lastF": _LAST_FS}
+            "lastF": _LAST_FS, "sprayV": _SPRAY_VS, "sprayF": _SPRAY_FS}
 
 # ---- unpacking, and the renderer
 _GL_JS = r"""
@@ -1085,7 +1109,7 @@ _GL_JS = r"""
     }
     var G = {thing: program("thingV", "thingF"), cut: program("thingV", "thingF", ["CUT"]), cast: program("thingV", "castF", ["CAST"]), castCut: program("thingV", "castF", ["CAST", "CUT"]),
       ground: program("groundV", "groundF"), castGround: program("groundV", "castF", ["CAST"]), sky: program("fullV", "skyF", ["DEEP 0.0"]), env: program("fullV", "envF", ["DEEP 0.0"]), back: program("fullV", "backF", ["DEEP 0.999999"]),
-      under: program("underV", "underF"), glow: program("fullV", "glowF", ["DEEP 0.0"]), last: program("fullV", "lastF", ["DEEP 0.0"])};
+      under: program("underV", "underF"), spray: program("sprayV", "sprayF"), glow: program("fullV", "glowF", ["DEEP 0.0"]), last: program("fullV", "lastF", ["DEEP 0.0"])};
 
     // ---- models and pictures
     var models = [await tkModel("car.tkm"), await tkModel("world.tkm")];
@@ -1312,6 +1336,9 @@ _GL_JS = r"""
     gl.bindVertexArray(underVao); gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-0.5, -0.5, -0.5, 0.5, 0.5, -0.5, 0.5, 0.5]), gl.STATIC_DRAW);
     gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0); gl.bindBuffer(gl.ARRAY_BUFFER, underCopies);
     [5, 6, 7].forEach(function (i) { gl.enableVertexAttribArray(i); gl.vertexAttribDivisor(i, 1); gl.vertexAttribPointer(i, 4, gl.FLOAT, false, 48, (i - 5) * 16); }); gl.bindVertexArray(null);
+    var sprayVao = gl.createVertexArray(), sprayCopies = gl.createBuffer();       // spray: the car's place, then km/h, followed, a seed
+    gl.bindVertexArray(sprayVao); gl.bindBuffer(gl.ARRAY_BUFFER, sprayCopies);
+    [5, 6, 7, 8].forEach(function (i) { gl.enableVertexAttribArray(i); gl.vertexAttribDivisor(i, 1); gl.vertexAttribPointer(i, 4, gl.FLOAT, false, 64, (i - 5) * 16); }); gl.bindVertexArray(null);
 
     // ---- numbers: the shape of each place comes from the model
     var decals = document.createElement("canvas"), pen = decals.getContext("2d"), places = {}, numbered = {}, count = 0, owns = 0;
@@ -1700,6 +1727,15 @@ _GL_JS = r"""
       // leaves and fences: their edges are spread over the dots' samples
       gl.enable(gl.SAMPLE_ALPHA_TO_COVERAGE); gl.colorMask(true, true, true, false); things3d(G.cut, 1); gl.colorMask(true, true, true, true); gl.disable(gl.SAMPLE_ALPHA_TO_COVERAGE);
       gl.enable(gl.BLEND); gl.depthMask(false); gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(-1, -2); things3d(G.thing, 2); gl.disable(gl.POLYGON_OFFSET_FILL); things3d(G.thing, 3); things3d(G.cut, 4); gl.depthMask(true); gl.disable(gl.BLEND);
+      if (wetW > 0 && list.length) {                 // spray, over all the rest (its alpha leaves the scene's alone)
+        var sprayRows = new Float32Array(list.length * 16), rl = Math.hypot(view[0], view[4], view[8]) || 1, ul = Math.hypot(view[1], view[5], view[9]) || 1;
+        list.forEach(function (o, i) { for (var r = 0; r < 3; r++) for (var c = 0; c < 4; c++) sprayRows[i * 16 + r * 4 + c] = o.M0[c * 4 + r]; sprayRows[i * 16 + 12] = o.c.kmh || 0; sprayRows[i * 16 + 13] = o.c === focus ? 1 : 0; sprayRows[i * 16 + 14] = i * 3.17; });
+        gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE); gl.depthMask(false);
+        gl.useProgram(G.spray.p); gl.uniform3f(G.spray.U.right, view[0] / rl, view[4] / rl, view[8] / rl); gl.uniform3f(G.spray.U.up, view[1] / ul, view[5] / ul, view[9] / ul);
+        gl.uniform3fv(G.spray.U.tone, hour.light ? [0.22, 0.23, 0.25] : [0.78, 0.8, 0.83]);
+        gl.bindBuffer(gl.ARRAY_BUFFER, sprayCopies); gl.bufferData(gl.ARRAY_BUFFER, sprayRows, gl.DYNAMIC_DRAW); gl.bindVertexArray(sprayVao); gl.drawArraysInstanced(gl.TRIANGLES, 0, 42, list.length);
+        gl.depthMask(true); gl.disable(gl.BLEND);
+      }
 
       // to one sample a dot, then the glow, then the canvas
       gl.bindFramebuffer(gl.READ_FRAMEBUFFER, T.ms); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, T.one);
