@@ -454,7 +454,8 @@ WORLD_JS = r"""
     // stands as a wall; and the land just ashore stays above the water.
     var shore = bodies.length ? new Uint8Array(W * H) : null, sx = shore && new Float64Array(W * H), sz = shore && new Float64Array(W * H);     // shore: 1 ashore, 2 on the quay, 3 in the water
     function size(i, j) { return Math.max(nx[Math.min(W - 1, i + 1)] - nx[i], nx[i] - nx[Math.max(0, i - 1)], nz[Math.min(H - 1, j + 1)] - nz[j], nz[j] - nz[Math.max(0, j - 1)]); }
-    // a park (setting.marks {"park": true}): garden earth under it, not the town's paving, in 4 m squares
+    // a park (setting.marks {"park": true}): a lawn under it (gravel -1, which f1sim.web_gl draws as grass), not
+    // the town's paving, in 4 m squares
     var parked = {};
     marks.items.forEach(function (m) {
       if (!m.park) return;
@@ -463,7 +464,7 @@ WORLD_JS = r"""
       }
     });
     for (j = 0; j < H; j++) for (i = 0; i < W; i++) {
-      var px = nx[i], pz = nz[j], py = land[j * W + i], stone = 0, earth = parked[Math.floor(px / 4) + "," + Math.floor(pz / 4)] || 0;
+      var px = nx[i], pz = nz[j], py = land[j * W + i], stone = 0, earth = -(parked[Math.floor(px / 4) + "," + Math.floor(pz / 4)] || 0);
       if (shore) {
         var cs = size(i, j), wq = water(px, pz), o1 = j * W + i;
         shore[o1] = 1;
