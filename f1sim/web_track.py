@@ -784,7 +784,7 @@ _TRACK_JS = r"""
       p = tkAt(line, end + 40);
       m = [p.x + p.hz * (TK_HALF + 1.2), p.y + 3.2, p.z - p.hx * (TK_HALF + 1.2), end + 30, []]; look(m); cams.push(m);
     });
-    cams.around = line.length;
+    cams.around = line.length; cams.line = line;
     cams.at = function (s) { return Math.floor(tkBack(line, 0, -s) * n) % n; };       // the line's point at metre s
     function apart(a, b) { var d = Math.abs(a - b); return Math.min(d, line.length - d); }
     var hilly = Math.max.apply(null, line.y) - Math.min.apply(null, line.y) > 6;
@@ -838,11 +838,87 @@ _TRACK_JS = r"""
       cams.forEach(function (m) { var d = Math.abs(m[3] - p.place - 40) % cams.around; d = Math.min(d, cams.around - d) + (m[4][at] ? cams.around : 0); if (d < d0) { d0 = d; best = m; } });
       return {eye: best, to: [p.x, y + 0.6, p.z], fov: Math.max(0.09, Math.min(0.95, 13 / Math.max(tkFar(best[0] - p.x, best[2] - p.z), 10))), fog: 0.0004};
     }
+    var c = tkChaseAim(p, box);
+    tkClear(cams && cams.line, p, c.from);
+    return {eye: c.from, to: c.to, fov: 0.82 + 0.2 * fast, fog: 0.0007};
+  }
+  // where the chase camera stands and looks before tkClear: behind the car, along the road a little ahead
+  function tkChaseAim(p, box) {
+    var y = p.y, road = p.road, fast = Math.min(1, p.v / 92);
     var hx = p.hx + p.ahead[0], hz = p.hz + p.ahead[1], d = tkFar(hx, hz) || 1, behind = 6.4 + 0.8 * fast;
     hx /= d; hz /= d;
     // in the box: up over the rear jack man's head and a little to the lane's side, looking down at the car
     var side = 0.7 * box * (p.pitSide || 1), ahead = 9 - 5 * box;
-    return {eye: [p.x - hx * behind + p.hz * side, y + 2.05 + 1.9 * box - behind * road, p.z - hz * behind - p.hx * side], to: [p.x + hx * ahead, y + 0.35 + ahead * road, p.z + hz * ahead], fov: 0.82 + 0.2 * fast, fog: 0.0007};
+    return {from: [p.x - hx * behind + p.hz * side, y + 2.05 + 1.9 * box - behind * road, p.z - hz * behind - p.hx * side],
+      to: [p.x + hx * ahead, y + 0.35 + ahead * road, p.z + hz * ahead]};
+  }
+  // The chase camera never stands in or behind a wall, a building, a stand or a tunnel's wall: everything solid
+  // stands beyond the road's walls (ground.edge; a tunnel's walls 6.8 m out), so where the line from the car to
+  // the camera would leave that room it comes in along it, and rises as it does. Where something drawn stands
+  // in the way (the inside of a hairpin, a retaining wall), it comes nearer and rises, so that its lines to the
+  // car, to where it looks and to the road 15 and 30 m ahead stay clear. How near and how high is worked out once
+  // for each metre of the lap (cars 3 m either side of the line, the worst of them), then spread 8 m either way
+  // and softened, so that the camera eases in and out instead of jumping.
+  function tkClearAt(line, G, p, eye, to) {        // [how much of its distance it keeps, metres up] for one pose
+    var i0 = tkIndex(line, p.place - 30), i1 = tkIndex(line, p.place + 10), e = eye.slice(), keep = 1, rise = 0;
+    function room(x, z) {                // metres inside the walls, by the stretch the car is on (not a bridge over it)
+      var q = null;
+      for (var r = i0; r !== i1; r = (r + 1) % line.n) {
+        var f = tkFar(x - line.x[r], z - line.z[r]);
+        if (!q || f < q.d) q = {i: r, d: f, side: -(x - line.x[r]) * line.hz[r] + (z - line.z[r]) * line.hx[r]};
+      }
+      var w = G.edge[q.side > 0 ? 1 : 0][q.i] - 0.6;
+      if (G.tunnel && G.tunnel(line.s[q.i])) w = Math.min(w, 6.2);
+      return w - q.d;
+    }
+    var dx = eye[0] - p.x, dz = eye[2] - p.z, lo = 0, hi = -1, u;
+    for (var j = 1; j <= 10; j++) { u = j / 10; if (room(p.x + dx * u, p.z + dz * u) < 0) { hi = u; break; } lo = u; }
+    if (hi > 0) {
+      for (var k = 0; k < 6; k++) { u = (lo + hi) / 2; if (room(p.x + dx * u, p.z + dz * u) < 0) hi = u; else lo = u; }
+      keep = lo; rise = 2.4 * (1 - lo); e = [p.x + dx * lo, eye[1] + rise, p.z + dz * lo];
+    }
+    var aims = [[p.x, p.y + 0.5, p.z], to];
+    [0, 15, 30].forEach(function (a) {
+      var q = tkAt(line, p.place + a);
+      [-2, 2].forEach(function (o) { aims.push([q.x - q.hz * o, q.y + 0.6, q.z + q.hx * o]); });
+    });
+    function lift(e) {                   // how much higher it must stand to see all of them
+      var most = Math.max(0, G.over(e[0], e[2], e[1] - 0.9));
+      aims.forEach(function (t) {
+        for (var j = 1; j < 20; j++) {
+          var u = j / 20, over = G.over(e[0] + (t[0] - e[0]) * u, e[2] + (t[2] - e[2]) * u, e[1] + (t[1] - e[1]) * u) + 0.4;
+          if (over > 0) most = Math.max(most, over / (1 - u));
+        }
+      });
+      return most;
+    }
+    var up = lift(e), near = 1 - Math.min(0.45, up / 10);      // a little nearer the more it would have to rise, then up
+    if (near < 1) { e = [p.x + (e[0] - p.x) * near, e[1], p.z + (e[2] - p.z) * near]; up = lift(e); keep *= near; }
+    return [keep, rise + Math.min(up, 12)];
+  }
+  function tkClearLap(line) {
+    if (line.clear) return line.clear;
+    var G = line.ground, L = Math.ceil(line.length), keep = new Float32Array(L), rise = new Float32Array(L), w = {line: line}, s;
+    for (s = 0; s < L; s++) {
+      keep[s] = 1;
+      for (var o = -3; o <= 3; o += 3) {
+        var i = tkIndex(line, s), p = tkPose(w, {s: s, v: TK && TK.seconds ? line.v[i] / TK.seconds : 70, lane: false}, o, 0, null), c = tkChaseAim(p, 0), r = tkClearAt(line, G, p, c.from, c.to);
+        keep[s] = Math.min(keep[s], r[0]); rise[s] = Math.max(rise[s], r[1]);
+      }
+    }
+    function spread(a, most) {           // the worst within 8 m, then a tent 8 m either way
+      var b = new Float32Array(L), c = new Float32Array(L), j, k;
+      for (j = 0; j < L; j++) { var v = a[j]; for (k = -8; k <= 8; k++) { var x = a[(j + k + L) % L]; v = most ? Math.max(v, x) : Math.min(v, x); } b[j] = v; }
+      for (j = 0; j < L; j++) { var sum = 0, wt = 0; for (k = -8; k <= 8; k++) { var f = 9 - Math.abs(k); sum += b[(j + k + L) % L] * f; wt += f; } c[j] = sum / wt; }
+      return c;
+    }
+    return (line.clear = {keep: spread(keep, false), rise: spread(rise, true), n: L});
+  }
+  function tkClear(line, p, eye) {
+    if (!line || !line.ground || p.place === undefined || p.place === null) return;
+    var c = tkClearLap(line), s = ((p.place % c.n) + c.n) % c.n, j = Math.floor(s), f = s - j, k = (j + 1) % c.n;
+    var keep = c.keep[j] + (c.keep[k] - c.keep[j]) * f, rise = c.rise[j] + (c.rise[k] - c.rise[j]) * f;
+    eye[0] = p.x + (eye[0] - p.x) * keep; eye[2] = p.z + (eye[2] - p.z) * keep; eye[1] += rise;
   }
 /*TK-PURE-END*/
 
@@ -882,6 +958,7 @@ _TRACK_JS = r"""
     var ORANGE = [0.98, 0.47, 0.05], BLUE = [0.07, 0.38, 0.92], GREY = [0.5, 0.52, 0.55];
     var livery = tkLivery(D.livery, {mine: ORANGE, real: BLUE}, ask), plan = tkPitPlan(line, world.lane, livery.teams.length);
     function ready(p) {
+      if (p && line.ground) tkClearLap(line);      // the chase camera's room round the lap, before the first picture
       paint = p; waiting = false;
       if (!p) { $("tk-view").value = "map"; $("tk-view").disabled = true; box.setAttribute("data-ready", "map"); }
       ask();

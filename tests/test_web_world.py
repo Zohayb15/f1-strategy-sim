@@ -185,6 +185,37 @@ function run(line, lanes, plan, setting) {
   out.masts = things.filter(function (o) { return o.mesh === "floodmast"; }).map(function (o) { return line.s[tkNearest(line.x, line.z)(o.x, o.z).i]; }).sort(function (a, b) { return a - b; });
   return out;
 }
+// The chase camera round the whole lap, both cars' places side by side: never beyond the road's walls (a
+// tunnel's walls 6.8 m out), no wall or land between it and the car or where it looks, and no jumps
+function chase(w, setting) {
+  var line = w.line, G = line.ground, cams = tkCams(line, tkBend(line), setting), out = [];
+  function room(x, z, s) {         // metres inside the walls of the stretch at s (not of a bridge over it)
+    var q = null;
+    for (var a = s - 30; a < s + 10; a += 0.5) { var r = tkIndex(line, a), f = tkFar(x - line.x[r], z - line.z[r]); if (!q || f < q.d) q = {i: r, d: f, side: -(x - line.x[r]) * line.hz[r] + (z - line.z[r]) * line.hx[r]}; }
+    var e = G.edge[q.side > 0 ? 1 : 0][q.i]; if (G.tunnel && G.tunnel(line.s[q.i])) e = Math.min(e, 6.8); return e - q.d;
+  }
+  for (var s = 0; s < line.length; s += 3) for (var side = -1.7; side <= 1.7; side += 3.4) {
+    var i = tkIndex(line, s), p = tkPose(w, {s: s, v: line.v[i] / TK.seconds, lane: false}, side, 0, null), c = tkCamera(p, "chase", true, cams), e = c.eye, bad = false;
+    if (room(p.x, p.z, p.place) < 0) continue;
+    for (var u = 0.1; u <= 1.0001; u += 0.1) if (room(p.x + (e[0] - p.x) * u, p.z + (e[2] - p.z) * u, p.place) < 0) bad = true;
+    var aims = [[p.x, p.y + 0.5, p.z], c.to];
+    [0, 15, 30].forEach(function (a) { var q = tkAt(line, p.place + a); [-2, 2].forEach(function (o) { aims.push([q.x - q.hz * o, q.y + 0.6, q.z + q.hx * o]); }); });
+    aims.forEach(function (t) {      // the land between it and the car, where it looks, both cars' places on the road here and ahead
+      for (var u = 0.05; u < 0.96; u += 0.05) if (G.over(e[0] + (t[0] - e[0]) * u, e[2] + (t[2] - e[2]) * u, e[1] + (t[1] - e[1]) * u) > 0) bad = true;
+    });
+    if (G.over(e[0], e[2], e[1] - 0.5) > 0) bad = true;      // at least 0.5 m over what is under it
+    if (bad && (!out.length || s - out[out.length - 1] > 30)) out.push(s);
+  }
+  // and it moves smoothly: over each half metre, at most 0.4 m more than it would with nothing in the way
+  var last = null, last0 = null;
+  for (s = 0; s < line.length; s += 0.5) {
+    i = tkIndex(line, s); p = tkPose(w, {s: s, v: line.v[i] / TK.seconds, lane: false}, 0, 0, null);
+    var e1 = tkCamera(p, "chase", true, cams).eye, e0 = tkCamera(p, "chase", true, null).eye;
+    if (last && tkFar(tkFar(e1[0] - last[0] - e0[0] + last0[0], e1[2] - last[2] - e0[2] + last0[2]), e1[1] - last[1] - e0[1] + last0[1]) > 0.4) { out.push("jump " + s); break; }
+    last = e1; last0 = e0;
+  }
+  return out;
+}
 var res = {};
 __CASES__
 console.log(JSON.stringify(res));
@@ -326,6 +357,7 @@ D.track = TK = __TRACK__;
 (function () {
   var w = tkWorld(), plan = tkPitPlan(w.line, w.lane, 10), lanes = w.lane ? [w.lane] : [];
   res.real = run(w.line, lanes, plan, __SETTING__);
+  res.real.chase = chase(w, __SETTING__);
 })();
 """
 
@@ -348,6 +380,7 @@ class Real(unittest.TestCase):
                 o = json.loads(run_node(_js(case)))["real"]
                 self.assertEqual((o["markOnRoad"], o["wetRoad"], o["wetHouse"], o["wetCorner"]), ([], 0, 0, 0))
                 self.assertEqual(o["marks"] > 0, bool(setting["marks"]))
+                self.assertEqual(o["chase"], [])      # the chase camera never in or behind a wall
                 if any(m.get("mesh") == "tunnel" for m in setting["marks"]):
                     self.assertGreater(o["tunnelWall"], 6.5 + 0.1)      # the tunnel's walls clear of the road
                 if setting["around"] == "country":

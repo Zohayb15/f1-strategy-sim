@@ -276,8 +276,17 @@ WORLD_JS = r"""
         }
       }
       if (marks.tunnels.length) for (i = 0; i < n; i++) if (tunnel(line.s[i])) kerb[k][i] = 0;
+      // on the inside of a hairpin the verge stops short of the bend's middle, or the road's sides fold over
+      // the road coming out of it
+      for (i = 0; i < n; i++) if ((bend[i] > 0) === (k === 1) && wide[k][i] * Math.abs(bend[i]) > 0.85) wide[k][i] = Math.max(TK_HALF + 0.4, 0.85 / Math.abs(bend[i]));
+      // nor does it reach over another stretch of road near its height (the leg out of a hairpin; two level
+      // roads side by side already share the room between them)
+      for (i = 0; i < n; i++) if (!deck[i] && !twin[i]) for (var dv = TK_HALF + 1; dv < wide[k][i] + 2; dv += 1.5) {
+        var pv = at(i, (k ? 1 : -1) * dv, 0), qv = toLine(pv[0], pv[2]), fv = Math.abs(line.s[qv.i] - line.s[i]);
+        if (Math.min(fv, line.length - fv) > 20 && qv.d < TK_HALF + 3 && Math.abs(line.y[qv.i] - line.y[i]) < 5) { wide[k][i] = Math.max(TK_HALF + 0.4, Math.min(wide[k][i], dv - 3)); break; }
+      }
       soft[k] = tkSmooth(soft[k], n, 6, true); hard[k] = tkSmooth(hard[k], n, 6, true);
-      edge[k] = tkSmooth(edge[k], n, 10, true).map(function (e, i) { return Math.min(e, wide[k][i] - 0.8); });
+      edge[k] = tkSmooth(edge[k], n, 10, true).map(function (e, i) { return Math.min(e, Math.max(wide[k][i] - 0.8, TK_HALF + 0.3)); });
     }
     above = tkSmooth(above, n, 6, true);
     G.twin = twin;                       // another road at the same height right beside it: only a wall fits between
@@ -480,6 +489,52 @@ WORLD_JS = r"""
       for (var c = 1; c < ss.length; c++) if (a <= ss[c]) return road + hs[c - 1] + (hs[c] - hs[c - 1]) * (a - ss[c - 1]) / Math.max(ss[c] - ss[c - 1], 1e-3);
       return landAt(x, z);
     };
+    // How far what is drawn stands above y at x, z (below 0: clear), for the chase camera's lines of sight. The road
+    // and its sides, walls and skirts as drawn, on a net of 1 m (made the first time it is asked): each square keeps
+    // the spans of height they fill (a road, and a bridge 6 m over it, are two), so a line under a bridge passes and
+    // one by a retaining wall of a road above does not, wherever the road nearest is; elsewhere the land.
+    var solid = null;
+    G.over = function (x, z, y) {
+      if (!solid) {
+        solid = new Map();
+        var put = function (px, pz, py) {
+          var key = Math.floor(px) * 131072 + Math.floor(pz), c = solid.get(key);
+          if (!c) { solid.set(key, [py, py]); return; }
+          for (var h = 0; h < c.length; h += 2) if (py > c[h] - 1.2 && py < c[h + 1] + 1.2) { if (py < c[h]) c[h] = py; if (py > c[h + 1]) c[h + 1] = py; return; }
+          c.push(py, py);
+        };
+        for (var t = 0; t < index.length; t += 3) {
+          var a = index[t] * TK_CORNER, b = index[t + 1] * TK_CORNER, c = index[t + 2] * TK_CORNER;
+          if (verts[a + 6] === 99 && verts[b + 6] === 99 && verts[c + 6] === 99) continue;      // (the land net: below)
+          if (verts[a + 12] > 1.5) continue;                                                       // (water)
+          var P = [[verts[a], verts[a + 1], verts[a + 2]], [verts[b], verts[b + 1], verts[b + 2]], [verts[c], verts[c + 1], verts[c + 2]]];
+          for (var e = 0; e < 3; e++) {        // its sides, so that a wall standing upright is there too
+            var p0 = P[e], p1 = P[(e + 1) % 3], m = Math.max(1, Math.ceil(tkFar(p1[0] - p0[0], p1[2] - p0[2]) / 0.5), Math.ceil(Math.abs(p1[1] - p0[1]) / 0.8));
+            for (var u = 0; u <= m; u++) put(p0[0] + (p1[0] - p0[0]) * u / m, p0[2] + (p1[2] - p0[2]) * u / m, p0[1] + (p1[1] - p0[1]) * u / m);
+          }
+          var x0 = Math.floor(Math.min(P[0][0], P[1][0], P[2][0])), x1 = Math.max(P[0][0], P[1][0], P[2][0]), z0 = Math.floor(Math.min(P[0][2], P[1][2], P[2][2])), z1 = Math.max(P[0][2], P[1][2], P[2][2]);
+          var det = (P[1][2] - P[2][2]) * (P[0][0] - P[2][0]) + (P[2][0] - P[1][0]) * (P[0][2] - P[2][2]);
+          if (Math.abs(det) < 1e-6) continue;
+          for (var cx = x0 + 0.5; cx < x1; cx += 1) for (var cz = z0 + 0.5; cz < z1; cz += 1) {
+            var l1 = ((P[1][2] - P[2][2]) * (cx - P[2][0]) + (P[2][0] - P[1][0]) * (cz - P[2][2])) / det, l2 = ((P[2][2] - P[0][2]) * (cx - P[2][0]) + (P[0][0] - P[2][0]) * (cz - P[2][2])) / det;
+            if (l1 >= 0 && l2 >= 0 && l1 + l2 <= 1) put(cx, cz, l1 * P[0][1] + l2 * P[1][1] + (1 - l1 - l2) * P[2][1]);
+          }
+        }
+        solid.forEach(function (c) {           // spans that grew into each other become one
+          if (c.length < 4) return;
+          var o = [], q = [];
+          for (var h = 0; h < c.length; h += 2) q.push([c[h], c[h + 1]]);
+          q.sort(function (a, b) { return a[0] - b[0]; }).forEach(function (r) {
+            if (o.length && r[0] < o[o.length - 1] + 1.2) o[o.length - 1] = Math.max(o[o.length - 1], r[1]); else o.push(r[0], r[1]);
+          });
+          c.length = 0; c.push.apply(c, o);
+        });
+      }
+      var s = solid.get(Math.floor(x) * 131072 + Math.floor(z)), most = -1;
+      if (s && y > s[0] - 0.3) { for (var h = 0; h < s.length; h += 2) if (y > s[h] - 0.3) most = Math.max(most, s[h + 1] - y); return most; }
+      return landAt(x, z) - y;
+    };
+    line.ground = G;                     // (the chase camera keeps to the room between the road's walls)
     return G;
   }
 
