@@ -128,9 +128,26 @@ void main() {
 }
 """
 
-_THING_FS = _LIGHT + """
+# a city's own light in its windows after dark. g (the setting's glow): 0 as before, warm and cool;
+# 1 cool white; 2 warm with coloured ones among them; 3 warm only (and fewer of them lit)
+_ROOMS = """
+vec3 room(float h, float g) {                       // a lit window, h (0..1) picking among the city's colours
+  if (g > 2.5) return mix(vec3(1.0, 0.58, 0.26), vec3(1.0, 0.74, 0.45), step(0.5, h));
+  if (g > 1.5) return h < 0.65 ? vec3(1.0, 0.62, 0.3) : h < 0.77 ? vec3(1.0, 0.3, 0.62) : h < 0.89 ? vec3(0.3, 0.72, 1.0) : vec3(0.72, 0.4, 1.0);
+  if (g > 0.5) return mix(vec3(0.8, 0.9, 1.0), vec3(1.0, 0.84, 0.64), step(0.9, h));
+  return mix(vec3(1.0, 0.62, 0.3), vec3(0.62, 0.78, 1.0), step(0.65, h));
+}
+vec3 rooms(float g) {                               // their average, for where windows are finer than the dots
+  return g > 2.5 ? vec3(0.95, 0.63, 0.34) : g > 1.5 ? vec3(0.88, 0.57, 0.5) : g > 0.5 ? vec3(0.8, 0.86, 0.92) : vec3(0.85, 0.72, 0.56);
+}
+float lights(float g) { return g > 2.5 ? 0.35 : g > 0.5 && g < 1.5 ? 1.2 : 1.0; }   // how many are lit, against before
+"""
+
+_THING_FS = _LIGHT + _ROOMS + """
 in vec3 W, N, Q; in vec4 T, C; in vec2 uv; flat in vec4 A0, A1, A2, A3; flat in vec2 B;
-uniform int kind; uniform vec4 base, pbr, has, cell; uniform float still, shifts, thin;   // pbr: metal, rough, coat, glow; has: albedo, normal, orm, mask
+uniform int kind; uniform vec4 base, pbr, has, cell; uniform float still, shifts, thin, slab, town;   // pbr: metal, rough, coat, glow; has: albedo, normal, orm, mask; town: the glow (_ROOMS)
+// cell for a facade: windows across and up, 1 for a wash (coloured light on its walls after dark); for a light: w 2 for
+// a band, in the building's accent colour. slab: the height of a resort's roof (its anchor top)
 uniform sampler2D albedo, normals, orm, mask, decals;
 out vec4 color;
 // kinds: 0 solid, 1 paint, 2 carbon, 3 rubber, 4 glass, 5 cut-out, 6 light, 7 decal, 8 tyre compound, 9 facade
@@ -164,7 +181,7 @@ void main() {
   vec3 tint = mix(vec3(1.0), A0.rgb, still * step(0.5, A2.a));
   // the steering wheel's shift lights (15 in a row, 6.8 mm apart): the first "shifts" of them glow
   float on = shifts < 0.0 ? 1.0 : step(floor((-Q.x + 0.0476) / 0.0068 + 0.5) + 0.5, shifts) * 0.97 + 0.03;
-  if (kind == 6 && pbr.w >= 0.0) { color = vec4(film(hazed(b * tint * max(pbr.w, 0.02) * on, W)), still); return; }
+  if (kind == 6 && pbr.w >= 0.0) { color = vec4(film(hazed(b * (cell.w > 1.5 ? A2.rgb : tint) * max(pbr.w, 0.02) * on, W)), still); return; }
   if (kind == 6) { b *= 0.3; rough = 0.25; }       // a lamp switched off by the hour: a pale lens
   if (has.z > 0.5) { vec3 o = texture(orm, uv).rgb; ao *= o.r; rough *= o.g; metal *= o.b; }
   if (!gl_FrontFacing && kind != 5) n = -n;
@@ -192,15 +209,18 @@ void main() {
   vec3 shine = vec3(0.0);
   if (kind == 9) {                                  // a building: tinted walls, and windows whose glass mirrors the sky
     // (the picture's alpha is 1 / 255 on walls, 1 on glass; the glass keeps the picture's own colour)
-    b = mix(b * tint, b, pane); metal = mix(metal, 0.5, pane); rough = mix(rough, 0.1, pane); coat = max(coat, 0.7 * pane);
+    vec3 wall = b * tint; b = mix(wall, b, pane); metal = mix(metal, 0.5, pane); rough = mix(rough, 0.1, pane); coat = max(coat, 0.7 * pane);
     if (lamp.w > 0.5) {
       // after dark a share of the windows is lit, chosen by window and building; warm and cool; where
       // windows are finer than a few dots, only their average (no shimmer)
       // window numbers start again on each wall, so the wall's facing is part of the choice
-      vec2 w = uv * cell.xy, k = B + floor(normalize(N).xz * 4.0 + 0.5) * 61.0; float share = 0.18 + 0.4 * dice(vec2(7.0), B), r = dice(w, k), hue = dice(w + 0.5, k + 3.0);
-      vec3 room = mix(vec3(1.0, 0.62, 0.3), vec3(0.62, 0.78, 1.0), step(0.65, hue)) * (0.5 + 0.7 * dice(w + 0.25, k + 9.0));
+      vec2 w = uv * cell.xy, k = B + floor(normalize(N).xz * 4.0 + 0.5) * 61.0; float share = (0.18 + 0.4 * dice(vec2(7.0), B)) * lights(town), r = dice(w, k), hue = dice(w + 0.5, k + 3.0);
+      vec3 one = room(hue, town) * (0.5 + 0.7 * dice(w + 0.25, k + 9.0));
       float even = smoothstep(0.15, 0.5, length(fwidth(w)));
-      shine = mix(room * step(r, share), vec3(0.85, 0.72, 0.56) * share * 0.6, even) * pane * 0.9;
+      shine = mix(one * step(r, share), rooms(town) * share * 0.6, even) * pane * 0.9;
+      // a resort's slab: its walls washed in the building's second colour, strongest at its foot (the podium's
+      // roof, 14 m up) and under its top
+      if (cell.z > 0.5) shine += wall * A1.rgb * (1.0 - pane) * (0.3 + 2.4 * max(exp(-max(Q.y - 14.0, 0.0) / 16.0), exp(-max(slab - Q.y, 0.0) / 12.0)));
     }
   }
   if (kind == 1 || kind == 2) {
@@ -350,7 +370,8 @@ void main() {
   bump *= 1.0 - smoothstep(25.0, 120.0, far);
   n = normalize(n + vec3(bump.x, 0.0, bump.z) * 0.8);
   rough = clamp(rough + 0.1 * fade, 0.3, 1.0);
-  float s = sunlit(W, normalize(N)), ao = 1.0, fl = flood(W);
+  // after dark: the pools under the lamps stronger on the ground, and the light all round from the lamps too
+  float s = sunlit(W, normalize(N)), fl = flood(W); fl *= sqrt(fl); float ao = lamp.w > 0.5 ? 0.3 + 0.7 * min(fl, 1.0) : 1.0;
   vec3 c = lit(a, 0.0, rough, 0.0, n, n, E, ao, s * fl, 0.0, fl);
   color = vec4(film(hazed(c, W)), still);
 }
@@ -360,7 +381,7 @@ _FULL_VS = """#version 300 es
 out vec2 at; void main() { at = vec2(gl_VertexID == 1 ? 3.0 : -1.0, gl_VertexID == 2 ? 3.0 : -1.0); gl_Position = vec4(at, DEEP, 1.0); }
 """
 
-_HEAVEN = """
+_HEAVEN = _ROOMS + """
 const float PI = 3.14159265;
 float hash(vec2 p) { p = fract(p * vec2(0.1031, 0.1173)); p += dot(p, p.yx + 33.33); return fract((p.x + p.y) * p.x); }
 float soft(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * f * (f * (f * 6.0 - 15.0) + 10.0); return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), f.x), f.y); }
@@ -371,7 +392,8 @@ vec3 clear(vec3 d, vec3 S) {                        // the sky without clouds
   z = mix(z, vec3(0.86, 0.87, 0.86), 0.55 * exp(-h * 16.0));
   return z + vec3(1.0, 0.86, 0.66) * (0.10 * pow(c, 5.0) + 0.28 * pow(c, 60.0) + 1.2 * pow(c, 900.0));
 }
-// look: x the hour (0 day, 1 dusk, 2 night), y the land (0 country, 1 desert, 2 city), z how tall the city stands
+// look: x the hour (0 day, 1 dusk, 2 night), y the land (0 country, 1 desert, 2 city), z how tall the city stands,
+// w its glow (_ROOMS)
 uniform vec4 look;
 vec3 dark(vec3 d, vec3 S) {                         // the sky after sunset: dusk's afterglow, or night with a glow of lamps low down
   float h = max(d.y, 0.0), toward = clamp(0.5 + 0.5 * dot(normalize(d.xz + vec2(1e-5)), normalize(S.xz)), 0.0, 1.0), low = exp(-h * 9.0);
@@ -380,14 +402,17 @@ vec3 dark(vec3 d, vec3 S) {                         // the sky after sunset: dus
     vec3 rim = mix(vec3(0.2, 0.2, 0.3), vec3(1.3, 0.52, 0.16), pow(toward, 3.0));
     return mix(z, rim, low * mix(0.4, 1.0, pow(toward, 2.0)));
   }
-  vec3 glow = look.y > 1.5 ? vec3(0.06, 0.042, 0.028) : vec3(0.03, 0.027, 0.025);
-  return mix(vec3(0.0012, 0.0019, 0.0045), vec3(0.003, 0.0042, 0.0085), exp(-h * 4.0)) + glow * exp(-h * 16.0);
+  // night: deep navy, and low over a city an orange glow of its lamps
+  vec3 glow = look.y > 1.5 ? vec3(0.1, 0.045, 0.014) : vec3(0.045, 0.03, 0.018);
+  return mix(vec3(0.003, 0.0055, 0.016), vec3(0.007, 0.011, 0.028), exp(-h * 4.0)) + glow * exp(-h * 11.0);
 }
 // a skyline round the horizon at x (0..1 round it): the height of its roofs, and which building
 vec2 skyline(float x, float n, float o) {
   float j = floor(x * n), r = hash(vec2(j, 11.0 + o)), r2 = hash(vec2(j, 23.0 + o));
   float many = smoothstep(0.25, 0.75, soft(vec2(x * 9.0, o)));                     // the city is thicker in some directions
-  float top = (0.004 + 0.003 * r + look.z * 0.03 * pow(r2, 3.0) * many) * mix(0.6, 1.0, many);
+  // a low city stands lower, with gaps between its blocks
+  float gap = step(hash(vec2(j, 41.0 + o)), 0.6 * (1.0 - look.z) * (1.0 - 0.5 * many));
+  float top = (0.0025 + 0.002 * look.z + 0.003 * r * (0.4 + 0.6 * look.z) + look.z * 0.03 * pow(r2, 3.0) * many) * mix(0.6, 1.0, many) * (1.0 - gap);
   return vec2(top, j);
 }
 """
@@ -441,8 +466,8 @@ void main() {
         c = wall * dim;
         if (look.x > 0.5) {                     // windows: lit ones here and there, warm and cool
           vec2 q = vec2(a * n * 7.0, y * 900.0), f = fract(q), id = floor(q);
-          float on = step(hash(id + o * 31.0), 0.3) * step(0.2, f.x) * step(f.x, 0.75) * step(0.25, f.y) * step(f.y, 0.7) * step(y, b.x - 0.0012);
-          c += on * mix(vec3(1.0, 0.65, 0.32), vec3(0.65, 0.8, 1.0), step(0.6, hash(id.yx + 3.0))) * (0.15 + 0.25 * hash(id + 9.0)) * (look.x > 1.5 ? 1.0 : 0.5);
+          float on = step(hash(id + o * 31.0), 0.3 * lights(look.w)) * step(0.2, f.x) * step(f.x, 0.75) * step(0.25, f.y) * step(f.y, 0.7) * step(y, b.x - 0.0012);
+          c += on * room(hash(id.yx + 3.0), look.w) * (0.15 + 0.25 * hash(id + 9.0)) * (look.x > 1.5 ? 1.0 : 0.5);
         }
       }
     }
@@ -457,6 +482,17 @@ void main() {
     if (look.y == 1.0) { top = top * 0.4 + 0.001; far = mix(vec3(0.72, 0.68, 0.62), vec3(0.62, 0.53, 0.42), o); }
     if (look.x > 0.5) far *= dim;
     c = mix(c, far, smoothstep(top + 0.0012, top - 0.0012, y));
+  }
+  if (look.y == 1.0 && look.z > 0.0) {             // a desert town's towers, far off and low over the sand, all in one direction
+    float a = t / (2.0 * PI), j = floor(a * 900.0), arc = exp(-pow((fract(a + 0.38) - 0.5) * 12.0, 2.0));
+    float top = arc * (0.003 + look.z * 0.032 * pow(hash(vec2(j, 51.0)), 1.5)) * step(0.3, hash(vec2(j, 53.0)));
+    if (y < top) {
+      c = mix(c, vec3(0.52, 0.54, 0.57) * mix(0.8, 1.0, hash(vec2(j, 5.0))), 0.55) * (look.x > 0.5 ? dim : 1.0);
+      if (look.x > 0.5) {
+        vec2 q = vec2(a * 900.0 * 5.0, y * 1400.0), f = fract(q), id = floor(q);
+        c += step(hash(id + 61.0), 0.45 * lights(look.w)) * step(0.25, f.x) * step(f.x, 0.75) * step(0.3, f.y) * step(f.y, 0.7) * step(y, top - 0.0008) * room(hash(id.yx + 5.0), look.w) * 0.5;
+      }
+    }
   }
   if (y < 0.0) c = look.y == 0.0 && look.x == 0.0 ? vec3(0.24, 0.31, 0.27) : (look.y == 1.0 ? vec3(0.5, 0.42, 0.32) : vec3(0.25, 0.26, 0.27)) * dim;
   color = vec4(c, 1.0);
@@ -487,7 +523,7 @@ vec3 first(vec3 d) {
     ground = vec3(0.17, 0.17, 0.175);
     if (look.x > 0.5) {                             // lit windows
       vec2 q = vec2(t * 160.0 * 6.0, d.y * 140.0), id = floor(q), f = fract(q);
-      edge += step(hash(id), 0.3) * step(0.25, f.x) * step(f.x, 0.75) * step(0.3, f.y) * step(f.y, 0.75) * mix(vec3(1.0, 0.65, 0.32), vec3(0.65, 0.8, 1.0), step(0.6, hash(id.yx))) * 0.25 / dim;
+      edge += step(hash(id), 0.3 * lights(look.w)) * step(0.25, f.x) * step(f.x, 0.75) * step(0.3, f.y) * step(f.y, 0.75) * room(hash(id.yx), look.w) * 0.25 / dim;
     }
   }
   s = mix(edge * dim, s, smoothstep(trees - 0.004, trees + 0.006, d.y));
@@ -495,7 +531,7 @@ vec3 first(vec3 d) {
   if (look.x > 0.5) {                               // the floodlights round the track: bright spots for paint and glass to mirror
     for (int i = 0; i < 3; i++) {                   // far masts low down, near ones higher up
       float o = float(i), k = t * (60.0 - 18.0 * o) + 0.37 * o, m = fract(k) - 0.5, e = d.y - (0.06 + 0.12 * o + 0.06 * hash(vec2(floor(k), 7.0 + o)));
-      s += vec3(1.0, 0.98, 0.95) * (40.0 - 10.0 * o) * exp(-m * m * (700.0 - 200.0 * o) - e * e * (60000.0 - 25000.0 * o)) * step(0.35, hash(vec2(floor(k), 9.0 + o)));
+      s += vec3(1.0, 0.98, 0.95) * (64.0 - 16.0 * o) * exp(-m * m * (700.0 - 200.0 * o) - e * e * (60000.0 - 25000.0 * o)) * step(0.35, hash(vec2(floor(k), 9.0 + o)));
     }
   }
   return mix(ground, s, smoothstep(-0.012, 0.012, d.y));
@@ -715,12 +751,13 @@ _GL_JS = r"""
   // light: 0 day, 1 dusk, 2 night; around: 0 country, 1 desert, 2 city. sun: where the sky's sun is;
   // key: what casts the shadows (the sun, or after dark the floodlights, straight above), keyC its
   // colour; lamps: what the lamps of masts and street lights and the shop signs give (-1: switched off).
+  var TK_GLOW = {white: 1, colour: 2, warm: 3};                  // a city's light in its windows (_ROOMS)
   function tkHour(setting) {
     var s = setting || {}, light = s.light === "night" ? 2 : s.light === "dusk" ? 1 : 0, around = s.around === "desert" ? 1 : s.around === "city" ? 2 : 0;
-    var o = {light: light, around: around, tall: Math.max(0, Math.min(1, +s.tall || 0)), sun: TK_SUN, key: TK_SUN, keyC: [4.0, 3.68, 3.2], exposure: 1.12, haze: 0.0003, lamps: -1};
+    var o = {light: light, around: around, tall: Math.max(0, Math.min(1, +s.tall || 0)), glow: TK_GLOW[s.glow] || 0, sun: TK_SUN, key: TK_SUN, keyC: [4.0, 3.68, 3.2], exposure: 1.12, haze: 0.0003, lamps: -1};
     if (around === 1 && !light) o.haze = 0.00045;          // desert air
     if (light) {
-      o.key = tkUnit([0.09, 1, 0.05]); o.keyC = [2.7, 2.8, 3.05]; o.lamps = 1.6; o.exposure = 1.25; o.haze = 0.00035;
+      o.key = tkUnit([0.09, 1, 0.05]); o.keyC = [2.1, 2.0, 1.95]; o.lamps = 1.6; o.exposure = 1.0; o.haze = 0.00035;
       o.sun = light > 1 ? tkUnit([0.4, -0.6, 0.3]) : tkUnit([-0.75, -0.035, 0.66]);     // dusk: just under the horizon
     }
     return o;
@@ -753,22 +790,23 @@ _GL_JS = r"""
         }
       }
     }
-    // under the masts: more light round each, on the road and off it
+    // (the kerbs and the run-off beyond them catch the light too: full light 8 m past the road's edge)
+    // under the masts: more light round each, on the road and off it; darker between them, so the pools show
     var pool = null;
     if (masts && masts.length) {
-      pool = new Float32Array(size * size); var M = 36 / step;
+      pool = new Float32Array(size * size); var M = 24 / step;
       masts.forEach(function (m) {
         var cx = (m[0] - x0) / step - 0.5, cz = (m[1] - z0) / step - 0.5;
         for (b = Math.max(0, Math.floor(cz - M)); b <= Math.min(size - 1, Math.ceil(cz + M)); b++) for (a = Math.max(0, Math.floor(cx - M)); a <= Math.min(size - 1, Math.ceil(cx + M)); a++) {
-          var q = ((a - cx) * (a - cx) + (b - cz) * (b - cz)) * step * step / (18 * 18);
+          var q = ((a - cx) * (a - cx) + (b - cz) * (b - cz)) * step * step / (12 * 12);
           if (q < 4) pool[b * size + a] = Math.max(pool[b * size + a], Math.exp(-q));
         }
       });
     }
     var data = new Float32Array(size * size * 2);
     for (i = 0; i < size * size; i++) {
-      var e = Math.max(0, dist[i]), L = 0.9 * Math.exp(-e * e / 256) + 0.1 * Math.exp(-e / 40);
-      L *= pool ? 0.82 + 0.3 * pool[i] : 0.88 + 0.12 * Math.cos(at[i] * 2 * Math.PI / 52);
+      var e = Math.max(0, dist[i] - 8), L = 0.9 * Math.exp(-e * e / 256) + 0.1 * Math.exp(-e / 40);
+      L *= pool ? 0.45 + 0.75 * pool[i] : 0.88 + 0.12 * Math.cos(at[i] * 2 * Math.PI / 52);
       if (pool) L = Math.max(L, 0.5 * pool[i]);
       data[i * 2] = Math.max(0.012, L); data[i * 2 + 1] = y[i];
     }
@@ -848,8 +886,8 @@ _GL_JS = r"""
       var c = (m.color || PLAIN[m.kind] || [1, 1, 1]).map(function (v) { return Math.pow(v, 2.2); }), place = TK_PLACES.indexOf(name.replace("decal:", ""));
       return {name: name, kind: KINDS[m.kind] || 0, base: [c[0], c[1], c[2], 0.45], pbr: [m.metal === undefined ? m.kind === "paint" ? 0.25 : m.orm ? 1 : 0 : m.metal, m.rough === undefined && m.orm ? 1 : m.rough === undefined ? ROUGH[m.kind] || 0.7 : m.rough, m.coat === undefined ? COAT[m.kind] || 0 : m.coat, m.glow === undefined ? m.kind === "light" ? 1 : 0 : m.glow],
         albedo: await picture(m.albedo, true), normals: await picture(m.normal), orm: await picture(m.orm), mask: await picture(m.mask), two: !!m.doubleSided || m.kind === "cutout",
-        repeat: m.repeat || [1, 1], cell: m.kind === "cutout" ? [m.blend ? 1 : 0, 0, 0, 0] : m.kind === "facade" ? [(m.cells || [1, 1])[0], (m.cells || [1, 1])[1], 0, 0] : place < 0 ? null : [place % 2 / 2, Math.floor(place / 2) / 5, 0.5, 0.2],
-        blend: !!m.blend, hidden: m.kind === "decal" && place < 0, hour: name === "neon" ? hour.lamps : undefined};
+        repeat: m.repeat || [1, 1], cell: m.kind === "cutout" ? [m.blend ? 1 : 0, 0, 0, 0] : m.kind === "facade" ? [(m.cells || [1, 1])[0], (m.cells || [1, 1])[1], m.wash ? 1 : 0, 0] : m.kind === "light" ? [0, 0, 0, name === "band" ? 2 : 0] : place < 0 ? null : [place % 2 / 2, Math.floor(place / 2) / 5, 0.5, 0.2],
+        blend: !!m.blend, hidden: m.kind === "decal" && place < 0, hour: name === "neon" || name === "band" ? hour.lamps : undefined};
     }
     // a mesh ready to draw: for each level of detail its own buffers, with room for copies (64 bytes
     // each: three rows of the place, then four colours)
@@ -902,6 +940,7 @@ _GL_JS = r"""
     }
     if (!things.body || !things.wheel_front || !things.wheel_rear || gone) return null;
     ["pitgantry", "pitlight"].forEach(function (name) { if (things[name]) things[name].lods.forEach(function (l) { l.thin = true; }); });
+    for (name in things) if (things[name].anchors.top) things[name].lods.forEach(function (l) { l.slab = things[name].anchors.top[1]; });
     // plain blocks made here, for the paddock: [x0, y0, z0, x1, y1, z1, grey] each (+x towards the lane)
     var blockLook = {block: await material("block", {kind: "solid", rough: 0.55})};
     function blocks(name, list) {
@@ -1106,7 +1145,8 @@ _GL_JS = r"""
     gl.disable(gl.DEPTH_TEST); gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
     var skyMap = texture(UNITS.skyMap, gl.TEXTURE_2D, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
     gl.texStorage2D(gl.TEXTURE_2D, 1, gl.R11F_G11F_B10F, 4096, 1024); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, skyMap, 0);
-    var LOOK = [hour.light, hour.around, hour.tall, 0];
+    var LOOK = [hour.light, hour.around, hour.tall, hour.glow];
+    [G.thing, G.cut].forEach(function (g) { gl.useProgram(g.p); gl.uniform1f(g.U.town, hour.glow); });
     gl.useProgram(G.env.p); gl.uniform4fv(G.env.U.look, LOOK); gl.useProgram(G.ground.p); gl.uniform4fv(G.ground.U.look, LOOK); gl.uniform4fv(G.ground.U.sand, sand);
     gl.useProgram(G.sky.p); gl.uniform3fv(G.sky.U.S, hour.sun); gl.uniform4fv(G.sky.U.look, LOOK); gl.enable(gl.SCISSOR_TEST);
     for (f = 0; f < 4; f++) { gl.bindFramebuffer(gl.FRAMEBUFFER, fbo); gl.viewport(0, 0, 4096, 1024); gl.scissor(f * 1024, 0, 1024, 1024); whole(); gl.flush(); await tkPause(); }
@@ -1170,9 +1210,11 @@ _GL_JS = r"""
       var k = size > (t.car ? 0.42 : 0.3) ? 0 : size > (t.car ? 0.1 : 0.06) ? 1 : 2;
       return t.lods[Math.min(t.lods.length - 1, k + coarser)];
     }
-    function choose(planes, eye, t, cut, coarser) {       // the scenery that this camera (or the sun) sees
+    // dark: for the shadows of the lamps above, which the masts and street lights themselves do not cast
+    function choose(planes, eye, t, cut, coarser, dark) {       // the scenery that this camera (or the sun) sees
       for (var i = 0; i < scenery.length; i++) {
         var set = scenery[i], th = set.t, f = set.f;
+        if (dark && TK_LIT.indexOf(th.name) >= 0) continue;
         for (var c = 0; c < set.cells.length; c++) {
           var cell = set.cells[c], d = tkFar(tkFar(cell.at[0] - eye[0], cell.at[1] - eye[1]), cell.at[2] - eye[2]) - cell.r;
           if ((d > 0 && th.r * t / d < cut) || !tkSees(planes, cell.at[0], cell.at[1], cell.at[2], cell.r)) continue;
@@ -1260,7 +1302,7 @@ _GL_JS = r"""
         for (var k = 0; k < l.parts.length; k++) {
           var p = l.parts[k], m = p.m;
           if (p.pass !== pass) continue;
-          if (!on) { on = true; gl.bindVertexArray(l.vao); shape(U, l); gl.uniform1f(U.still, l.car ? 0 : 1); gl.uniform1f(U.thin, l.thin ? 1 : 0); }
+          if (!on) { on = true; gl.bindVertexArray(l.vao); shape(U, l); gl.uniform1f(U.still, l.car ? 0 : 1); gl.uniform1f(U.thin, l.thin ? 1 : 0); gl.uniform1f(U.slab, l.slab || 0); }
           if (m !== last) {
             last = m;
             if (m.two !== two) { two = m.two; if (two) gl.disable(gl.CULL_FACE); else gl.enable(gl.CULL_FACE); }
@@ -1360,12 +1402,13 @@ _GL_JS = r"""
         var ahead = k && !cam.still ? 90 : 0, m = shadowView(s, [f.x + dx / dl * ahead, f.y, f.z + dz / dl * ahead]); shade.push(tkTimes(HALF, m));
         bind(s.unit, gl.TEXTURE_2D, null);
         s.kept = q[5] > 1 ? shade[k] : null; s.box = box[0];
-        if (!q[1] && k) return;
+        if (!q[1] && k || hour.light && !k) return;          // after dark only the wide map is read (sunlit)
         gl.bindFramebuffer(gl.FRAMEBUFFER, s.b); gl.viewport(0, 0, s.size, s.size); gl.clear(gl.DEPTH_BUFFER_BIT);
         var p = tkPlanes(m), flat32 = new Float32Array(m); reset();
         chooseCars(list, p, k ? eye : [f.x, f.y, f.z], k ? 2 : 30, 0.01, k ? 1 : 0);
-        choose(p, [f.x, f.y, f.z], k ? 3 : 8, 0.006, k ? 1 : 0); chooseProps(props, p, [f.x, f.y, f.z], k ? 3 : 8, 0.006, k ? 1 : 0); send();
-        [[G.cast, false], [G.castCut, true]].forEach(function (a) {
+        choose(p, [f.x, f.y, f.z], k ? 3 : 8, 0.006, k ? 1 : 0, hour.light > 0); chooseProps(props, p, [f.x, f.y, f.z], k ? 3 : 8, 0.006, k ? 1 : 0); send();
+        // after dark leaves, fences and crowds cast nothing: many lamps all round leave no shadow of them to see
+        (hour.light ? [[G.cast, false]] : [[G.cast, false], [G.castCut, true]]).forEach(function (a) {
           gl.useProgram(a[0].p); gl.uniformMatrix4fv(a[0].U.press, false, flat32);
           for (i = 0; i < used.length; i++) {
             var l = used[i], on = false;
