@@ -84,7 +84,8 @@ WORLD_JS = r"""
   }
   var TK_CORNER = 16;
   // A circuit with the sea on one side (setting.sea, f1sim.web_setting): it lies past the circuit's long side
-  // away from the pits, from 40 m beyond its furthest road. Gives how much is sea at x, z (0 to 1), or null.
+  // away from the pits, its shore 40 m beyond the road on that side, following it. Gives how much is sea at
+  // x, z (0 to 1), or null.
   function tkSea(line, lanes, setting) {
     if (!setting || !setting.sea) return null;
     var n = line.n, mx = 0, mz = 0, cxx = 0, czz = 0, cxz = 0, i;
@@ -97,10 +98,22 @@ WORLD_JS = r"""
       if ((lx - mx) * vx + (lz - mz) * vz > 0) { vx = -vx; vz = -vz; }
     }
     for (i = 0; i < n; i++) far = Math.max(far, line.x[i] * vx + line.z[i] * vz);
-    var sea = function (x, z) { return tkStep(far + 40, far + 70, x * vx + z * vz); }, edge = far + 55;
-    // as a body of water (tkMarks): its shore a straight quay 55 m past the furthest road
+    // the shore follows the road on that side, 40 m past the furthest of it within 150 m along the coast (u)
+    var u0 = 1e9, u1 = -1e9, E = [], k;
+    for (i = 0; i < n; i++) { var u = line.x[i] * vz - line.z[i] * vx; u0 = Math.min(u0, u); u1 = Math.max(u1, u); }
+    u0 -= 400; u1 += 400;
+    for (k = 0; k <= (u1 - u0) / 10; k++) E.push(-1e9);
+    for (i = 0; i < n; i++) {
+      var ui = (line.x[i] * vz - line.z[i] * vx - u0) / 10, p = line.x[i] * vx + line.z[i] * vz;
+      for (k = Math.max(0, Math.ceil(ui - 15)); k <= Math.min(E.length - 1, ui + 15); k++) E[k] = Math.max(E[k], p);
+    }
+    E = E.map(function (e) { return e < -1e8 ? far : e; });
+    E = E.map(function (e, j) { var s = 0, c = 0; for (k = Math.max(0, j - 5); k <= Math.min(E.length - 1, j + 5); k++) { s += Math.max(E[k], e); c++; } return s / c + 40; });
+    function edge(x, z) { var f = Math.max(0, Math.min(E.length - 1.001, (x * vz - z * vx - u0) / 10)), j = Math.floor(f); return E[j] + (E[j + 1] - E[j]) * (f - j); }
+    var sea = function (x, z) { var e = edge(x, z); return tkStep(e - 15, e + 15, x * vx + z * vz); };
+    // as a body of water (tkMarks): its shore that quay
     sea.body = {level: Math.min.apply(null, line.y) - 1.5, near: function (x, z) {
-      var d = edge - (x * vx + z * vz);
+      var d = edge(x, z) - (x * vx + z * vz);
       return {d: d, x: x + d * vx, z: z + d * vz, exact: true};
     }};
     return sea;
