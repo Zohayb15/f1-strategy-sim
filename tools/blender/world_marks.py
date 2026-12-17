@@ -292,27 +292,41 @@ def three_towers(lod):
 # ---- Monaco
 
 def tunnel(lod):
-    """10 m of the harbour tunnel: a wall on the land side, columns open to the sea, lamps in the roof."""
+    """10 m of the harbour tunnel: a pale wall on the land side with a dark dado, square columns open to
+    the sea, cross beams, rows of lamps in the roof; a hotel's lower floors and a terrace on top."""
     k = Kit(306)
-    c = (0.78, 0.76, 0.72)
-    skip = "zZy"
-    k.box("concrete", (-7.8, DEEP, -5), (-6.8, 6.0, 5), METRES, c, skip=skip)               # the wall
-    k.box("concrete", (-7.8, 6.0, -5), (7.8, 7.2, 5), METRES, (0.6, 0.59, 0.57), skip="zZ")   # the roof
-    k.box("concrete", (6.8, 5.0, -5), (7.8, 6.0, 5), METRES, c, skip="zZ")                     # the beam over the columns
-    for z in (-2.5, 2.5):
-        k.box("concrete", (6.9, DEEP, z - 0.45), (7.7, 5.0, z + 0.45), METRES, c, skip="yY")
-    if lod < 2:
-        k.box("concrete", (6.8, DEEP, -5), (7.6, 1.0, 5), METRES, (0.7, 0.68, 0.65), skip="zZy")      # a low wall to the sea
-        k.box("concrete", (-6.8, DEEP, -5), (-6.4, 0.18, 5), METRES, (0.75, 0.74, 0.72), skip="zZy")  # the kerb
-        for x in (-3.1, 3.1):                                           # strip lamps in the roof
-            for z in (-3.4, 0.0, 3.4):
-                k.box("prop", (x - 0.25, 5.82, z - 0.75), (x + 0.25, 6.0, z + 0.75), R["metal"], (0.3, 0.3, 0.3), skip="Y")
-                k.quad("lamp", (x - 0.18, 5.81, z + 0.65), (x - 0.18, 5.81, z - 0.65), (x + 0.18, 5.81, z - 0.65), (x + 0.18, 5.81, z + 0.65), R["plain"],
-                       normal=(0, -1, 0))
-        # a building's edge on the roof, its front a little back from the sea
-        wall(k, "facade_old", (-1.0, 5.0), (-1.0, -5.0), 7.2, 14.4, 0.0, 7.2, "old")
-        k.box("prop", (-7.8, 14.4, -5), (-0.6, 14.9, 5), R["plain"], (0.9, 0.88, 0.84), skip="zZ")
-        k.box("prop", (7.0, 7.2, -5), (7.8, 8.2, 5), R["plain"], (0.88, 0.86, 0.82), skip="zZy")      # the roof's parapet
+    c, pale, dado, soffit = (0.8, 0.78, 0.74), (0.9, 0.88, 0.83), (0.42, 0.42, 0.43), (0.62, 0.61, 0.58)
+    if lod == 2:
+        k.box("concrete", (-7.8, DEEP, -5), (-6.8, 6.0, 5), METRES, pale, skip="zZy")
+        k.box("concrete", (-7.8, 6.0, -5), (7.8, 7.2, 5), METRES, soffit, skip="zZ")
+        k.box("concrete", (6.8, 5.0, -5), (7.8, 6.0, 5), METRES, c, skip="zZY")
+        k.box("concrete", (6.9, DEEP, -0.45), (7.7, 5.0, 0.45), METRES, c, skip="yYx")
+        wall(k, "facade_old", (-1.0, 5.0), (-1.0, -5.0), 7.2, 17.1, 0.0, 7.2, "old", seg=1e9)
+        return k
+    # the land side: a wall, pale above a dark dado, a kerb
+    k.quad("concrete", (-6.8, 1.3, 5), (-6.8, 1.3, -5), (-6.8, 6.0, -5), (-6.8, 6.0, 5), METRES, pale, st=(0, -6.0, 10, -1.3))
+    k.quad("concrete", (-6.8, DEEP, 5), (-6.8, DEEP, -5), (-6.8, 1.3, -5), (-6.8, 1.3, 5), METRES, dado, st=(0, -1.3, 10, -DEEP))
+    k.box("prop", (-6.8, 1.25, -5), (-6.7, 1.4, 5), R["metal"], (0.75, 0.75, 0.76), skip="zZx")
+    k.box("concrete", (-6.8, DEEP, -5), (-6.35, 0.18, 5), METRES, (0.75, 0.74, 0.72), skip="zZyx")
+    k.box("concrete", (-7.8, 6.0, -5), (7.8, 7.2, 5), METRES, soffit, skip="zZ")                 # the roof
+    k.box("concrete", (6.8, 5.0, -5), (7.8, 6.0, 5), METRES, c, skip="zZY")                      # the beam over the columns
+    for z in (-2.5, 2.5):                                               # columns, a cross beam over each
+        k.box("concrete", (6.9, DEEP, z - 0.45), (7.7, 5.0, z + 0.45), METRES, c, skip="yY", bevel=0.05 if lod == 0 else 0)
+        k.box("concrete", (-6.8, 5.35, z - 0.3), (6.8, 6.0, z + 0.3), METRES, soffit, skip="xXY")
+    k.box("concrete", (6.8, DEEP, -5), (7.6, 1.0, 5), METRES, (0.7, 0.68, 0.65), skip="zZy")          # a low wall to the sea
+    for x in (-3.2, 0.0, 3.2) if lod == 0 else (-3.2, 3.2):            # rows of lamps in the roof
+        for z in (-3.75, -1.25, 1.25, 3.75):
+            k.box("prop", (x - 0.22, 5.85, z - 0.55), (x + 0.22, 6.0, z + 0.55), R["metal"], (0.3, 0.3, 0.3), skip="Y")
+            k.quad("lamp", (x - 0.16, 5.84, z + 0.48), (x - 0.16, 5.84, z - 0.48), (x + 0.16, 5.84, z - 0.48), (x + 0.16, 5.84, z + 0.48), R["plain"],
+                   normal=(0, -1, 0), tint=(1.0, 0.86, 0.62) if x else WHITE)
+    # on the roof: a hotel's lower floors, set back, and a terrace with a railing to the sea
+    wall(k, "facade_old", (-1.0, 5.0), (-1.0, -5.0), 7.2, 17.1, 0.0, 7.2, "old")
+    k.box("prop", (-1.0, 16.9, -5), (-0.55, 17.5, 5), R["plain"], (0.93, 0.92, 0.88), skip="zZx")
+    k.box("prop", (-7.8, 17.1, -5), (-1.0, 17.3, 5), R["plain"], (0.5, 0.5, 0.5), skip="zZy")
+    k.box("prop", (-1.0, 9.9, -5), (0.4, 10.1, 5), R["plain"], (0.93, 0.92, 0.88), skip="zZ")
+    k.box("prop", (7.2, 7.2, -5), (7.8, 7.9, 5), R["plain"], (0.88, 0.86, 0.82), skip="zZy")       # the terrace's edge
+    from world_city import rail
+    rail(k, (7.5, 5.0), (7.5, -5.0), 7.9, 1.0, PALM["rail_iron"])
     return k
 
 
