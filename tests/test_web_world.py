@@ -234,7 +234,11 @@ function run(line, lanes, plan, setting) {
     }
     if (bad) out.markOnRoad.push(o.mesh + "@" + Math.round(line.s[G.near(o.x, o.z).i]));
     if (o.mesh === "marina_hotel") {   // across the road: its walls short of its blocks, nothing else under it
-      out.hotel = {walls: 0, under: []};
+      out.hotel = {walls: 0, under: [], cams: []};
+      tkCams(line, tkBend(line), setting).forEach(function (m) {       // no TV camera in its shell or just off its glass ends
+        var dx = m[0] - o.x, dz = m[2] - o.z, ax = (dx * c - dz * s) / sc, az = (dx * s + dz * c) / sc;
+        if (Math.abs(ax) < B[1] + 5 && Math.abs(az) < B[3] + 15) out.hotel.cams.push(Math.round(m[3]));
+      });
       for (var i = 0; i < line.n; i++) for (var k = 0; k < 2; k++) {
         var e = G.at(i, (k ? 1 : -1) * G.edge[k][i], 0), dx = e[0] - o.x, dz = e[2] - o.z, ax = (dx * c - dz * s) / sc, az = (dx * s + dz * c) / sc;
         if (Math.abs(az) < B[3] + 2 && Math.abs(ax) > 12.8 && Math.abs(ax) < 40) out.hotel.walls++;
@@ -489,7 +493,7 @@ class Real(unittest.TestCase):
                 o = json.loads(run_node(_js(case)))["real"]
                 self.assertEqual((o["markOnRoad"], o["wetRoad"], o["wetHouse"], o["wetCorner"]), ([], 0, 0, 0))
                 if any(m.get("mesh") == "marina_hotel" for m in setting["marks"]):
-                    self.assertEqual(o["hotel"], {"walls": 0, "under": []})      # across the road, clear under it
+                    self.assertEqual(o["hotel"], {"walls": 0, "under": [], "cams": []})      # across the road, clear under it, no camera in it
                 self.assertEqual(o["marks"] > 0, any(m.get("mesh") for m in setting["marks"]))
                 self.assertEqual(o["chase"], [])      # the chase camera never in or behind a wall
                 for mark, seconds in o["sights"].items():      # every landmark in the picture, unhidden, 3 s of a lap

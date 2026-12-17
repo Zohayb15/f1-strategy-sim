@@ -830,18 +830,11 @@ _TRACK_JS = r"""
       if (!best) return;
       m = [best[1], best[2], best[3], best[4] + 40, []]; m.cover = [best[4] - 50, best[4] + 30]; m.aim = c.toward; m.target = [tx, tz]; cams.push(m);
     });
-    marked.across.forEach(function (a) {   // under a landmark across the road: one camera past its far end, looking back through it
-      var p = tkAt(line, a[1] + 5), m = [p.x - p.hz * (TK_HALF + 1.6), p.y + 3, p.z + p.hx * (TK_HALF + 1.6), a[1] + 5, []];
-      m.cover = [a[0] - 20, a[1]]; cams.push(m);
-    });
     cams.around = line.length; cams.line = line;
     cams.frame = sand ? 8.5 : 13;        // how many metres high its picture is at the car (in the desert tighter: less sand in front)
     cams.at = function (s) { return Math.floor(tkBack(line, 0, -s) * n) % n; };       // the line's point at metre s
     cams.forEach(function (m) {          // a tunnel's cameras film only their own stretch: elsewhere the car is hidden
       if (m.cover) for (var i = 0; i < n; i++) { var f = (line.s[i] - m.cover[0] + 2 * line.length) % line.length; m[4][i] = f > m.cover[1] - m.cover[0]; }
-      else marked.across.forEach(function (a) {      // the others do not see under a landmark across the road
-        for (var i = 0; i < n; i++) { var f = (line.s[i] - a[0] + 2 * line.length) % line.length; if (f <= a[1] - a[0]) m[4][i] = true; }
-      });
     });
     function apart(a, b) { var d = Math.abs(a - b); return Math.min(d, line.length - d); }
     var hilly = Math.max.apply(null, line.y) - Math.min.apply(null, line.y) > 6;
