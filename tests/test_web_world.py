@@ -219,8 +219,9 @@ function run(line, lanes, plan, setting) {
   things.forEach(function (o) {
     if (!o.mark) return;
     out.marks++;
-    var B = TK_MARKS[o.mesh], sc = typeof o.scale === "number" ? o.scale : 1, c = Math.cos(o.heading), s = Math.sin(o.heading);
-    function place(mx, mz) { return [o.x + (mx * c + mz * s) * sc, o.z + (-mx * s + mz * c) * sc]; }
+    var B = TK_MARKS[o.mesh], sx = typeof o.scale === "number" ? o.scale : Array.isArray(o.scale) ? o.scale[0] : 1, sz = Array.isArray(o.scale) ? o.scale[2] : sx;
+    var sc = Math.max(sx, sz), c = Math.cos(o.heading), s = Math.sin(o.heading);      // (a garden may be [x, y, z])
+    function place(mx, mz) { return [o.x + mx * sx * c + mz * sz * s, o.z - mx * sx * s + mz * sz * c]; }
     if (o.mesh === "tunnel") {
       for (var side = -1; side <= 1; side += 2) for (var mz = -5; mz <= 5; mz += 1) { var w = place(6.8 * side, mz); out.tunnelWall = Math.min(out.tunnelWall, road(w[0], w[1])); }
       return;

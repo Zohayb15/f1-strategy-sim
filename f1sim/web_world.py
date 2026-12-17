@@ -1224,36 +1224,42 @@ WORLD_JS = r"""
     // empty inside a hairpin or on a quay, planted as a public garden: palms, trees and bushes, lawns and paths
     // left open between them; none by the road or in a camera's sight, none hiding a landmark
     function parks() {
-      var PALMS = ["palm_a", "palm_b", "palm_c"], TREES = ["tree_a", "tree_b", "tree_c"];
+      var PALMS = ["palm_a", "palm_b", "palm_c"], TREES = ["tree_a", "tree_b", "tree_c", "tree_d", "tree_e", "tree_f"], LOW = ["bush", "bush", "scrub"];
+      var CORNERS = ["palm_a", "palm_b", "tree_c", "tree_d", "bush"], BEDS = [null, [1, 0.82, 0.76], [0.96, 0.88, 0.7], [0.8, 0.85, 0.92], [0.78, 0.62, 0.5]];
       marked.items.forEach(function (m) {
         if (!m.park) return;
         // first terraced gardens, stepping down the slope (low enough to stand under the cameras' lines)
-        for (var s = m.s0 + 12; s <= m.s1 - 12; s += 16) for (var off = m.off[0] + 8; off <= m.off[1]; off += 12) {
-          if (rnd() < 0.55) continue;                // (not a grid of them: some ground left for trees)
-          var r = index(s), p = ground.at(r, m.sg * off, 0), h = heading(r) + (m.sg > 0 ? 0 : Math.PI) + 0.3 * rnd() - 0.15, sc = 0.32 + 0.22 * rnd(), f = markFoot("garden", p[0], p[2], h, sc), ok = true, lo = 1e9, hi = -1e9;
-          if (!roomFor(f, 1.5) || !below(p[0], p[2], ground.height(p[0], p[2]) + 6, Math.max(f.hx, f.hz))) continue;
+        // (each its own: long or wide, its beds' gravel tinted, and at its corners a pair or four of palms or trees)
+        // (then small ones, lawns a few metres across, where the slope or the cameras' lines leave no room for more)
+        for (var pass = 0; pass < 2; pass++) for (var s = m.s0 + 10; s <= m.s1 - 10; s += pass ? 7 : 12) for (var off = m.off[0] + 7; off <= m.off[1]; off += pass ? 6 : 10) {
+          if (rnd() < (pass ? 0.2 : 0.4)) continue;  // (not a grid of them: some ground left for trees)
+          var r = index(s + 6 * rnd() - 3), p = ground.at(r, m.sg * (off + 4 * rnd() - 2), 0), h = heading(r) + (m.sg > 0 ? 0 : Math.PI) + (rnd() < 0.3 ? Math.PI / 2 : 0) + 0.3 * rnd() - 0.15;
+          if (pass && !inSight(p[0], p[2], 4)) continue;      // (small ones only under the cameras' lines, where no tree may stand)
+          var sc = pass ? 0.14 + 0.1 * rnd() : 0.28 + 0.26 * rnd(), aspect = 0.6 + 0.95 * rnd(), size = [sc * aspect, sc, sc / aspect], f = markFoot("garden", p[0], p[2], h, size), ok = true, lo = 1e9, hi = -1e9;
+          if (!roomFor(f, 1.5)) continue;
           for (var a = -1; a <= 1 && ok; a += 0.5) for (var b = -1; b <= 1 && ok; b += 0.5) {
             var x = f.cx + f.ax[0] * f.hx * a + f.az[0] * f.hz * b, z = f.cz + f.ax[1] * f.hx * a + f.az[1] * f.hz * b, q = ground.near(x, z), y = ground.height(x, z);
             if (q.d < ground.edge[q.side > 0 ? 1 : 0][q.i] + 3 || ground.lane(x, z).d < 10 || (ground.water && ground.water(x, z) < 2) || (plan && plan.covers(x, z, 4))) ok = false;
             lo = Math.min(lo, y); hi = Math.max(hi, y);
           }
-          if (!ok || hi - lo > 3.5) continue;
-          var palms = true;                          // (its palms only where no camera looks past them)
-          corners(f, function (a, b) { palms = palms && !inSight(a, b, 3); });
-          terrace(landmark("garden", p[0], p[2], h, {scale: sc}), palms);
+          if (!ok || hi - lo > 6 || !below(f.cx, f.cz, hi + 4 * sc, f.r)) continue;      // (on a stone terrace where the ground falls)
+          var palms = CORNERS[Math.floor(rnd() * CORNERS.length)];      // (trees at its corners only where no camera looks past them)
+          corners(f, function (a, b) { if (inSight(a, b, 3)) palms = palms === "bush" ? palms : false; });
+          terrace(landmark("garden", p[0], p[2], h, {scale: size, tint: BEDS[Math.floor(rnd() * BEDS.length)]}), palms);
         }
-        for (var s = m.s0; s <= m.s1; s += 7) for (var off = m.off[0]; off <= m.off[1]; off += 7) {
-          if (rnd() < 0.3) continue;                 // (lawns and paths)
-          var r = index(s + 5 * rnd() - 2.5), p = ground.at(r, m.sg * (off + 5 * rnd() - 2.5), 0), x = p[0], z = p[2], q = ground.near(x, z);
+        for (var s = m.s0; s <= m.s1; s += 5.5) for (var off = m.off[0]; off <= m.off[1]; off += 5.5) {
+          if (rnd() < 0.2) continue;                 // (lawns and paths)
+          var r = index(s + 4 * rnd() - 2), p = ground.at(r, m.sg * (off + 4 * rnd() - 2), 0), x = p[0], z = p[2], q = ground.near(x, z);
           if (q.d < ground.edge[q.side > 0 ? 1 : 0][q.i] + 5 || ground.lane(x, z).d < 10 || (ground.water && ground.water(x, z) < 3) || (plan && plan.covers(x, z, 8))) continue;
-          var size = 0.6 + 0.45 * rnd(), u = rnd(), f = foot(x, z, 0, 6 * size, 3 * size, 3 * size), mesh = u < (m.palms || 0.5) ? PALMS[Math.floor(rnd() * 3)] : u < 0.88 ? TREES[Math.floor(rnd() * 3)] : "bush";
-          if (inSight(x, z, 4)) {                    // under a camera's line: only a bush, and only where it stays below it
-            mesh = "bush";
-            if (!below(x, z, ground.height(x, z) + 3.2, 4)) continue;
+          var size = 0.7 + 0.5 * rnd(), u = rnd(), mesh = u < (m.palms || 0.5) ? PALMS[Math.floor(rnd() * 3)] : u < 0.9 ? TREES[Math.floor(rnd() * TREES.length)] : "bush";
+          if (inSight(x, z, 4)) {                    // under a camera's line: only something low (bushes, scrub),
+            mesh = LOW[Math.floor(rnd() * LOW.length)];      // and only where it stays below it
+            if (!below(x, z, ground.height(x, z) + 3.2, 4)) { mesh = "scrub"; if (!below(x, z, ground.height(x, z) + 1.6, 3)) continue; }
           }
-          if (!roomFor(f, 0.5) || blocksView(f, ground.height(x, z), 14 * size)) continue;
+          var low = mesh === "bush" || mesh === "scrub", sc = low ? 0.9 + 0.8 * rnd() : size, half = low ? 0.9 * sc : 3 * size, f = foot(x, z, 0, 2 * half, half, half);
+          if (!roomFor(f, low ? 0 : 0.5) || blocksView(f, ground.height(x, z), low ? 2 * sc : 14 * size)) continue;      // (a bush takes only its own ground)
           keep(f);
-          put(mesh, x, z, rnd() * 6.28, {scale: mesh === "bush" ? 0.9 + 0.7 * rnd() : size, tint: [0.88 + 0.12 * rnd(), 0.94 + 0.08 * rnd(), 0.86]}).y -= 0.15;
+          put(mesh, x, z, rnd() * 6.28, {scale: sc, tint: [0.88 + 0.12 * rnd(), 0.94 + 0.08 * rnd(), 0.86]}).y -= 0.15;
         }
       });
     }
@@ -1398,12 +1404,13 @@ WORLD_JS = r"""
     // else; in the water jetties with yachts moored along them, and small boats
     var marked = tkMarks(line, setting), landmarks = [], zones = {}, mrnd = tkRandom(4243);
     function markFoot(mesh, x, z, h, sc) {
-      var b = TK_MARKS[mesh], f = foot(x, z, h, (b[3] - b[2]) * sc, -b[0] * sc, b[1] * sc), mid = (b[2] + b[3]) / 2 * sc;
+      var b = TK_MARKS[mesh], sx = typeof sc === "number" ? sc : sc[0], sz = typeof sc === "number" ? sc : sc[2];      // (sc: one number, or [x, y, z])
+      var f = foot(x, z, h, (b[3] - b[2]) * sz, -b[0] * sx, b[1] * sx), mid = (b[2] + b[3]) / 2 * sz;
       f.cx += f.az[0] * mid; f.cz += f.az[1] * mid; return f;
     }
     function corners(f, each) { [[-1, -1], [1, -1], [1, 1], [-1, 1], [0, 0]].forEach(function (c) { each(f.cx + f.ax[0] * f.hx * c[0] + f.az[0] * f.hz * c[1], f.cz + f.ax[1] * f.hx * c[0] + f.az[1] * f.hz * c[1]); }); }
     function landmark(mesh, x, z, h, more, y, pad) {
-      var sc = more && typeof more.scale === "number" ? more.scale : 1, f = markFoot(mesh, x, z, h, sc), lo = 1e9;
+      var sc = more && (typeof more.scale === "number" || Array.isArray(more.scale)) ? more.scale : 1, f = markFoot(mesh, x, z, h, sc), lo = 1e9;
       if (y === undefined) corners(f, function (a, b) { lo = Math.min(lo, ground.height(a, b)); });
       var o = {mesh: mesh, x: x, y: y === undefined ? lo : y, z: z, heading: h, slope: 0, scale: sc, tint: null, mark: true};
       for (var k in more || {}) if (k !== "scale" && k !== "across" && more[k] !== undefined) o[k] = more[k];
@@ -1417,7 +1424,7 @@ WORLD_JS = r"""
     // from the chase camera to its middle is kept clear: no building or tree taller than that line stands on it
     var views = {};
     function viewsOf(o, f, low) {        // (low: to its foot, so nothing at all stands in front of it)
-      var top = TK_MARKS[o.mesh][4] * o.scale, ty = o.y + (low ? 3 : 0.5 * top);
+      var top = TK_MARKS[o.mesh][4] * (typeof o.scale === "number" ? o.scale : o.scale[1]), ty = o.y + (low ? 3 : 0.5 * top);
       for (var s = 0; s < line.length; s += 8) {
         var r = index(s), ex = line.x[r] - line.hx[r] * 7, ez = line.z[r] - line.hz[r] * 7, vx = f.cx - ex, vz = f.cz - ez, d = tkFar(vx, vz);
         if (d < 30 || d > 1600 || (vx * line.hx[r] + vz * line.hz[r]) / d < Math.cos(0.52)) continue;
@@ -1484,16 +1491,20 @@ WORLD_JS = r"""
     // false where they would stand in a camera's line).
     function terrace(o, palms) {
       var h = o.heading, B = TK_MARKS[o.mesh], top = -1e9, lo = 1e9, x0 = o.mesh === "pool" ? 0 : B[0], z0 = o.mesh === "pool" ? 25 : B[3];
+      var sx = typeof o.scale === "number" ? o.scale : o.scale[0], sz = typeof o.scale === "number" ? o.scale : o.scale[2];
       for (var u = 0; u <= 6; u++) for (var v = 0; v <= 6; v++) {
-        var mx = (x0 + (B[1] - x0) * u / 6) * o.scale, mz = (-z0 + 2 * z0 * v / 6) * o.scale;
+        var mx = (x0 + (B[1] - x0) * u / 6) * sx, mz = (-z0 + 2 * z0 * v / 6) * sz;
         top = Math.max(top, ground.height(o.x + mx * Math.cos(h) + mz * Math.sin(h), o.z - mx * Math.sin(h) + mz * Math.cos(h)));
       }
       o.y = top + (o.mesh === "pool" ? 0.3 : 0.05);
       corners(markFoot(o.mesh, o.x, o.z, h, o.scale), function (a, b) { lo = Math.min(lo, ground.height(a, b)); });
-      if (o.y - lo > 0.3) landmarks.push({mesh: "slab", x: o.x, y: o.y - 0.03, z: o.z, heading: h, slope: 0, scale: [(B[1] - B[0] + 0.4) * o.scale, o.y - lo + 0.6, (B[3] - B[2] + 0.4) * o.scale], tint: [0.9, 0.87, 0.8]});
-      if (o.mesh === "garden" && palms) [[-14.3, -19.3], [14.3, 19.3], [14.3, -19.3], [-14.3, 19.3]].forEach(function (a, j) {
-        var c = Math.cos(h), sn = Math.sin(h), px = o.x + (a[0] * c + a[1] * sn) * o.scale, pz = o.z + (a[1] * c - a[0] * sn) * o.scale;
-        landmarks.push({mesh: "palm_a", x: px, y: o.y, z: pz, heading: h + j, slope: 0, scale: (0.8 + 0.1 * j) * Math.min(1, o.scale + 0.2), tint: null});
+      if (o.y - lo > 0.3) landmarks.push({mesh: "slab", x: o.x, y: o.y - 0.03, z: o.z, heading: h, slope: 0, scale: [(B[1] - B[0] + 0.4) * sx, o.y - lo + 0.6, (B[3] - B[2] + 0.4) * sz], tint: [0.9, 0.87, 0.8]});
+      // at its corners palms (palms true, or "palm_a" and the like); in a park a pair or all four, or other trees
+      var corner = palms === true ? "palm_a" : palms, all = o.mesh !== "garden" || palms === true || rnd() < 0.5;
+      if (o.mesh === "garden" && corner) [[-14.3, -19.3], [14.3, 19.3], [14.3, -19.3], [-14.3, 19.3]].forEach(function (a, j) {
+        if (!all && j > 1) return;
+        var c = Math.cos(h), sn = Math.sin(h), px = o.x + a[0] * sx * c + a[1] * sz * sn, pz = o.z + a[1] * sz * c - a[0] * sx * sn;
+        landmarks.push({mesh: corner, x: px, y: o.y, z: pz, heading: h + j, slope: 0, scale: (0.8 + 0.1 * j) * Math.min(1, (sx + sz) / 2 + 0.2), tint: null});
       });
       return o;
     }
