@@ -374,9 +374,9 @@ uniform vec4 look;
 vec3 dark(vec3 d, vec3 S) {                         // the sky after sunset: dusk's afterglow, or night with a glow of lamps low down
   float h = max(d.y, 0.0), toward = clamp(0.5 + 0.5 * dot(normalize(d.xz + vec2(1e-5)), normalize(S.xz)), 0.0, 1.0), low = exp(-h * 9.0);
   if (look.x < 1.5) {
-    vec3 z = mix(vec3(0.16, 0.2, 0.34), vec3(0.018, 0.04, 0.12), pow(1.0 - exp(-h * 3.0), 0.8));
-    vec3 rim = mix(vec3(0.3, 0.24, 0.32), vec3(1.25, 0.5, 0.17), pow(toward, 2.5));
-    return mix(z, rim, low * mix(0.45, 1.0, pow(toward, 2.0)));
+    vec3 z = mix(vec3(0.09, 0.14, 0.3), vec3(0.012, 0.032, 0.11), pow(1.0 - exp(-h * 3.0), 0.8));
+    vec3 rim = mix(vec3(0.2, 0.2, 0.3), vec3(1.3, 0.52, 0.16), pow(toward, 3.0));
+    return mix(z, rim, low * mix(0.4, 1.0, pow(toward, 2.0)));
   }
   vec3 glow = look.y > 1.5 ? vec3(0.06, 0.042, 0.028) : vec3(0.03, 0.027, 0.025);
   return mix(vec3(0.0012, 0.0019, 0.0045), vec3(0.003, 0.0042, 0.0085), exp(-h * 4.0)) + glow * exp(-h * 16.0);
@@ -423,7 +423,7 @@ void main() {
     float low = smoothstep(0.02, 0.2, y);
     if (look.x > 0.5) {                             // dusk: thin clouds, lit from under by the sun that has gone
       float toward = clamp(0.5 + 0.5 * dot(normalize(d.xz + vec2(1e-5)), normalize(S.xz)), 0.0, 1.0);
-      k = mix(vec3(0.07, 0.06, 0.1), vec3(1.0, 0.42, 0.2) * (0.4 + 0.6 * lit), pow(toward, 2.0) * (1.0 - 0.6 * smoothstep(0.0, 0.5, y)));
+      k = mix(vec3(0.04, 0.05, 0.1), vec3(1.0, 0.42, 0.2) * (0.4 + 0.6 * lit), pow(toward, 3.0) * (1.0 - 0.6 * smoothstep(0.0, 0.5, y)));
       c = mix(c, k, thick * smoothstep(0.004, 0.06, y) * 0.6); thick = 0.0; streaks = 0.0;
     }
     if (look.y == 1.0) { thick *= 0.4; streaks *= 0.5; }                    // the desert's sky is clearer
@@ -728,7 +728,7 @@ _GL_JS = r"""
   // some tens of metres. masts: [x, z] of each mast or street light, or none. Gives {size, at: [x, z]
   // of its corner, span: metres across, data: for each dot (rows along z) how lit, and the road's height}.
   function tkLightMap(line, lanes, masts) {
-    var pts = [], lo = [1e9, 1e9], hi = [-1e9, -1e9], R = 80, i, a, b;
+    var pts = [], lo = [1e9, 1e9], hi = [-1e9, -1e9], R = 80, i, a, b;        // the light is smooth: a dot every 4 m or more does
     function walk(l, half) {
       for (var k = 0, last = -1e9; k < l.n; k++) if (l.s[k] - last >= 3 || k === l.n - 1) {
         last = l.s[k]; pts.push(l.x[k], l.y[k], l.z[k], half, l.s[k]);
@@ -736,7 +736,7 @@ _GL_JS = r"""
       }
     }
     walk(line, TK_HALF + 1.5); lanes.forEach(function (l) { walk(l, TK_LANE + 2.5); });
-    var span = Math.max(hi[0] - lo[0], hi[1] - lo[1]) + 2 * R + 40, step = Math.max(2, span / 1024), size = Math.ceil(span / step), x0 = lo[0] - R - 20, z0 = lo[1] - R - 20;
+    var span = Math.max(hi[0] - lo[0], hi[1] - lo[1]) + 2 * R + 40, step = Math.max(4, span / 512), size = Math.ceil(span / step), x0 = lo[0] - R - 20, z0 = lo[1] - R - 20;
     var dist = new Float32Array(size * size).fill(R), y = new Float32Array(size * size), at = new Float32Array(size * size), mean = 0;
     for (i = 0; i < line.n; i++) mean += line.y[i] / line.n;
     y.fill(mean);
@@ -746,8 +746,8 @@ _GL_JS = r"""
       for (b = b0; b <= b1; b++) {
         var dz = (b - cz) * step, dz2 = dz * dz, row = b * size;
         for (a = a0; a <= a1; a++) {
-          var dx = (a - cx) * step, d = Math.sqrt(dx * dx + dz2) - half;
-          if (d < dist[row + a]) { dist[row + a] = d; y[row + a] = pts[p + 1]; at[row + a] = pts[p + 4]; }
+          var dx = (a - cx) * step, q = dx * dx + dz2, was = dist[row + a] + half;
+          if (q < was * was) { dist[row + a] = Math.sqrt(q) - half; y[row + a] = pts[p + 1]; at[row + a] = pts[p + 4]; }
         }
       }
     }
