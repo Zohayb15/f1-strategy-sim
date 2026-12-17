@@ -602,13 +602,15 @@ WORLD_JS = r"""
       var kinds = ["tree_a", "tree_b", "tree_c", "tree_d", "tree_e", "tree_f"];
       function tree(kind, x, z, size) {
         if (!clear(x, z, 35 + 3 * rnd(), 34) || inSight(x, z, 5)) return;
-        var tone = 0.82 + 0.3 * rnd();
-        put(kinds[kind], x, z, rnd() * 6.28, {scale: size, tint: [tone, tone * (0.94 + 0.1 * rnd()), tone * 0.92]}).y -= 0.15;
+        var tone = 0.82 + 0.3 * rnd(), mesh = kinds[kind];
+        if (palms && rnd() < palms) { mesh = ["palm_a", "palm_b", "palm_c"][Math.floor(rnd() * 3)]; size = 0.6 + 0.5 * size; }      // (Miami)
+        put(mesh, x, z, rnd() * 6.28, {scale: size, tint: [tone, tone * (0.94 + 0.1 * rnd()), tone * 0.92]}).y -= 0.15;
       }
       for (var t = 0; t < 12000 && out.length < 12000 + extra; t++) {
         var i = Math.floor(rnd() * n), side = rnd() < 0.5 ? -1 : 1, away = 32 + 200 * Math.pow(rnd(), 2.2), p = ground.at(i, side * away, 0);
         var wood = tkNoise(p[0] / 95, p[2] / 95) * 0.7 + tkNoise(p[0] / 31, p[2] / 31) * 0.3, pick = tkNoise(p[0] / 140 + 50, p[2] / 140);
-        var kind = Math.min(5, Math.floor((pick * 0.75 + rnd() * 0.32) * 6)), open = wood < 0.4 + 0.08 * rnd();
+        // (where palms grow there are no deep woods, only groups)
+        var kind = Math.min(5, Math.floor((pick * 0.75 + rnd() * 0.32) * 6)), open = wood < 0.4 + 0.08 * rnd() + 0.3 * palms;
         if (open && rnd() > 0.05) continue;
         var many = open ? 1 + Math.floor(rnd() * 3) : 3 + Math.floor(rnd() * 5), reach = open ? 5 : 4 + 7 * rnd();
         for (var k = 0; k < many; k++) {
