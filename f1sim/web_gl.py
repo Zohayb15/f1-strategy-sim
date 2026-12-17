@@ -334,7 +334,8 @@ void main() {
 #endif
   c += b * pbr.w * (kind == 0 ? 1.0 : 0.0) + shine;
   if (kind == 4) { float f = 0.04 + 0.96 * pow(1.0 - clamp(abs(dot(n, E)), 0.0, 1.0), 5.0); alpha = mix(base.a, 1.0, f); }
-  color = vec4(film(hazed(c, W)), kind == 4 || kind == 7 || kind == 5 ? alpha : still);
+  // in the rain a car (still 0) is hazed as if nearer than it is, so that its colours still read through the rain
+  color = vec4(film(hazed(c, still < 0.5 && rain.x > 0.0 ? mix(W, eye.xyz, 0.6 * rain.x) : W)), kind == 4 || kind == 7 || kind == 5 ? alpha : still);
 }
 """
 
@@ -441,7 +442,8 @@ void main() {
       // the little green there is: lawns in straight-edged beds, on some squares of a 34 m grid
       vec2 bed = P / 34.0, inner = abs(fract(bed) - 0.5); float soft = 0.004 + length(fwidth(bed));
       float park = step(0.7, textureLod(noise, (floor(bed) + 0.5) / 19.0, 0.0).g) * (1.0 - smoothstep(0.3, 0.3 + soft, inner.x)) * (1.0 - smoothstep(0.22, 0.22 + soft, inner.y)) * smoothstep(30.0, 31.0, off);
-      green = (grass - paved) * park; stone += paved; tar += grass - paved - green;
+      // and a park's lawn (gravel below 0: f1sim.web_world's parks)
+      green = (grass - paved) * max(park, clamp(-K.x, 0.0, 1.0)); stone += paved; tar += grass - paved - green;
     }
     grass = look.y < 1.5 ? 0.0 : green;
   }
@@ -737,7 +739,12 @@ void main() {
   vec2 c = vec2(k == 1 || k == 2 || k == 4 ? 0.5 : -0.5, k == 2 || k == 4 || k == 5 ? 0.5 : -0.5);
   float r = (0.8 + 3.4 * f) * (0.55 + 0.45 * v), side = (i - (i / 2) * 2 == 0 ? -0.78 : 0.78) * (1.0 - f);
   vec4 p = vec4(side, 0.2 + 0.42 * r, -2.2 - 24.0 * f * f * (0.35 + 0.65 * v), 1.0); vec3 C = vec3(dot(m0, p), dot(m1, p), dot(m2, p));
-  a = rain.y * smoothstep(30.0, 150.0, go.x) * pow(1.0 - f, 0.7) * 0.6 * (go.y > 0.5 ? 0.45 : 1.0) * smoothstep(2.5, 13.0, distance(eye.xyz, C));
+  a = rain.y * smoothstep(30.0, 150.0, go.x) * pow(1.0 - f, 0.7) * 0.6 * (go.y > 1.5 ? 0.45 : 1.0) * smoothstep(2.5, 13.0, distance(eye.xyz, C));
+  // seen from behind, a puff between the eye and its own car is thinned, so that the plume hides what is further
+  // back but not the car: almost all of it for the two cars compared (go.y 1, the followed one 2), some for the rest
+  vec3 B = vec3(m0.w, m1.w, m2.w) + vec3(m0.y, m1.y, m2.y) * 0.5, to = B - eye.xyz; float d = length(to), on = dot(C - eye.xyz, to) / max(d, 0.01);
+  float off = length(C - eye.xyz - to * (on / max(d, 0.01)));
+  a *= 1.0 - (go.y > 0.5 ? 0.92 : 0.45) * (1.0 - smoothstep(0.6 * r, 1.4 * r + 1.2, off)) * (1.0 - smoothstep(d - 1.0, d + 0.5, on));
   uv = c + 0.5; seed = go.z + float(i) * 7.31;
   gl_Position = VP * vec4(C + (right * c.x + up * c.y) * 2.0 * r, 1.0);
 }
@@ -1731,7 +1738,7 @@ _GL_JS = r"""
       gl.enable(gl.BLEND); gl.depthMask(false); gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(-1, -2); things3d(G.thing, 2); gl.disable(gl.POLYGON_OFFSET_FILL); things3d(G.thing, 3); things3d(G.cut, 4); gl.depthMask(true); gl.disable(gl.BLEND);
       if (wetW > 0 && list.length) {                 // spray, over all the rest (its alpha leaves the scene's alone)
         var sprayRows = new Float32Array(list.length * 16), rl = Math.hypot(view[0], view[4], view[8]) || 1, ul = Math.hypot(view[1], view[5], view[9]) || 1;
-        list.forEach(function (o, i) { for (var r = 0; r < 3; r++) for (var c = 0; c < 4; c++) sprayRows[i * 16 + r * 4 + c] = o.M0[c * 4 + r]; sprayRows[i * 16 + 12] = o.c.kmh || 0; sprayRows[i * 16 + 13] = o.c === focus ? 1 : 0; sprayRows[i * 16 + 14] = i * 3.17; });
+        list.forEach(function (o, i) { for (var r = 0; r < 3; r++) for (var c = 0; c < 4; c++) sprayRows[i * 16 + r * 4 + c] = o.M0[c * 4 + r]; sprayRows[i * 16 + 12] = o.c.kmh || 0; sprayRows[i * 16 + 13] = o.c === focus ? 2 : o.c.main ? 1 : 0; sprayRows[i * 16 + 14] = i * 3.17; });
         gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE); gl.depthMask(false);
         gl.useProgram(G.spray.p); gl.uniform3f(G.spray.U.right, view[0] / rl, view[4] / rl, view[8] / rl); gl.uniform3f(G.spray.U.up, view[1] / ul, view[5] / ul, view[9] / ul);
         gl.uniform3fv(G.spray.U.tone, hour.light ? [0.3, 0.31, 0.33] : [0.78, 0.8, 0.83]);
