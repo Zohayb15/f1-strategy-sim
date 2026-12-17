@@ -165,6 +165,7 @@ What the models give (`tools/blender/world_city.py`, `world_desert.py`, `world_f
   (or the building) when choosing which are lit. A face's vertex tint colours glass and wall alike (the gold and green towers).
 - Shops: `neon` quads are the lit inside behind each shop window (`glass`, about 1 m in front) and the strip on each
   sign; their vertex tint is the colour (shops warm or cool white, signs coloured, a dim door). Also `neon` round the top of `glass_b`.
+  `old_b` (Baku stone) has an arcade of round arches at the street instead of signs, a warm lit fanlight (`neon`) in each.
 - `wash` (kind `facade`, `"wash": true`, picture `world_facade_wash.webp`, cells and repeat as any facade): the resorts'
   slab walls, pale with rows of windows. After dark its wall (alpha < 0.5) is lit by coloured floodlight in the placed
   building's `second` colour, strongest near the bottom and the top of the slab. Each resort has the anchor `top`:

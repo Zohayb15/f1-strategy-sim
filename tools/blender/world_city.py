@@ -154,8 +154,36 @@ STRING = [(0, -0.12), (0.12, -0.06), (0.12, 0.08), (0, 0.12)]
 
 # ---- the street
 
-def shops(k, z0, z1, g, lod, rng, base=(0.62, 0.6, 0.56), stone=True, awnings=0.0, inset=0.0, x=0.0):
-    """Shop fronts along the ground floor, from z0 to z1: piers, glass, a lit inside, signs."""
+def arch(k, x, a, b, g, lod, mat, reg, base, glow=(1.0, 0.8, 0.52)):
+    """A round arch over a bay from z = b to a, its crown under the ground floor's top: the stone
+    round it, and a lit fanlight (``neon``) in it over the shop's glass (which ends 3.45 m up)."""
+    r, zc = (a - b) / 2, (a + b) / 2
+    s = g - 0.3 - r
+    t = np.linspace(0, math.pi, 9 if lod == 0 else 5)
+    zs, ys = zc + r * np.cos(t), s + r * np.sin(t)
+    out = (1, 0, 0)
+    for i in range(len(t) - 1):
+        z0_, z1_, y0_, y1_ = zs[i], zs[i + 1], ys[i], ys[i + 1]
+        face(k, mat, [(x, y0_, z0_), (x, y1_, z1_), (x, g, z1_), (x, g, z0_)], out, reg, base)
+        if max(y0_, y1_) > 3.47:
+            face(k, "neon", [(x - 0.01, 3.45, z0_), (x - 0.01, 3.45, z1_), (x - 0.01, max(y1_, 3.45), z1_), (x - 0.01, max(y0_, 3.45), z0_)],
+                 out, PALM["white"], glow)
+    for z_ in (b, a):                                                   # the spandrels down to the springing
+        face(k, mat, [(x, s, z_), (x, s, z_ + (0.12 if z_ == b else -0.12)), (x, g, z_ + (0.12 if z_ == b else -0.12)), (x, g, z_)], out, reg, base)
+    if lod == 0:                                                        # the arch's moulded edge
+        for i in range(len(t) - 1):
+            p0 = np.array([x + 0.06, ys[i], zs[i]])
+            p1 = np.array([x + 0.06, ys[i + 1], zs[i + 1]])
+            q0 = np.array([x + 0.06, s + (r + 0.22) * math.sin(t[i]), zc + (r + 0.22) * math.cos(t[i])])
+            q1 = np.array([x + 0.06, s + (r + 0.22) * math.sin(t[i + 1]), zc + (r + 0.22) * math.cos(t[i + 1])])
+            face(k, "prop", [p0, p1, q1, q0], out, R["plain"], (0.95, 0.94, 0.9))
+        for z_, sg in ((b, 1), (a, -1)):                                # the springing's capitals
+            k.box("prop", (x - 0.02, s - 0.14, z_ - 0.32 * sg - 0.0), (x + 0.12, s, z_ + 0.06 * sg), R["plain"], (0.94, 0.93, 0.89), skip="x")
+
+
+def shops(k, z0, z1, g, lod, rng, base=(0.62, 0.6, 0.56), stone=True, awnings=0.0, inset=0.0, x=0.0, arches=False):
+    """Shop fronts along the ground floor, from z0 to z1: piers, glass, a lit inside, signs;
+    with ``arches``, an arcade of round arches with lit fanlights instead of signs."""
     long = z1 - z0
     n = max(1, round(long / 4.6))
     bay = long / n
@@ -175,7 +203,9 @@ def shops(k, z0, z1, g, lod, rng, base=(0.62, 0.6, 0.56), stone=True, awnings=0.
             c = np.asarray(lit[rng.integers(len(lit))]) * (0.25 if i == door else rng.uniform(0.6, 1.0))
             k.quad("neon", (x + 0.02, 0.45, a), (x + 0.02, 0.45, b), (x + 0.02, 3.4, b), (x + 0.02, 3.4, a), PALM[f"shop_{rng.integers(1, 4)}"], c)
             k.quad("glass", (x + 0.04, 0.45, a), (x + 0.04, 0.45, b), (x + 0.04, 3.4, b), (x + 0.04, 3.4, a), R["plain"])
-            if i != door:
+            if arches:
+                arch(k, x + 0.08, a, b, g, lod, mat, reg, base)
+            elif i != door:
                 m = (a + b) / 2
                 w = min(2.4, (a - b) * 0.6)
                 k.quad("neon", (x + 0.05, 3.75, m + w / 2), (x + 0.05, 3.75, m - w / 2), (x + 0.05, 4.05, m - w / 2), (x + 0.05, 4.05, m + w / 2), PALM["white"],
@@ -197,8 +227,12 @@ def shops(k, z0, z1, g, lod, rng, base=(0.62, 0.6, 0.56), stone=True, awnings=0.
         m = (a + b) / 2
         k.box("prop", (x - 0.36, 0.45, m - 0.03), (x - 0.3, 3.45, m + 0.03), R["metal"], DARK, skip="xyY")      # the glass's middle bar
         k.box("prop", (x - 0.36, 2.75, b), (x - 0.3, 2.8, a), R["metal"], DARK, skip="xzZ")
+        if arches:
+            arch(k, x + 0.08, a, b, g, lod, mat, reg, base)
         if i == door:                                                    # the way in to the flats: a dark door
             k.quad("prop", (x - 0.29, 0.45, m + 0.7), (x - 0.29, 0.45, m - 0.7), (x - 0.29, 2.75, m - 0.7), (x - 0.29, 2.75, m + 0.7), R["slats"], (0.22, 0.18, 0.15))
+            continue
+        if arches:
             continue
         w = min(3.0, (a - b) * 0.75)                                    # a sign over the shop, lit at night
         sc = signs[rng.integers(len(signs))]
@@ -364,7 +398,7 @@ def house(p):
             else:
                 walls(k, C, DEEP, g, bmat, tint=base, skip=skip)
             if shop:
-                shops(k, z0, z1, g, lod, rng, base, stone, p.get("awnings", 0.0))
+                shops(k, z0, z1, g, lod, rng, base, stone, p.get("awnings", 0.0), arches=p.get("arches", False))
             walls(k, C, g, top, face, style, g, vt)
         else:
             walls(k, C, DEEP, top, face, style, 0.0, vt)
@@ -709,7 +743,7 @@ def floodmast(lod):
 PLANS = {
     "old_a": dict(seed=1, style="old", L=18.0, D=12.0, g=4.6, floors=5, top="hip", awnings=0.6, ac=0.35,
                   balconies={1: "iron", 3: "iron"}, base=(0.86, 0.8, 0.7)),
-    "old_b": dict(seed=2, style="stone", L=25.6, D=12.8, g=4.8, floors=6, top="cornice", parapet=1.0, ac=0.3, awnings=0.2,
+    "old_b": dict(seed=2, style="stone", L=25.6, D=12.8, g=4.8, floors=6, top="cornice", parapet=1.0, ac=0.3, awnings=0.0, arches=True,
                   balconies={1: "stone", 3: "iron", 5: "iron"}, base=(0.85, 0.8, 0.72)),
     "old_c": dict(seed=3, style="old", L=24.0, D=12.0, g=4.4, floors=4, top="mansard", awnings=0.4, ac=0.25,
                   balconies={1: "iron", 3: "iron"}, base=(0.9, 0.88, 0.84), stone=True),
