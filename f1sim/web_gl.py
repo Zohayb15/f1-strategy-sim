@@ -84,7 +84,7 @@ float glint(float NH, float NL, float NV, float rough) {     // GGX times the sh
 vec3 grey(vec3 c, vec3 d) {
   if (rain.z <= 0.0) return c;
   float h = clamp(d.y, -1.0, 1.0), l = clamp(dot(c, vec3(0.3, 0.6, 0.1)), 0.0, 1.5);
-  vec3 g = mix(vec3(0.12, 0.125, 0.13), vec3(0.46, 0.49, 0.53) * (0.72 + 0.38 * max(h, 0.0)), smoothstep(-0.04, 0.04, h)) * (0.88 + 0.16 * l);
+  vec3 g = mix(vec3(0.12, 0.125, 0.13), vec3(0.46, 0.49, 0.53) * (0.72 + 0.38 * max(h, 0.0)), smoothstep(-0.04, 0.04, h)) * (0.88 + 0.16 * l) * (lamp.w > 0.5 ? 0.13 : 1.0);   // after dark: a dark cloud
   return mix(c, g, rain.z);
 }
 vec3 sky(vec3 R, float rough) { return grey(textureLod(env, R, sqrt(rough) * 5.0).rgb, R); }
@@ -1734,7 +1734,7 @@ _GL_JS = r"""
         list.forEach(function (o, i) { for (var r = 0; r < 3; r++) for (var c = 0; c < 4; c++) sprayRows[i * 16 + r * 4 + c] = o.M0[c * 4 + r]; sprayRows[i * 16 + 12] = o.c.kmh || 0; sprayRows[i * 16 + 13] = o.c === focus ? 1 : 0; sprayRows[i * 16 + 14] = i * 3.17; });
         gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE); gl.depthMask(false);
         gl.useProgram(G.spray.p); gl.uniform3f(G.spray.U.right, view[0] / rl, view[4] / rl, view[8] / rl); gl.uniform3f(G.spray.U.up, view[1] / ul, view[5] / ul, view[9] / ul);
-        gl.uniform3fv(G.spray.U.tone, hour.light ? [0.22, 0.23, 0.25] : [0.78, 0.8, 0.83]);
+        gl.uniform3fv(G.spray.U.tone, hour.light ? [0.3, 0.31, 0.33] : [0.78, 0.8, 0.83]);
         gl.bindBuffer(gl.ARRAY_BUFFER, sprayCopies); gl.bufferData(gl.ARRAY_BUFFER, sprayRows, gl.DYNAMIC_DRAW); gl.bindVertexArray(sprayVao); gl.drawArraysInstanced(gl.TRIANGLES, 0, 42, list.length);
         gl.depthMask(true); gl.disable(gl.BLEND);
       }
