@@ -140,16 +140,17 @@ void main() {
 """
 
 # a city's own light in its windows after dark. g (the setting's glow): 0 as before, warm and cool;
-# 1 cool white; 2 warm with coloured ones among them; 3 warm only (and fewer of them lit)
+# 1 cool white with some warm; 2 warm white, a rare coloured one (the colour is the resorts'); 3 warm only
+# (and fewer of them lit)
 _ROOMS = """
 vec3 room(float h, float g) {                       // a lit window, h (0..1) picking among the city's colours
   if (g > 2.5) return mix(vec3(1.0, 0.58, 0.26), vec3(1.0, 0.74, 0.45), step(0.5, h));
-  if (g > 1.5) return h < 0.65 ? vec3(1.0, 0.62, 0.3) : h < 0.77 ? vec3(1.0, 0.3, 0.62) : h < 0.89 ? vec3(0.3, 0.72, 1.0) : vec3(0.72, 0.4, 1.0);
-  if (g > 0.5) return mix(vec3(0.8, 0.9, 1.0), vec3(1.0, 0.84, 0.64), step(0.9, h));
+  if (g > 1.5) return h < 0.94 ? mix(vec3(1.0, 0.8, 0.56), vec3(1.0, 0.7, 0.42), step(0.5, h)) : h < 0.97 ? vec3(1.0, 0.3, 0.62) : vec3(0.3, 0.72, 1.0);
+  if (g > 0.5) return mix(vec3(0.8, 0.9, 1.0), vec3(1.0, 0.72, 0.42), step(0.72, h));
   return mix(vec3(1.0, 0.62, 0.3), vec3(0.62, 0.78, 1.0), step(0.65, h));
 }
 vec3 rooms(float g) {                               // their average, for where windows are finer than the dots
-  return g > 2.5 ? vec3(0.95, 0.63, 0.34) : g > 1.5 ? vec3(0.88, 0.57, 0.5) : g > 0.5 ? vec3(0.8, 0.86, 0.92) : vec3(0.85, 0.72, 0.56);
+  return g > 2.5 ? vec3(0.95, 0.63, 0.34) : g > 1.5 ? vec3(0.98, 0.74, 0.5) : g > 0.5 ? vec3(0.86, 0.85, 0.84) : vec3(0.85, 0.72, 0.56);
 }
 float lights(float g) { return g > 2.5 ? 0.35 : g > 0.5 && g < 1.5 ? 1.2 : 1.0; }   // how many are lit, against before
 """
@@ -241,6 +242,11 @@ void main() {
       vec3 one = room(hue, town) * (0.5 + 0.7 * dice(w + 0.25, k + 9.0));
       float even = smoothstep(0.15, 0.5, length(fwidth(w)));
       shine = mix(one * step(r, share), rooms(town) * share * 0.6, even) * pane * 0.9;
+      // a cool white city (Singapore): some of its towers' tops lit in colour, a few metres under the roof
+      if (town > 0.5 && town < 1.5 && slab > 60.0 && dice(vec2(3.0), B) < 0.4) {
+        float d = dice(vec2(5.0), B); vec3 crown = d < 0.3 ? vec3(0.2, 0.75, 1.0) : d < 0.55 ? vec3(0.95, 0.3, 0.8) : d < 0.8 ? vec3(0.4, 1.0, 0.6) : vec3(1.0, 0.75, 0.3);
+        shine += crown * smoothstep(slab - 9.0, slab - 4.0, Q.y) * (1.0 - smoothstep(slab - 0.8, slab, Q.y)) * 1.1;
+      }
       if (cell.w > 0.5) {                           // LEDs over the whole skin (cell.w 1): flames rising up it, the page's clock moving them
         float h = clamp(Q.y / max(slab, 1.0), 0.0, 1.0), a = atan(Q.z, Q.x) / 6.2832;
         float f1 = texture(noise, vec2(a * 4.0, h * 0.9 - air.w * 0.07)).r, f2 = texture(noise, vec2(a * 9.0 + 0.3, h * 2.0 - air.w * 0.16)).g;
