@@ -169,7 +169,7 @@ uniform sampler2D albedo, normals, orm, mask, decals;
 out vec4 color;
 // kinds: 0 solid, 1 paint, 2 carbon, 3 rubber, 4 glass, 5 cut-out, 6 light, 7 decal, 8 tyre compound, 9 facade
 // the sphere's skin (q: longitude 0..1 round, latitude 0 at the top to 1 at the ground; t: the page's clock):
-// four abstract pictures, each in a few related colours, that change into each other slowly
+// six abstract pictures, each in a few related colours, that change into each other slowly
 vec3 picture(float k, vec2 q, float t) {
   if (k < 0.5) {                                    // light through deep blue water
     vec2 p = vec2(q.x * 4.0, q.y * 2.0);
@@ -188,14 +188,22 @@ vec3 picture(float k, vec2 q, float t) {
     vec3 c = mod(n, 3.0) < 0.5 ? vec3(0.85, 0.1, 0.55) : mod(n, 3.0) < 1.5 ? vec3(0.45, 0.12, 0.85) : vec3(0.1, 0.2, 0.75);
     return c * smoothstep(0.0, 0.08, w) * smoothstep(1.0, 0.9, w) * (0.6 + 0.4 * sin(6.2832 * w));
   }
+  if (k > 4.5) {                                    // a slow spiral of amber and deep red, winding down from the top
+    float a = fract(q.x * 3.0 + q.y * 4.0 - t * 0.05), band = smoothstep(0.0, 0.1, a) * smoothstep(0.55, 0.42, a);
+    return mix(vec3(0.3, 0.03, 0.02), vec3(0.9, 0.42, 0.08), band) * (1.0 - 0.45 * q.y);
+  }
+  if (k > 3.5) {                                    // rings of teal spreading slowly down from the top, as on still water
+    float r = fract(q.y * 9.0 - t * 0.12), ring = smoothstep(0.0, 0.15, r) * smoothstep(0.5, 0.2, r);
+    return mix(vec3(0.0, 0.04, 0.1), vec3(0.1, 0.85, 0.75), ring * (1.0 - 0.6 * q.y)) + vec3(0.0, 0.05, 0.08) * (1.0 - q.y);
+  }
   // a planet turning slowly: blue seas, ochre and green land, white cloud
   float lon = q.x + t * 0.004, n = texture(noise, vec2(lon * 2.0, q.y * 1.2)).r * 0.6 + texture(noise, vec2(lon * 5.0, q.y * 3.0)).g * 0.4;
   vec3 c = mix(vec3(0.02, 0.1, 0.32), mix(vec3(0.42, 0.3, 0.12), vec3(0.14, 0.32, 0.12), texture(noise, vec2(lon * 3.0, q.y * 2.0)).b), smoothstep(0.52, 0.56, n));
   return mix(c, vec3(0.75), smoothstep(0.58, 0.72, texture(noise, vec2((q.x + t * 0.007) * 3.0, q.y * 2.5)).a) * 0.8);
 }
-vec3 skin(vec2 q, float t) {                        // each picture held some 24 s, then 8 s to change
-  float k = t / 32.0, i = floor(k);
-  return mix(picture(mod(i, 4.0), q, t), picture(mod(i + 1.0, 4.0), q, t), smoothstep(0.75, 1.0, k - i));
+vec3 skin(vec2 q, float t) {                        // each picture held 6 s, then 3 s to change: some three while it is in sight
+  float k = t / 9.0, i = floor(k);
+  return mix(picture(mod(i, 6.0), q, t), picture(mod(i + 1.0, 6.0), q, t), smoothstep(0.667, 1.0, k - i));
 }
 float dice(vec2 q, vec2 k) {                        // a steady random number for a window q of the building at k
   uvec2 u = uvec2(ivec2(floor(q)) + 50000) * uvec2(1664525u, 22695477u) + uvec2(ivec2(floor(k)) + 50000) * uvec2(2654435761u, 40503u);
