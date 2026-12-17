@@ -21,7 +21,7 @@ GROUND = {
 MEAN = {"asphalt": (0.284, 0.282, 0.28), "asphalt_pit": (0.446, 0.443, 0.435), "grass": (0.227, 0.28, 0.137),
         "gravel": (0.501, 0.467, 0.402), "concrete": (0.598, 0.591, 0.575),
         "sand": (0.74, 0.64, 0.5)}
-HALF = ("asphalt", "asphalt_pit", "grass")                  # their normal maps are half the size
+HALF = ("asphalt", "asphalt_pit", "grass", "sand")                  # their normal maps are half the size
 
 
 def _linear(c):

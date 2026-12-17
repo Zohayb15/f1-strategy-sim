@@ -1,5 +1,5 @@
 """Palms, desert scrub and rocks, and their cut-out picture (world_palm): fronds, trunks, scrub,
-balcony railings and the palms seen from far away.
+balcony railings, the palms seen from far away, and the lit insides of the city's shops.
 
 A frond is two strips of leaflets hanging from its midrib in a V, bent along the midrib's arch;
 the picture holds one half of a frond, the midrib along its top edge and the leaflets going down
@@ -17,16 +17,20 @@ from world_paint import RNG, Sheet, bleed, blur, fbm, smooth
 PALM_W, PALM_H = 1024, 1024
 #  pixels, metres
 PALM = {
-    "frond_a": (1008, 176, 5.0, 0.95),       # a tall palm's: long, soft leaflets that hang
-    "frond_b": (1008, 144, 4.2, 0.7),        # a date palm's: stiff, grey-green, held up
+    "frond_a": (1008, 224, 5.0, 1.1),        # a tall palm's: long, soft leaflets that hang
+    "frond_b": (1008, 168, 4.2, 0.75),       # a date palm's: stiff, grey-green, held up
     "trunk_a": (64, 256, 0.9, 2.4),          # smooth, ringed (round the trunk, up it)
     "trunk_b": (128, 256, 1.8, 2.0),         # the stubs of cut leaves, criss-cross
     "scrub": (256, 192, 1.6, 1.2),
     "rail_iron": (256, 128, 2.0, 1.0),
     "rail_stone": (256, 128, 2.0, 1.0),
     "far_a": (160, 192, 8.6, 10.3),
-    "far_b": (128, 320, 9.4, 18.6),
+    "far_b": (128, 256, 9.4, 18.6),
     "far_c": (176, 144, 7.2, 4.4),
+    "shop_1": (160, 256, 3.0, 3.0),          # shelves of goods
+    "shop_2": (160, 256, 3.0, 3.0),          # a cafe
+    "shop_3": (160, 256, 3.0, 3.0),          # clothes on rails
+    "white": (16, 16, 0.1, 0.1),             # a sign's lit strip
 }
 
 
@@ -42,39 +46,48 @@ P, _AT = _regions()
 # ---- the pictures
 
 def _frond(v, rng, stiff):
-    """Half a frond: leaflets from the midrib (top edge) down and towards the tip (right)."""
+    """Half a frond: leaflets from the midrib (top edge) down and towards the tip (right).
+
+    They overlap, so the frond stays solid when the picture is made smaller far away."""
     w, h = v.w, v.h
-    n = 120 if not stiff else 105
-    green = np.array([0.3, 0.42, 0.16]) if not stiff else np.array([0.42, 0.48, 0.36])
+    n = 150 if not stiff else 175
+    green = np.array([0.27, 0.4, 0.13]) if not stiff else np.array([0.4, 0.47, 0.34])
+    bare = 0.1 if not stiff else 0.16                                   # the stalk at the foot has none
     for i in range(n):
-        s = 0.04 + 0.95 * (i + rng.uniform(0, 0.8)) / n
-        reach = math.sin(math.pi * min(1.0, 0.12 + s * 0.95)) ** (0.55 if not stiff else 0.4)
-        reach *= rng.uniform(0.85, 1.05) * (1 if s < 0.9 else 1 - (s - 0.9) * 4)
-        if reach < 0.08:
-            continue
-        lean = (0.75 if not stiff else 0.45) + rng.normal(0, 0.06)   # towards the tip
+        s = bare + (1 - bare) * (i + rng.uniform(0, 0.9)) / n
+        u = (s - bare) / (1 - bare)
+        reach = math.sin(math.pi * min(1.0, 0.18 + u * 0.88)) ** (0.5 if not stiff else 0.35)
+        reach *= rng.uniform(0.88, 1.04) * (1 if u < 0.9 else max(0.1, 1 - (u - 0.9) * 6))
+        lean = (0.62 if not stiff else 0.38) + rng.normal(0, 0.05) + 0.25 * u   # towards the tip, more near it
         x0, y0 = s * w, 2.0
-        long = reach * (h - 4) / math.cos(lean * 0.6)
-        bend = rng.uniform(0.05, 0.2) if not stiff else 0.02
-        pts_l, pts_r = [], []
-        wide = (4.6 if not stiff else 3.4) * rng.uniform(0.8, 1.2) * (0.6 + 0.4 * reach)
-        k = 7
+        long = reach * (h - 4)
+        bend = rng.uniform(0.15, 0.35) if not stiff else rng.uniform(0.0, 0.06)
+        wide = (11.0 if not stiff else 6.5) * rng.uniform(0.85, 1.15) * (0.55 + 0.45 * reach)
+        pts_l, pts_r, mid = [], [], []
+        k = 8
         for j in range(k + 1):
             t = j / k
-            a = lean * (0.6 + bend * t * 3)
-            x = x0 + math.sin(a) * long * t * 0.75
-            y = y0 + math.cos(a) * long * t
-            half = wide / 2 * (1 - t ** 1.6) * (0.4 + 0.6 * smooth(0, 0.15, t)) + 0.3
+            a = lean * (0.7 + bend * t * 2.2)
+            x = x0 + math.sin(a) * long * t
+            y = y0 + math.cos(a) * long * t / max(math.cos(lean * 0.7), 0.5) * 0.98
+            y = min(y, h - 1.5)
+            half = wide / 2 * (1 - t ** 2.2) * (0.35 + 0.65 * smooth(0, 0.12, t)) + 0.35
             pts_l.append((x - half * math.cos(a), y + half * math.sin(a)))
             pts_r.append((x + half * math.cos(a), y - half * math.sin(a)))
-        tone = green * rng.uniform(0.8, 1.18) * (1.08 - 0.25 * s)
-        if rng.random() < (0.06 if not stiff else 0.03):                  # a dry one
-            tone = np.array([0.55, 0.45, 0.28]) * rng.uniform(0.8, 1.1)
+            mid.append((x, y))
+        tone = green * rng.uniform(0.82, 1.15) * (1.06 - 0.18 * u)
+        if rng.random() < (0.05 if not stiff else 0.025):                 # a dry one
+            tone = np.array([0.56, 0.47, 0.3]) * rng.uniform(0.8, 1.1)
         v.poly(pts_l + pts_r[::-1], tone, alpha=1.0)
-        v.line(x0, y0, pts_l[-1][0] * 0.5 + pts_r[-1][0] * 0.5, pts_l[-1][1], 0.9, tone * 1.25, opacity=0.6)   # the leaflet's middle
-        if not stiff and rng.random() < 0.25:                             # a torn tip
-            v.line(pts_l[-2][0], pts_l[-2][1], pts_l[-1][0] + rng.uniform(-6, 6), pts_l[-1][1] + 4, 1.0, tone * 0.85, alpha=1.0)
-    v.line(0, 1.5, w, 1.5, 4.0 if not stiff else 4.5, (0.52, 0.5, 0.32) if not stiff else (0.55, 0.53, 0.42), alpha=1.0)
+        v.path(mid[:-2], 1.2 if not stiff else 0.9, tone * 1.3, opacity=0.55)          # the fold down its middle
+        v.path([(p[0] * 0.65 + q[0] * 0.35, p[1] * 0.65 + q[1] * 0.35) for p, q in zip(pts_l[1:-2], pts_r[1:-2])], 1.6, tone * 0.78, opacity=0.5)
+        if not stiff and rng.random() < 0.2:                              # a split tip
+            v.line(mid[-3][0], mid[-3][1], mid[-1][0] + rng.uniform(-8, 8), mid[-1][1] + 3, 1.2, tone * 0.9, alpha=1.0)
+    if stiff:                                                           # spines on the stalk
+        for i in range(14):
+            x = (0.02 + bare * 0.95 * i / 14) * w
+            v.line(x, 2, x + 6, 2 + rng.uniform(10, 22), 1.3, (0.6, 0.58, 0.45), alpha=1.0)
+    v.line(0, 1.6, w, 1.6, 5.0 if not stiff else 5.5, (0.55, 0.53, 0.33) if not stiff else (0.58, 0.56, 0.44), alpha=1.0)
 
 
 def _trunk_a(v, rng):
@@ -93,25 +106,32 @@ def _trunk_a(v, rng):
 
 
 def _trunk_b(v, rng):
-    """Cut leaf bases (boots) in a criss-cross pattern, fibre between them."""
-    v.rgb[:] = (0.24, 0.19, 0.14)
+    """A date palm's trunk: rows of the cut stubs of old fronds, their cut faces pale,
+    dark fibre in the gaps; repeats up and round."""
+    v.rgb[:] = (0.17, 0.14, 0.11)
     v.a[:] = 1.0
-    v.rgb *= (1 + 0.25 * fbm(v.h, v.w, 8, 8, 3, rng))[..., None]
-    rows, per = 8, 4
-    for r in range(rows + 1):
-        for c in range(per + 1):
-            cx = (c + (0.5 if r % 2 else 0)) / per * v.w
-            cy = r / rows * v.h
-            ww, hh = v.w / per * 0.48, v.h / rows * 0.78
-            tone = np.array([0.55, 0.45, 0.33]) * rng.uniform(0.75, 1.15)
+    v.rgb *= (1 + 0.3 * fbm(v.h, v.w, 16, 8, 3, rng))[..., None]
+    rows, per = 10, 7
+    for r in range(rows):
+        for c in range(per):
+            cx = (c + (0.5 if r % 2 else 0) + rng.normal(0, 0.08)) / per * v.w
+            cy = (r + 1 + rng.normal(0, 0.05)) / rows * v.h
+            ww, hh = v.w / per * rng.uniform(0.5, 0.62), v.h / rows * rng.uniform(0.95, 1.15)
+            tone = np.array([0.42, 0.35, 0.27]) * rng.uniform(0.75, 1.08)
+            lean = rng.normal(0, 0.12)
             for ox in (-v.w, 0, v.w):
                 for oy in (-v.h, 0, v.h):
                     x, y = cx + ox, cy + oy
-                    if -ww < x < v.w + ww and -hh < y < v.h + hh:
-                        pts = [(x - ww, y + hh * 0.1), (x, y - hh * 0.55), (x + ww, y + hh * 0.1), (x + ww * 0.6, y + hh * 0.5), (x - ww * 0.6, y + hh * 0.5)]
-                        v.poly(pts, tone)
-                        v.line(x - ww * 0.6, y + hh * 0.5, x + ww * 0.6, y + hh * 0.5, 2.0, tone * 0.55)
-                        v.line(x - ww * 0.9, y + hh * 0.05, x, y - hh * 0.5, 1.5, tone * 1.15, opacity=0.6)
+                    if not (-ww < x < v.w + ww and -hh * 1.3 < y < v.h + hh):
+                        continue
+                    top = y - hh                                         # the stub: narrow at its root, wide at its cut top
+                    pts = [(x - ww * 0.35, y), (x - ww * (1 + lean), top + hh * 0.22), (x - ww * 0.9, top), (x + ww * 0.9, top),
+                           (x + ww * (1 - lean), top + hh * 0.22), (x + ww * 0.35, y)]
+                    v.poly(pts, tone)
+                    v.poly([(x - ww * 0.92, top), (x + ww * 0.92, top), (x + ww * 0.85, top + hh * 0.2), (x - ww * 0.85, top + hh * 0.2)],
+                           tone * 1.15 + 0.02)                          # the cut face, catching the light
+                    v.line(x - ww * 0.3, y - hh * 0.1, x + ww * 0.3, y - hh * 0.1, 2.5, tone * 0.5, opacity=0.6)
+    v.rgb *= (1 + 0.12 * fbm(v.h, v.w, 32, 16, 2, rng))[..., None]
 
 
 def _scrub(v, rng):
@@ -169,8 +189,61 @@ def _rail_stone(v, rng):
         v.line(x - 0.03 * sx, 0.3 * sy, x - 0.03 * sx, 0.8 * sy, 2.0, stone * 1.08, opacity=0.5)
 
 
+def _shop(v, rng, kind):
+    """The inside of a shop seen through its window: lit ceiling, back wall, what it sells."""
+    w, h = v.w, v.h
+    v.a[:] = 1.0
+    wall = np.array([0.62, 0.58, 0.52]) * rng.uniform(0.85, 1.1)
+    v.rgb[:] = wall
+    y = np.linspace(0, 1, h)[:, None, None]
+    v.rgb *= 0.75 + 0.35 * smooth(1.0, 0.15, y)                          # brighter under the lamps
+    v.rect(0, 0, w, h * 0.1, (0.25, 0.24, 0.23))                        # the ceiling
+    for i in range(3):
+        v.rect(w * (0.12 + 0.3 * i), h * 0.06, w * (0.28 + 0.3 * i), h * 0.085, (1.0, 0.98, 0.92))
+    v.rect(0, h * 0.9, w, h, (0.32, 0.3, 0.28))                         # the floor
+    goods = [(0.75, 0.2, 0.15), (0.2, 0.4, 0.7), (0.85, 0.75, 0.3), (0.3, 0.55, 0.3), (0.9, 0.9, 0.88), (0.5, 0.3, 0.5)]
+    if kind == 1:                                                       # shelves full of goods
+        for r in range(5):
+            y0 = h * (0.2 + 0.14 * r)
+            v.rect(0, y0 + h * 0.11, w, y0 + h * 0.125, (0.4, 0.36, 0.3))
+            x = rng.uniform(0, 4)
+            while x < w:
+                bw = rng.uniform(3, 9)
+                c = np.array(goods[rng.integers(len(goods))]) * rng.uniform(0.6, 1.0)
+                v.rect(x, y0 + h * 0.11 - rng.uniform(0.04, 0.1) * h, x + bw, y0 + h * 0.11, c)
+                x += bw + rng.uniform(0.5, 2)
+        v.rect(w * 0.55, h * 0.62, w, h * 0.9, (0.3, 0.27, 0.24))      # the counter
+    elif kind == 2:                                                     # a cafe: warm light, a bar, tables
+        v.rgb *= np.array([1.05, 0.92, 0.75])
+        v.rect(0, h * 0.25, w, h * 0.55, (0.35, 0.25, 0.18))            # dark wood panelling
+        for i in range(4):
+            v.rect(w * (0.05 + 0.24 * i), h * 0.3, w * (0.2 + 0.24 * i), h * 0.5, np.array(goods[i]) * 0.6)   # pictures on it
+        v.rect(0, h * 0.6, w * 0.45, h * 0.9, (0.25, 0.18, 0.13))      # the bar
+        for x in (0.55, 0.8):
+            v.rect(w * (x - 0.1), h * 0.72, w * (x + 0.1), h * 0.75, (0.3, 0.22, 0.16))
+            v.rect(w * (x - 0.015), h * 0.75, w * (x + 0.015), h * 0.9, (0.2, 0.15, 0.12))
+        for x in (0.2, 0.5, 0.8):                                       # lamps hanging over them
+            v.line(w * x, h * 0.1, w * x, h * 0.2, 1.0, (0.2, 0.2, 0.2))
+            v.disc(w * x, h * 0.22, 6, (1.0, 0.85, 0.55))
+    else:                                                               # clothes on rails, spot lights
+        v.rgb *= 1.08
+        for r, y0 in enumerate((0.3, 0.55)):
+            v.rect(w * 0.05, h * y0, w * 0.95, h * y0 + 2, (0.5, 0.5, 0.5))
+            x = w * 0.07
+            while x < w * 0.93:
+                bw = rng.uniform(4, 8)
+                c = np.array(goods[rng.integers(len(goods))]) * rng.uniform(0.5, 0.95)
+                v.rect(x, h * y0 + 2, x + bw, h * (y0 + rng.uniform(0.12, 0.2)), c)
+                x += bw + 1
+        v.rect(w * 0.3, h * 0.82, w * 0.7, h * 0.9, (0.85, 0.83, 0.8))  # a low table
+    v.rgb *= (1 + 0.04 * fbm(h, w, 4, 4, 3, rng))[..., None]
+
+
 def _far_picture(v, rng, kind, sheet):
+    import bpy
     import world_shot
+    for ob in list(bpy.data.objects):                    # Blender's start-up cube, camera and lamp
+        bpy.data.objects.remove(ob)
     kit = PALMS["palm_" + kind][0](0)
     for c in kit.chunks:                                 # the shade kept beside the tints
         c[4][:, :3] *= (0.45 + 0.55 * c[4][:, 3:]) if c[0] == "frond" else 1.0
@@ -191,6 +264,10 @@ def paint_palm(seed=17):
             _far_picture(v, rng, name[4:], np.dstack([bleed(s.rgb, s.a), s.a]))
         elif name.startswith("frond"):
             _frond(v, rng, name == "frond_b")
+        elif name.startswith("shop"):
+            _shop(v, rng, int(name[-1]))
+        elif name == "white":
+            v.rgb[:], v.a[:] = 1.0, 1.0
         else:
             globals()["_" + name](v, rng)
     return np.dstack([np.clip(bleed(s.rgb, s.a), 0, 1), s.a])
@@ -200,9 +277,9 @@ def paint_palm(seed=17):
 
 # trunk height, radius at foot and top, lean, fronds, frond length, rise, droop, leaflets under the frond (- over), frond, tint, trunk
 KINDS = {
-    "a": (6.2, 0.36, 0.3, 0.25, 30, 4.0, 0.95, 0.9, -0.42, "frond_b", (0.86, 0.92, 0.8), "trunk_b"),    # date palm
-    "b": (14.5, 0.2, 0.15, 1.1, 17, 4.6, 0.55, 2.0, 0.6, "frond_a", (0.95, 1.0, 0.88), "trunk_a"),    # tall palm
-    "c": (1.4, 0.3, 0.27, 0.1, 18, 3.1, 0.85, 1.1, -0.35, "frond_b", (0.82, 0.95, 0.75), "trunk_b"),    # young palm
+    "a": (6.2, 0.36, 0.3, 0.25, 40, 4.0, 0.95, 0.9, -0.4, "frond_b", (0.86, 0.92, 0.8), "trunk_b"),    # date palm
+    "b": (14.5, 0.2, 0.15, 1.1, 20, 4.6, 0.55, 2.0, 0.6, "frond_a", (0.95, 1.0, 0.88), "trunk_a"),    # tall palm
+    "c": (1.4, 0.3, 0.27, 0.1, 26, 3.1, 0.85, 1.0, -0.35, "frond_b", (0.82, 0.95, 0.75), "trunk_b"),    # young palm
 }
 
 
@@ -285,27 +362,21 @@ def palm(kind):
                     (1, 1, 1), M=np.array([[1, 0, 0, top[0]], [0, 1, 0, top[1]], [0, 0, 1, top[2]], [0, 0, 0, 1.0]]))
             base = top + [0, 0.7, 0]
         heart = base
-        n = count if lod == 0 else max(8, count // 2)
+        n = count if lod == 0 else max(9, round(count * 0.55))
         segs = 6 if lod == 0 else 3
         for i in range(n):
             a = i * 2.39996 + rng.normal(0, 0.15)
             tier = i / n                                                # the first are the youngest: upright
             r = rise + 0.5 * (1 - tier) * (1 if kind != "b" else 0.6) - 0.7 * tier + rng.normal(0, 0.08)
             L = long * rng.uniform(0.85, 1.08) * (0.8 + 0.2 * tier)
-            light = 0.55 + 0.45 * (1 - tier) if lod == 0 else 0.8
+            light = 0.68 + 0.32 * (1 - tier) if lod == 0 else 0.85
             c = np.asarray(tint) * rng.uniform(0.92, 1.06)
             frond(k, base + rng.normal(0, 0.06, 3), a, r, L, droop * rng.uniform(0.85, 1.15), hang, reg, c, heart, segs, light)
-        if lod == 0 and kind != "c":                                    # old fronds, dry, hanging down
-            for i in range(7 if kind == "a" else 4):
+        if lod == 0 and kind == "b":                                    # a few old fronds, dry, hanging down (date palms are trimmed)
+            for i in range(4):
                 a = i * 0.9 + rng.uniform(0, 0.4)
                 frond(k, base - [0, 0.3, 0], a, -0.9 + rng.normal(0, 0.15), long * 0.85, 0.5, hang * 0.5, reg,
-                      np.array([0.78, 0.62, 0.42]) * rng.uniform(0.85, 1.05), heart, 3, 0.45)
-        if lod == 0 and kind == "a":                                    # bunches of dates under the crown
-            for i in range(4):
-                a = i * 1.57 + rng.uniform(0, 0.5)
-                d = np.array([math.cos(a), 0, math.sin(a)])
-                p = base - [0, 0.2, 0] + d * 0.45
-                k.tube("prop", [p, p + d * 0.35 - [0, 0.55, 0]], [0.13, 0.05], 5, R["plain"], (0.78, 0.5, 0.18))
+                      np.array([1.0, 0.8, 0.55]) * rng.uniform(0.9, 1.0), heart, 3, 0.7)
         return k
     return build
 
@@ -369,26 +440,27 @@ def _ball(level):
 
 
 def rock(lod):
-    """A low boulder of weathered sandstone, sunk into the sand."""
+    """A low boulder of weathered sandstone, sunk into the sand: broken flat faces, rounded edges."""
     k = Kit(90)
     rng = np.random.default_rng(5)
     V, F = _ball((2, 1, 0)[lod])
-    bumps = [(unit(rng.normal(0, 1, 3)), rng.uniform(-0.12, 0.12)) for _ in range(9)]
+    bumps = [(unit(rng.normal(0, 1, 3)), rng.uniform(-0.1, 0.1)) for _ in range(9)]
     r = 1 + sum(a * np.clip(V @ d, 0, 1) ** 3 for d, a in bumps)
-    flat = np.array([1.0, 0.18, 0.95])
-    for d in (np.array([0.6, 0.7, 0.2]), np.array([-0.5, 0.6, -0.4])):  # broken flat faces
-        cut = V @ unit(d)
-        r = np.minimum(r, 0.86 / np.maximum(cut, 1e-3) * (cut > 0) + 9 * (cut <= 0))
-    Pp = V * r[:, None] * [1.3, 0.75, 1.0]
-    Pp[:, 1] = np.maximum(Pp[:, 1], -0.35) + 0.25
+    for i in range(7):                                                  # broken faces, the top flattest
+        d = unit(rng.normal(0, 1, 3) + [0, 1.2 if i < 2 else 0.2, 0])
+        cut = V @ d
+        r = np.minimum(r, rng.uniform(0.72, 0.9) / np.maximum(cut, 1e-3) * (cut > 0) + 9 * (cut <= 0))
+    Pp = V * r[:, None] * [1.45, 0.62, 1.05]
+    Pp[:, 1] = np.maximum(Pp[:, 1], -0.3) + 0.2
     N = np.zeros_like(Pp)
     for a, b, c in F:
         n = np.cross(Pp[b] - Pp[a], Pp[c] - Pp[a])
         N[[a, b, c]] += n
     N = unit(N)
     uv = np.stack([Pp[:, 0] + Pp[:, 2] * 0.7, -Pp[:, 1] * 1.2], 1)
-    ao = np.clip(0.55 + 0.6 * (Pp[:, 1] + 0.1), 0.35, 1)
-    col = np.column_stack([np.tile([0.95, 0.82, 0.66], (len(Pp), 1)), ao])
+    ao = np.clip(0.5 + 0.7 * (Pp[:, 1] + 0.05), 0.35, 1)
+    layers = 0.93 + 0.07 * np.sin(Pp[:, 1] * 19 + Pp[:, 0] * 0.8)        # the beds of the stone
+    col = np.column_stack([np.outer(layers, [0.98, 0.84, 0.66]), ao])
     k.add("concrete", Pp, N, uv, F, col)
     return k
 

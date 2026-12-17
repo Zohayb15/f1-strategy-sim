@@ -70,7 +70,7 @@ MATERIALS = {
 }
 MATERIALS.update({
     # the city and the desert (FORMAT.md): walls with windows, lit shops and signs, palms and railings
-    "neon": {"kind": "light", "color": [1, 0.97, 0.9], "glow": 2.2},
+    "neon": {"kind": "light", "albedo": "world_palm.webp", "color": [1, 0.97, 0.9], "glow": 2.2},
     "frond": {"kind": "cutout", "albedo": "world_palm.webp", "doubleSided": True, "rough": 0.75},
     "railing": {"kind": "cutout", "albedo": "world_palm.webp", "doubleSided": True, "rough": 0.55, "metal": 0.3},
     "trunk": {"kind": "solid", "albedo": "world_palm.webp", "rough": 0.9},

@@ -173,12 +173,12 @@ def shops(k, z0, z1, g, lod, rng, base=(0.62, 0.6, 0.56), stone=True, awnings=0.
         for i in range(n):
             a, b = z1 - i * bay - pw / 2 - (pw / 2 if i == 0 else 0), z1 - (i + 1) * bay + pw / 2 + (pw / 2 if i == n - 1 else 0)
             c = np.asarray(lit[rng.integers(len(lit))]) * (0.25 if i == door else rng.uniform(0.6, 1.0))
-            k.quad("neon", (x + 0.02, 0.45, a), (x + 0.02, 0.45, b), (x + 0.02, 3.4, b), (x + 0.02, 3.4, a), R["plain"], c)
+            k.quad("neon", (x + 0.02, 0.45, a), (x + 0.02, 0.45, b), (x + 0.02, 3.4, b), (x + 0.02, 3.4, a), PALM[f"shop_{rng.integers(1, 4)}"], c)
             k.quad("glass", (x + 0.04, 0.45, a), (x + 0.04, 0.45, b), (x + 0.04, 3.4, b), (x + 0.04, 3.4, a), R["plain"])
             if i != door:
                 m = (a + b) / 2
                 w = min(2.4, (a - b) * 0.6)
-                k.quad("neon", (x + 0.05, 3.75, m + w / 2), (x + 0.05, 3.75, m - w / 2), (x + 0.05, 4.05, m - w / 2), (x + 0.05, 4.05, m + w / 2), R["plain"],
+                k.quad("neon", (x + 0.05, 3.75, m + w / 2), (x + 0.05, 3.75, m - w / 2), (x + 0.05, 4.05, m - w / 2), (x + 0.05, 4.05, m + w / 2), PALM["white"],
                        glow[rng.integers(len(glow))])
         return
     # the base under the windows, the band over them, and the back of the shops
@@ -192,7 +192,7 @@ def shops(k, z0, z1, g, lod, rng, base=(0.62, 0.6, 0.56), stone=True, awnings=0.
     for i in range(n):
         a, b = z1 - i * bay - pw / 2 - (pw / 2 if i == 0 else 0), z1 - (i + 1) * bay + pw / 2 + (pw / 2 if i == n - 1 else 0)
         c = np.asarray(lit[rng.integers(len(lit))]) * (0.25 if i == door else rng.uniform(0.6, 1.0))
-        k.quad("neon", (deep + 0.01, 0.45, a), (deep + 0.01, 0.45, b), (deep + 0.01, 3.45, b), (deep + 0.01, 3.45, a), R["plain"], c)
+        k.quad("neon", (deep + 0.01, 0.45, a), (deep + 0.01, 0.45, b), (deep + 0.01, 3.45, b), (deep + 0.01, 3.45, a), PALM[f"shop_{rng.integers(1, 4)}"], c)
         k.quad("glass", (x - 0.3, 0.45, a), (x - 0.3, 0.45, b), (x - 0.3, 3.45, b), (x - 0.3, 3.45, a), R["plain"])
         m = (a + b) / 2
         k.box("prop", (x - 0.36, 0.45, m - 0.03), (x - 0.3, 3.45, m + 0.03), R["metal"], DARK, skip="xyY")      # the glass's middle bar
@@ -204,7 +204,7 @@ def shops(k, z0, z1, g, lod, rng, base=(0.62, 0.6, 0.56), stone=True, awnings=0.
         sc = signs[rng.integers(len(signs))]
         k.box("prop", (x + 0.06, 3.62, m - w / 2), (x + 0.16, 4.22, m + w / 2), R["plain"], sc, skip="x")
         k.quad("neon", (x + 0.165, 3.78, m + w * 0.33), (x + 0.165, 3.78, m - w * 0.33), (x + 0.165, 4.06, m - w * 0.33), (x + 0.165, 4.06, m + w * 0.33),
-               R["plain"], glow[rng.integers(len(glow))])
+               PALM["white"], glow[rng.integers(len(glow))])
         if rng.random() < awnings:                                       # a canvas awning
             tone = [(0.55, 0.12, 0.1), (0.18, 0.3, 0.2), (0.85, 0.8, 0.66), (0.15, 0.2, 0.35)][rng.integers(4)]
             e, f = a - 0.1, b + 0.1
@@ -521,7 +521,7 @@ def _crown_band(k, lod, rng, y):
         a, b = np.array([p0[0], 0, p0[1]]), np.array([p1[0], 0, p1[1]])
         d = (b - a) / np.linalg.norm(b - a)
         n = np.array([-d[2], 0, d[0]]) * 0.05
-        k.quad("neon", a + n + [0, y - 1.2, 0], b + n + [0, y - 1.2, 0], b + n + [0, y - 0.6, 0], a + n + [0, y - 0.6, 0], R["plain"], (1.0, 0.82, 0.5))
+        k.quad("neon", a + n + [0, y - 1.2, 0], b + n + [0, y - 1.2, 0], b + n + [0, y - 0.6, 0], a + n + [0, y - 0.6, 0], PALM["white"], (1.0, 0.82, 0.5))
     if lod == 0:
         plant(k, -17, -7, -8.5, 8.5, y, rng, lod, tanks=False)
 
@@ -557,7 +557,7 @@ def _warehouse(lod):
                 for s in (-1, 1):
                     k.rod("prop", (1.7, 5.3, z + s * 2.6), (0.0, 6.6, z + s * 2.6), 0.04, 4, R["metal"], STEEL)
         k.box("prop", (0.0, 5.9, -1.8), (0.12, 6.9, 1.8), R["plain"], (0.12, 0.2, 0.42))
-        k.quad("neon", (0.125, 6.15, 1.4), (0.125, 6.15, -1.4), (0.125, 6.65, -1.4), (0.125, 6.65, 1.4), R["plain"], (0.95, 0.95, 1.0))
+        k.quad("neon", (0.125, 6.15, 1.4), (0.125, 6.15, -1.4), (0.125, 6.65, -1.4), (0.125, 6.65, 1.4), PALM["white"], (0.95, 0.95, 1.0))
         k.box("prop", (0.0, DEEP, -2.2), (0.1, 2.3, -1.2), R["metal"], (0.4, 0.42, 0.44), skip="y")        # a door
         if lod == 0:
             for i in range(3):                                           # roof lights and vents

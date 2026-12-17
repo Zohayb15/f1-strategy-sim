@@ -715,6 +715,16 @@ def scene_streetup(m, cars):
     look((34, 9, 14), (0, 12, 10), 0.95)
 
 
+def scene_shops(m, cars):
+    """The ground floors from 10 m, as a car passing sees them."""
+    city_ground()
+    street_row(m, ["old_b", "old_a", "flat_c", "old_c"], -30)
+    for z in range(-28, 60, 14):
+        m.place("streetlamp", (3.2, 0, z), 0)
+    m.place("palm_b", (2.2, 0, 8), 0)
+    look((10, 1.5, -12), (0, 5.5, 6), 1.0)
+
+
 def scene_skyline(m, cars):
     """Towers and flats from far away."""
     city_ground()
@@ -767,7 +777,7 @@ def scene_lods(m, cars):
     look((160, 60, -10), (-30, 0, -10), 0.75)
 
 
-SCENES = {"street": scene_street, "streetup": scene_streetup, "skyline": scene_skyline, "towers": scene_towers, "desert": scene_desert,
+SCENES = {"street": scene_street, "shops": scene_shops, "streetup": scene_streetup, "skyline": scene_skyline, "towers": scene_towers, "desert": scene_desert,
           "palms": scene_palms, "lods": scene_lods,
           "crew": scene_crew, "crewback": scene_crewback, "crewfar": scene_crewfar, "pitlane": scene_pitlane, "pitstop": scene_pitstop, "pithigh": scene_pithigh, "garagefront": scene_garage,
           "pitprops": scene_pitprops, "straight": scene_straight, "corner": scene_corner, "trees": scene_trees, "treeclose": scene_treeclose,
