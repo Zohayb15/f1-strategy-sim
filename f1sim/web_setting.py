@@ -39,7 +39,8 @@ SETTINGS = {
     # the Strip's resorts stand back behind their forecourts and car parks
     "Las Vegas": {"around": "city", "light": "night", "walls": 1, "tall": 0.2, "style": "modern", "palms": 0.8, "open": 30,
                   "resorts": True, "glow": "colour"},
-    "Miami": {"palms": 0.8},
+    # the stadium's car parks: paving and wide open ground, a few palms and low buildings, hardly a tree
+    "Miami": {"around": "city", "light": "day", "walls": 1, "tall": 0, "style": "low", "palms": 0.25, "open": 40},
 }
 
 

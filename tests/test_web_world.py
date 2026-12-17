@@ -271,12 +271,15 @@ class Made(unittest.TestCase):
             self.assertGreater(min(gaps), 45, case)
             self.assertLess(sorted(gaps)[len(gaps) // 2], 70, case)
 
-    def test_miami_has_palms_among_its_trees(self):
+    def test_miami_is_car_parks(self):
         o = self.got["circle2"]
+        self.check_streets(o)
         palms = sum(o["count"].get(p, 0) for p in ("palm_a", "palm_b", "palm_c"))
-        trees = sum(c for m, c in o["count"].items() if m.startswith("tree_"))
-        self.assertGreater(palms, trees)
-        self.assertGreater(trees, 0)
+        self.assertGreater(palms, 10)                      # a few palms,
+        self.assertFalse([m for m in o["count"] if m.startswith("tree_") or m == "bush"])     # no woods
+        low = sum(o["count"].get(m, 0) for m in ("low_a", "low_b", "flat_c"))
+        self.assertGreater(low, 0.8 * o["buildings"])      # low buildings
+        self.assertGreater(o["road"], 6.5 + 40)           # behind wide open ground
 
 
 # real circuits, from the local cache
