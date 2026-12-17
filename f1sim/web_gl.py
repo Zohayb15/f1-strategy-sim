@@ -270,7 +270,15 @@ void main() {
         float d = dice(vec2(5.0), B); vec3 crown = d < 0.3 ? vec3(0.2, 0.75, 1.0) : d < 0.55 ? vec3(0.95, 0.3, 0.8) : d < 0.8 ? vec3(0.4, 1.0, 0.6) : vec3(1.0, 0.75, 0.3);
         shine += crown * smoothstep(slab - 9.0, slab - 4.0, Q.y) * (1.0 - smoothstep(slab - 0.8, slab, Q.y)) * 1.1;
       }
-      if (cell.w > 0.5) {                           // LEDs over the whole skin (cell.w 1): flames rising up it, the page's clock moving them
+      if (cell.w > 1.5) {                           // a hotel's towers (cell.w 2): most rooms lit, warm, bright enough to read from far off
+        // from far off, whole blocks of rooms (4 across, 3 floors) lit or dark, so that they still read as windows
+        float most = 0.5 + 0.25 * dice(vec2(7.0), B); vec2 wb = floor(w / vec2(4.0, 3.0));
+        float blocks = smoothstep(0.6, 2.0, length(fwidth(w / vec2(4.0, 3.0)))), hb = dice(wb + 0.5, k + 21.0);
+        vec3 one = mix(vec3(1.0, 0.6, 0.28), vec3(1.0, 0.76, 0.48), step(0.5, hue)) * (0.6 + 0.8 * dice(w + 0.25, k + 9.0)) * step(r, most);
+        vec3 block = mix(vec3(1.0, 0.6, 0.28), vec3(1.0, 0.76, 0.48), step(0.5, hb)) * (0.5 + 0.9 * dice(wb + 0.25, k + 29.0)) * step(dice(wb, k + 17.0), most);
+        shine = mix(mix(one, block, even), vec3(1.0, 0.68, 0.38) * most, blocks) * pane * 1.6; b *= 1.0 - 0.6 * pane; coat *= 0.4;
+      }
+      else if (cell.w > 0.5) {                      // LEDs over the whole skin (cell.w 1): flames rising up it, the page's clock moving them
         float h = clamp(Q.y / max(slab, 1.0), 0.0, 1.0), a = atan(Q.z, Q.x) / 6.2832;
         float f1 = texture(noise, vec2(a * 4.0, h * 0.9 - air.w * 0.07)).r, f2 = texture(noise, vec2(a * 9.0 + 0.3, h * 2.0 - air.w * 0.16)).g;
         float fire = smoothstep(0.5, 0.95, (f1 * 0.7 + f2 * 0.5) * 1.2 - h * 0.5 + 0.1);
@@ -346,9 +354,13 @@ float band(float x, float a, float b) { float e = max(fwidth(x), 0.004) * 0.75; 
 // black but for the lamps and windows, which its waves draw out into long streaks.
 vec3 water(vec3 E, float far, float s) {           // s: sunlit(), as the ground has it
   float t = air.w, calm = smoothstep(30.0, 400.0, far); vec2 q = W.xz;
-  vec2 g = texture(noise, q / 23.0 + t * vec2(0.012, 0.007)).rg - 0.5;
-  g += (texture(noise, q / 7.3 + t * vec2(-0.021, 0.026)).gb - 0.5) * 0.8;
-  g += (texture(noise, q / 2.1 + t * vec2(0.06, -0.045)).ba - 0.5) * 0.5 * (1.0 - calm);
+  // the noise repeats every unit: each layer turned its own way, the whole bent by a slow, large one and
+  // its waves stronger and weaker by patches, so that no tiling shows from far off
+  vec4 big = texture(noise, q / 173.0); q += (texture(noise, q / 61.0 + big.ba).rg - 0.5) * 22.0;
+  vec2 g = texture(noise, mat2(0.8, 0.6, -0.6, 0.8) * q / 23.0 + t * vec2(0.012, 0.007)).rg - 0.5;
+  g += (texture(noise, mat2(0.28, -0.96, 0.96, 0.28) * q / 7.3 + t * vec2(-0.021, 0.026)).gb - 0.5) * 0.8;
+  g += (texture(noise, mat2(-0.6, 0.8, -0.8, -0.6) * q / 2.1 + t * vec2(0.06, -0.045)).ba - 0.5) * 0.5 * (1.0 - calm);
+  g *= 0.55 + 0.9 * big.r;
   // the waves tilt it more towards and away from the eye than across, more so after dark: what it mirrors is
   // drawn out into long streaks towards the eye, broken by the waves
   // (less so seen from high above, where the waves would only scatter specks)
@@ -358,15 +370,18 @@ vec3 water(vec3 E, float far, float s) {           // s: sunlit(), as the ground
   // (by day it mirrors a little of the sky even seen from above, as calm water does)
   float NV = clamp(dot(n, E), 0.02, 1.0), F = mix(0.1, 0.03, night) + 0.7 * pow(1.0 - NV, 5.0);
   vec3 r = reflect(-E, n); r.y = abs(r.y) + 0.004;
-  vec3 mirror = sky(r, mix(0.03, 0.3, night)) * vec3(0.82, 0.93, 0.96), deep;
+  vec3 mirror = sky(r, mix(0.03, 0.3, night)) * vec3(0.82, 0.93, 0.96), deep, glare = vec3(0.0); float fl;
   if (night < 0.5) {                                // a soft, pale smear of the town round the shore
     mirror = mix(mirror, sky(normalize(vec3(r.x, r.y * 0.3, r.z)), 0.35), 0.3);
     deep = textureLod(irr, vec3(0.0, 1.0, 0.0), 0.0).rgb * vec3(0.05, 0.14, 0.15);
   } else {                                          // dark navy; the streaks of light broken into pieces
-    mirror *= vec3(0.6, 0.75, 1.0) * (0.25 + 1.5 * smoothstep(0.35, 0.7, texture(noise, q / vec2(9.0, 3.0) + t * vec2(0.01, -0.03)).g)) / (1.0 + 0.5 * dot(mirror, vec3(0.3, 0.6, 0.1)));
-    deep = vec3(0.005, 0.011, 0.034) + sunC.rgb * flood(W) * vec3(0.002, 0.004, 0.008);
+    // far off, where the pieces are finer than the eye sees, a whole mirror of the glow over the horizon
+    float bits = smoothstep(0.38, 0.64, texture(noise, mat2(0.96, 0.28, -0.28, 0.96) * q / vec2(9.0, 3.0) + t * vec2(0.01, -0.03)).g * 0.65 + texture(noise, mat2(0.6, -0.8, 0.8, 0.6) * q / 31.0).b * 0.35 + 0.1 * big.g - 0.05);
+    mirror *= mix(vec3(0.6, 0.75, 1.0) * (0.25 + 1.5 * bits), vec3(0.8, 0.86, 1.0), calm) / (1.0 + 0.5 * dot(mirror, vec3(0.3, 0.6, 0.1)));
+    fl = flood(W); deep = vec3(0.005, 0.011, 0.034) + sunC.rgb * fl * vec3(0.002, 0.004, 0.008);
+    glare = sunC.rgb * fl * (0.25 + 1.5 * bits) * vec3(0.02, 0.019, 0.017);       // the floodlights' sheen, broken by the waves
   }
-  vec3 c = mix(deep, mirror, F);
+  vec3 c = mix(deep, mirror, F) + glare;
   if (lamp.w < 0.5) {                               // the sun's glitter
     vec3 L = sun.xyz, H = normalize(E + L); float NL = max(dot(n, L), 0.0);
     c += sunC.rgb * s * F * min(glint(max(dot(n, H), 0.0), NL, NV, 0.12), 40.0) * NL;
@@ -1011,7 +1026,7 @@ _GL_JS = r"""
       var c = (m.color || PLAIN[m.kind] || [1, 1, 1]).map(function (v) { return Math.pow(v, 2.2); }), place = TK_PLACES.indexOf(name.replace("decal:", ""));
       return {name: name, kind: KINDS[m.kind] || 0, base: [c[0], c[1], c[2], 0.45], pbr: [m.metal === undefined ? m.kind === "paint" ? 0.25 : m.orm ? 1 : 0 : m.metal, m.rough === undefined && m.orm ? 1 : m.rough === undefined ? ROUGH[m.kind] || 0.7 : m.rough, m.coat === undefined ? COAT[m.kind] || 0 : m.coat, m.glow === undefined ? m.kind === "light" ? 1 : 0 : m.glow],
         albedo: await picture(m.albedo, true), normals: await picture(m.normal), orm: await picture(m.orm), mask: await picture(m.mask), two: !!m.doubleSided || m.kind === "cutout",
-        repeat: m.repeat || [1, 1], cell: m.kind === "cutout" ? [m.blend ? 1 : 0].concat(m.floodlit || (m.glows ? [-1, 0, 0] : [0, 0, 0])) : m.kind === "facade" ? [(m.cells || [1, 1])[0], (m.cells || [1, 1])[1], m.wash ? 1 : 0, m.led ? 1 : 0] : m.kind === "light" ? [0, 0, 0, m.sphere ? 3 : name === "band" ? 2 : 0] : place < 0 ? null : [place % 2 / 2, Math.floor(place / 2) / 5, 0.5, 0.2],
+        repeat: m.repeat || [1, 1], cell: m.kind === "cutout" ? [m.blend ? 1 : 0].concat(m.floodlit || (m.glows ? [-1, 0, 0] : [0, 0, 0])) : m.kind === "facade" ? [(m.cells || [1, 1])[0], (m.cells || [1, 1])[1], m.wash ? 1 : 0, m.led ? 1 : m.warm ? 2 : 0] : m.kind === "light" ? [0, 0, 0, m.sphere ? 3 : name === "band" ? 2 : 0] : place < 0 ? null : [place % 2 / 2, Math.floor(place / 2) / 5, 0.5, 0.2],
         blend: !!m.blend, hidden: m.kind === "decal" && place < 0, hour: name === "neon" || name === "band" || m.sphere ? hour.lamps : undefined};
     }
     // a mesh ready to draw: for each level of detail its own buffers, with room for copies (64 bytes

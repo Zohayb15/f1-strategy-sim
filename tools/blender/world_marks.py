@@ -208,6 +208,13 @@ def bigwheel(lod):
     """A 165 m observation wheel: 150 m across on A-frames, glass capsules, a terminal at its foot."""
     k = Kit(303)
     wheel(k, lod, 75.0, 88.0, 6.0, 28, _capsule, [(14, -34), (14, 34), (-14, -34), (-14, 34)], seed=303)
+    n = (96, 48, 16)[lod]                                               # a ring of lamps on each face of the rim, seen from the side
+    a = np.linspace(0, 2 * math.pi, n + 1)
+    for x in (3.5, -3.5):
+        for i in range(n):
+            t0, t1 = (a[i], a[i + 1]) if x > 0 else (a[i + 1], a[i])   # wound to face out on both sides
+            P = [np.array([x, 88.0 + r * math.sin(t), r * math.cos(t)]) for r, t in ((73.8, t0), (73.8, t1), (76.4, t1), (76.4, t0))]
+            k.quad("band", *P, R["plain"], (0.7, 0.86, 1.0), normal=(np.sign(x), 0, 0))
     k.box("prop", (-14, DEEP, -36), (14, 9.0, 36), R["plain"], (0.9, 0.9, 0.9), skip="y")
     if lod < 2:
         k.quad("glass", (14.05, 1.0, 34), (14.05, 1.0, -34), (14.05, 7.5, -34), (14.05, 7.5, 34), R["plain"])
@@ -267,25 +274,27 @@ def three_towers(lod):
         for x0, x1 in ((-24.0, 0.0), (-60.0, -36.0)):
             C = ring(x0, x1, zc - 19.5, zc + 19.5)
             for i in range(4):
-                wall(k, "facade_glass", C[i], C[(i + 1) % 4], DEEP, top, 0.0, 0.0, "glass", seg=1e9 if lod == 2 else 24.0)
+                wall(k, "facade_hotel", C[i], C[(i + 1) % 4], DEEP, top, 0.0, 0.0, "glass", seg=1e9 if lod == 2 else 24.0)
         if lod < 2:                                                     # the slabs meet over the atrium
             C = ring(-36.0, -24.0, zc - 19.5, zc + 19.5)
             for i in (1, 3):
-                wall(k, "facade_glass", C[i], C[(i + 1) % 4], 150.0, top, 0.0, 0.0, "glass")
+                wall(k, "facade_hotel", C[i], C[(i + 1) % 4], 150.0, top, 0.0, 0.0, "glass")
             k.box("glass", (-36.0, DEEP, zc - 6), (-24.0, 150.0, zc + 6), R["plain"], skip="yY")
     deck = [(-6.0, -125.0), (-6.0, 188.0), (-14.0, 206.0), (-29.0, 215.0), (-44.0, 206.0), (-52.0, 188.0), (-52.0, -125.0)]
     extrude(k, deck, top, top + 7.0, "prop", R["plain"], (0.88, 0.88, 0.88), top_tint=(0.5, 0.58, 0.44))
     k.plate("prop", [(x, top - 0.01, z) for x, z in deck], (0, -1, 0), R["plain"], (0.3, 0.3, 0.32))
     if lod < 2:
         k.quad("glass", (-6.0, top + 7.01, 150), (-6.0, top + 7.01, -110), (-18.0, top + 7.01, -110), (-18.0, top + 7.01, 150), R["plain"], normal=(0, 1, 0))
-        P = np.asarray(deck, float)                                     # a dark band of windows round its side
-        if np.sum(P[:, 0] * np.roll(P[:, 1], -1) - np.roll(P[:, 0], -1) * P[:, 1]) > 0:
-            P = P[::-1]
-        for i in range(len(P)):
-            p0, p1 = P[i], P[(i + 1) % len(P)]
-            n = _out(p0, p1) * 0.05
-            a, b = np.array([p0[0], 0, p0[1]]) + n, np.array([p1[0], 0, p1[1]]) + n
+    P = np.asarray(deck, float)                                         # a dark band of windows round its side, a lit edge over it
+    if np.sum(P[:, 0] * np.roll(P[:, 1], -1) - np.roll(P[:, 0], -1) * P[:, 1]) > 0:
+        P = P[::-1]
+    for i in range(len(P)):
+        p0, p1 = P[i], P[(i + 1) % len(P)]
+        n = _out(p0, p1) * 0.05
+        a, b = np.array([p0[0], 0, p0[1]]) + n, np.array([p1[0], 0, p1[1]]) + n
+        if lod < 2:
             k.quad("glass", a + [0, top + 2.5, 0], b + [0, top + 2.5, 0], b + [0, top + 5.0, 0], a + [0, top + 5.0, 0], R["plain"])
+        k.quad("band", a + [0, top + 5.3, 0], b + [0, top + 5.3, 0], b + [0, top + 6.9, 0], a + [0, top + 6.9, 0], R["plain"], WHITE)
     return k
 
 

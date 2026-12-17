@@ -92,6 +92,7 @@ MATERIALS.update({
     "gridshell": {"kind": "cutout", "albedo": "world_grid.webp", "repeat": [0.2, 0.2], "doubleSided": True, "blend": True,
                   "rough": 0.3, "glows": True},
     "flame_skin": {**MATERIALS["facade_glass"], "led": True},
+    "facade_hotel": {**MATERIALS["facade_glass"], "warm": True},
     "limestone": {"kind": "solid", "albedo": "world_ashlar.webp", "normal": "world_concrete_n.webp", "rough": 0.85,
                   "repeat": [0.25, 0.25]},
 })
