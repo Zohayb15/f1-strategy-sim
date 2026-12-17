@@ -83,8 +83,8 @@ MARKS = {
     ],
     "Baku": [
         {"mesh": "oldwall", "from": 0.289, "to": 0.346, "side": "left", "off": 11.5, "tower": "oldwall_tower", "every": [5, 6],
-         "tint": [0.97, 0.93, 0.84]},
-        {"mesh": "maiden_tower", "at": 0.308, "side": "left", "off": 40, "tint": [0.97, 0.93, 0.84]},
+         "tint": [1, 0.99, 0.96]},
+        {"mesh": "maiden_tower", "at": 0.308, "side": "left", "off": 40, "tint": [1, 0.99, 0.96]},
         {"mesh": "flame_tower", "at": 0.572, "side": "left", "off": 150},
         {"mesh": "flame_tower", "at": 0.584, "side": "left", "off": 205, "scale": 0.92, "turn": 120},
         {"mesh": "flame_tower", "at": 0.596, "side": "left", "off": 150, "scale": 0.96, "turn": 240},
