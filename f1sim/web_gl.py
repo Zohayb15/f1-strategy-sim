@@ -128,9 +128,24 @@ void main() {
 }
 """
 
-_THING_FS = _LIGHT + """
+# a city's own light in its windows after dark. g (the setting's glow): 0 as before, warm and cool;
+# 1 cool white; 2 warm with coloured ones among them; 3 warm only (and fewer of them lit)
+_ROOMS = """
+vec3 room(float h, float g) {                       // a lit window, h (0..1) picking among the city's colours
+  if (g > 2.5) return mix(vec3(1.0, 0.58, 0.26), vec3(1.0, 0.74, 0.45), step(0.5, h));
+  if (g > 1.5) return h < 0.65 ? vec3(1.0, 0.62, 0.3) : h < 0.77 ? vec3(1.0, 0.3, 0.62) : h < 0.89 ? vec3(0.3, 0.72, 1.0) : vec3(0.72, 0.4, 1.0);
+  if (g > 0.5) return mix(vec3(0.8, 0.9, 1.0), vec3(1.0, 0.84, 0.64), step(0.9, h));
+  return mix(vec3(1.0, 0.62, 0.3), vec3(0.62, 0.78, 1.0), step(0.65, h));
+}
+vec3 rooms(float g) {                               // their average, for where windows are finer than the dots
+  return g > 2.5 ? vec3(0.95, 0.63, 0.34) : g > 1.5 ? vec3(0.88, 0.57, 0.5) : g > 0.5 ? vec3(0.8, 0.86, 0.92) : vec3(0.85, 0.72, 0.56);
+}
+float lights(float g) { return g > 2.5 ? 0.35 : g > 0.5 && g < 1.5 ? 1.2 : 1.0; }   // how many are lit, against before
+"""
+
+_THING_FS = _LIGHT + _ROOMS + """
 in vec3 W, N, Q; in vec4 T, C; in vec2 uv; flat in vec4 A0, A1, A2, A3; flat in vec2 B;
-uniform int kind; uniform vec4 base, pbr, has, cell; uniform float still, shifts, thin, slab;   // pbr: metal, rough, coat, glow; has: albedo, normal, orm, mask
+uniform int kind; uniform vec4 base, pbr, has, cell; uniform float still, shifts, thin, slab, town;   // pbr: metal, rough, coat, glow; has: albedo, normal, orm, mask; town: the glow (_ROOMS)
 // cell for a facade: windows across and up, 1 for a wash (coloured light on its walls after dark); for a light: w 2 for
 // a band, in the building's accent colour. slab: the height of a resort's roof (its anchor top)
 uniform sampler2D albedo, normals, orm, mask, decals;
@@ -199,10 +214,10 @@ void main() {
       // after dark a share of the windows is lit, chosen by window and building; warm and cool; where
       // windows are finer than a few dots, only their average (no shimmer)
       // window numbers start again on each wall, so the wall's facing is part of the choice
-      vec2 w = uv * cell.xy, k = B + floor(normalize(N).xz * 4.0 + 0.5) * 61.0; float share = 0.18 + 0.4 * dice(vec2(7.0), B), r = dice(w, k), hue = dice(w + 0.5, k + 3.0);
-      vec3 room = mix(vec3(1.0, 0.62, 0.3), vec3(0.62, 0.78, 1.0), step(0.65, hue)) * (0.5 + 0.7 * dice(w + 0.25, k + 9.0));
+      vec2 w = uv * cell.xy, k = B + floor(normalize(N).xz * 4.0 + 0.5) * 61.0; float share = (0.18 + 0.4 * dice(vec2(7.0), B)) * lights(town), r = dice(w, k), hue = dice(w + 0.5, k + 3.0);
+      vec3 one = room(hue, town) * (0.5 + 0.7 * dice(w + 0.25, k + 9.0));
       float even = smoothstep(0.15, 0.5, length(fwidth(w)));
-      shine = mix(room * step(r, share), vec3(0.85, 0.72, 0.56) * share * 0.6, even) * pane * 0.9;
+      shine = mix(one * step(r, share), rooms(town) * share * 0.6, even) * pane * 0.9;
       // a resort's slab: its walls washed in the building's second colour, strongest at its foot (the podium's
       // roof, 14 m up) and under its top
       if (cell.z > 0.5) shine += wall * A1.rgb * (1.0 - pane) * (0.3 + 2.4 * max(exp(-max(Q.y - 14.0, 0.0) / 16.0), exp(-max(slab - Q.y, 0.0) / 12.0)));
@@ -365,7 +380,7 @@ _FULL_VS = """#version 300 es
 out vec2 at; void main() { at = vec2(gl_VertexID == 1 ? 3.0 : -1.0, gl_VertexID == 2 ? 3.0 : -1.0); gl_Position = vec4(at, DEEP, 1.0); }
 """
 
-_HEAVEN = """
+_HEAVEN = _ROOMS + """
 const float PI = 3.14159265;
 float hash(vec2 p) { p = fract(p * vec2(0.1031, 0.1173)); p += dot(p, p.yx + 33.33); return fract((p.x + p.y) * p.x); }
 float soft(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * f * (f * (f * 6.0 - 15.0) + 10.0); return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), f.x), f.y); }
@@ -376,7 +391,8 @@ vec3 clear(vec3 d, vec3 S) {                        // the sky without clouds
   z = mix(z, vec3(0.86, 0.87, 0.86), 0.55 * exp(-h * 16.0));
   return z + vec3(1.0, 0.86, 0.66) * (0.10 * pow(c, 5.0) + 0.28 * pow(c, 60.0) + 1.2 * pow(c, 900.0));
 }
-// look: x the hour (0 day, 1 dusk, 2 night), y the land (0 country, 1 desert, 2 city), z how tall the city stands
+// look: x the hour (0 day, 1 dusk, 2 night), y the land (0 country, 1 desert, 2 city), z how tall the city stands,
+// w its glow (_ROOMS)
 uniform vec4 look;
 vec3 dark(vec3 d, vec3 S) {                         // the sky after sunset: dusk's afterglow, or night with a glow of lamps low down
   float h = max(d.y, 0.0), toward = clamp(0.5 + 0.5 * dot(normalize(d.xz + vec2(1e-5)), normalize(S.xz)), 0.0, 1.0), low = exp(-h * 9.0);
@@ -392,7 +408,9 @@ vec3 dark(vec3 d, vec3 S) {                         // the sky after sunset: dus
 vec2 skyline(float x, float n, float o) {
   float j = floor(x * n), r = hash(vec2(j, 11.0 + o)), r2 = hash(vec2(j, 23.0 + o));
   float many = smoothstep(0.25, 0.75, soft(vec2(x * 9.0, o)));                     // the city is thicker in some directions
-  float top = (0.004 + 0.003 * r + look.z * 0.03 * pow(r2, 3.0) * many) * mix(0.6, 1.0, many);
+  // a low city stands lower, with gaps between its blocks
+  float gap = step(hash(vec2(j, 41.0 + o)), 0.6 * (1.0 - look.z) * (1.0 - 0.5 * many));
+  float top = (0.0025 + 0.002 * look.z + 0.003 * r * (0.4 + 0.6 * look.z) + look.z * 0.03 * pow(r2, 3.0) * many) * mix(0.6, 1.0, many) * (1.0 - gap);
   return vec2(top, j);
 }
 """
@@ -446,8 +464,8 @@ void main() {
         c = wall * dim;
         if (look.x > 0.5) {                     // windows: lit ones here and there, warm and cool
           vec2 q = vec2(a * n * 7.0, y * 900.0), f = fract(q), id = floor(q);
-          float on = step(hash(id + o * 31.0), 0.3) * step(0.2, f.x) * step(f.x, 0.75) * step(0.25, f.y) * step(f.y, 0.7) * step(y, b.x - 0.0012);
-          c += on * mix(vec3(1.0, 0.65, 0.32), vec3(0.65, 0.8, 1.0), step(0.6, hash(id.yx + 3.0))) * (0.15 + 0.25 * hash(id + 9.0)) * (look.x > 1.5 ? 1.0 : 0.5);
+          float on = step(hash(id + o * 31.0), 0.3 * lights(look.w)) * step(0.2, f.x) * step(f.x, 0.75) * step(0.25, f.y) * step(f.y, 0.7) * step(y, b.x - 0.0012);
+          c += on * room(hash(id.yx + 3.0), look.w) * (0.15 + 0.25 * hash(id + 9.0)) * (look.x > 1.5 ? 1.0 : 0.5);
         }
       }
     }
@@ -492,7 +510,7 @@ vec3 first(vec3 d) {
     ground = vec3(0.17, 0.17, 0.175);
     if (look.x > 0.5) {                             // lit windows
       vec2 q = vec2(t * 160.0 * 6.0, d.y * 140.0), id = floor(q), f = fract(q);
-      edge += step(hash(id), 0.3) * step(0.25, f.x) * step(f.x, 0.75) * step(0.3, f.y) * step(f.y, 0.75) * mix(vec3(1.0, 0.65, 0.32), vec3(0.65, 0.8, 1.0), step(0.6, hash(id.yx))) * 0.25 / dim;
+      edge += step(hash(id), 0.3 * lights(look.w)) * step(0.25, f.x) * step(f.x, 0.75) * step(0.3, f.y) * step(f.y, 0.75) * room(hash(id.yx), look.w) * 0.25 / dim;
     }
   }
   s = mix(edge * dim, s, smoothstep(trees - 0.004, trees + 0.006, d.y));
@@ -720,9 +738,10 @@ _GL_JS = r"""
   // light: 0 day, 1 dusk, 2 night; around: 0 country, 1 desert, 2 city. sun: where the sky's sun is;
   // key: what casts the shadows (the sun, or after dark the floodlights, straight above), keyC its
   // colour; lamps: what the lamps of masts and street lights and the shop signs give (-1: switched off).
+  var TK_GLOW = {white: 1, colour: 2, warm: 3};                  // a city's light in its windows (_ROOMS)
   function tkHour(setting) {
     var s = setting || {}, light = s.light === "night" ? 2 : s.light === "dusk" ? 1 : 0, around = s.around === "desert" ? 1 : s.around === "city" ? 2 : 0;
-    var o = {light: light, around: around, tall: Math.max(0, Math.min(1, +s.tall || 0)), sun: TK_SUN, key: TK_SUN, keyC: [4.0, 3.68, 3.2], exposure: 1.12, haze: 0.0003, lamps: -1};
+    var o = {light: light, around: around, tall: Math.max(0, Math.min(1, +s.tall || 0)), glow: TK_GLOW[s.glow] || 0, sun: TK_SUN, key: TK_SUN, keyC: [4.0, 3.68, 3.2], exposure: 1.12, haze: 0.0003, lamps: -1};
     if (around === 1 && !light) o.haze = 0.00045;          // desert air
     if (light) {
       o.key = tkUnit([0.09, 1, 0.05]); o.keyC = [2.1, 2.0, 1.95]; o.lamps = 1.6; o.exposure = 1.0; o.haze = 0.00035;
@@ -1112,7 +1131,8 @@ _GL_JS = r"""
     gl.disable(gl.DEPTH_TEST); gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
     var skyMap = texture(UNITS.skyMap, gl.TEXTURE_2D, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
     gl.texStorage2D(gl.TEXTURE_2D, 1, gl.R11F_G11F_B10F, 4096, 1024); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, skyMap, 0);
-    var LOOK = [hour.light, hour.around, hour.tall, 0];
+    var LOOK = [hour.light, hour.around, hour.tall, hour.glow];
+    [G.thing, G.cut].forEach(function (g) { gl.useProgram(g.p); gl.uniform1f(g.U.town, hour.glow); });
     gl.useProgram(G.env.p); gl.uniform4fv(G.env.U.look, LOOK); gl.useProgram(G.ground.p); gl.uniform4fv(G.ground.U.look, LOOK); gl.uniform4fv(G.ground.U.sand, sand);
     gl.useProgram(G.sky.p); gl.uniform3fv(G.sky.U.S, hour.sun); gl.uniform4fv(G.sky.U.look, LOOK); gl.enable(gl.SCISSOR_TEST);
     for (f = 0; f < 4; f++) { gl.bindFramebuffer(gl.FRAMEBUFFER, fbo); gl.viewport(0, 0, 4096, 1024); gl.scissor(f * 1024, 0, 1024, 1024); whole(); gl.flush(); await tkPause(); }
