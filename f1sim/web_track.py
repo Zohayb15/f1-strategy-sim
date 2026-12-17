@@ -844,8 +844,9 @@ _TRACK_JS = r"""
       cams.forEach(function (m) { var d = Math.abs(m[3] - p.place - 40) % cams.around; d = Math.min(d, cams.around - d) + (m[4][at] ? cams.around : 0); if (d < d0) { d0 = d; best = m; } });
       return {eye: best, to: [p.x, y + 0.6, p.z], fov: Math.max(0.09, Math.min(0.95, 13 / Math.max(tkFar(best[0] - p.x, best[2] - p.z), 10))), fog: 0.0004};
     }
-    var c = tkChaseAim(p, box);
-    tkClear(cams && cams.line, p, c.from);
+    var c = tkChaseAim(p, box), up = tkClear(cams && cams.line, p, c.from), u = Math.min(0.5, up / 10);
+    // risen over something, it looks down a little nearer the car, so that the car stays in the picture
+    if (up > 0) c.to = [c.to[0] + (p.x - c.to[0]) * u, c.to[1] + (p.y + 0.4 - c.to[1]) * u, c.to[2] + (p.z - c.to[2]) * u];
     return {eye: c.from, to: c.to, fov: 0.82 + 0.2 * fast, fog: 0.0007};
   }
   // where the chase camera stands and looks before tkClear: behind the car, along the road a little ahead
@@ -883,7 +884,7 @@ _TRACK_JS = r"""
       for (var k = 0; k < 6; k++) { u = (lo + hi) / 2; if (room(p.x + dx * u, p.z + dz * u) < 0) hi = u; else lo = u; }
       keep = lo; rise = 2.4 * (1 - lo); e = [p.x + dx * lo, eye[1] + rise, p.z + dz * lo];
     }
-    var aims = [[p.x, p.y + 0.5, p.z], to];
+    var aims = [[p.x, p.y + 0.5, p.z], [to[0], Math.max(to[1], tkAt(line, p.place + 9).y + 0.5), to[2]]];      // (where it looks, not under the road)
     [0, 15, 30].forEach(function (a) {
       var q = tkAt(line, p.place + a);
       [-2, 2].forEach(function (o) { aims.push([q.x - q.hz * o, q.y + 0.6, q.z + q.hx * o]); });
@@ -921,10 +922,11 @@ _TRACK_JS = r"""
     return (line.clear = {keep: spread(keep, false), rise: spread(rise, true), n: L});
   }
   function tkClear(line, p, eye) {
-    if (!line || !line.ground || p.place === undefined || p.place === null) return;
+    if (!line || !line.ground || p.place === undefined || p.place === null) return 0;
     var c = tkClearLap(line), s = ((p.place % c.n) + c.n) % c.n, j = Math.floor(s), f = s - j, k = (j + 1) % c.n;
     var keep = c.keep[j] + (c.keep[k] - c.keep[j]) * f, rise = c.rise[j] + (c.rise[k] - c.rise[j]) * f;
     eye[0] = p.x + (eye[0] - p.x) * keep; eye[2] = p.z + (eye[2] - p.z) * keep; eye[1] += rise;
+    return rise;
   }
 /*TK-PURE-END*/
 

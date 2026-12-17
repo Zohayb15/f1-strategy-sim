@@ -273,7 +273,7 @@ function chase(w, setting) {
     var i = tkIndex(line, s), p = tkPose(w, {s: s, v: line.v[i] / TK.seconds, lane: false}, side, 0, null), c = tkCamera(p, "chase", true, cams), e = c.eye, bad = false;
     if (room(p.x, p.z, p.place) < 0) continue;
     for (var u = 0.1; u <= 1.0001; u += 0.1) if (room(p.x + (e[0] - p.x) * u, p.z + (e[2] - p.z) * u, p.place) < 0) bad = true;
-    var aims = [[p.x, p.y + 0.5, p.z], c.to];
+    var aims = [[p.x, p.y + 0.5, p.z], [c.to[0], Math.max(c.to[1], tkAt(line, p.place + 9).y + 0.5), c.to[2]]];
     [0, 15, 30].forEach(function (a) { var q = tkAt(line, p.place + a); [-2, 2].forEach(function (o) { aims.push([q.x - q.hz * o, q.y + 0.6, q.z + q.hx * o]); }); });
     aims.forEach(function (t) {      // the land between it and the car, where it looks, both cars' places on the road here and ahead
       for (var u = 0.05; u < 0.96; u += 0.05) if (G.over(e[0] + (t[0] - e[0]) * u, e[2] + (t[2] - e[2]) * u, e[1] + (t[1] - e[1]) * u) > 0) bad = true;
