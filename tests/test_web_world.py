@@ -343,6 +343,7 @@ function marksTV(w, setting) {
         var ax = (dx * c - dz * si) / sc, az = (dx * si + dz * c) / sc, ay = (y - o.y) / sc;
         if (ax < B[0][0] || ax > B[1][0] || az < B[0][2] || az > B[1][2] || ay < B[0][1] || ay > B[1][1]) continue;
         if (o.mesh === "marina_hotel" && Math.abs(ax) < 12.5 && ay < 5.4) continue;
+        if (o.mesh === "sphere" && tkFar(tkFar(ax, az), ay - B[1][1] + B[1][0]) > B[1][0]) continue;      // (round)
         out[o.mesh] = (out[o.mesh] || []).concat([Math.round(s)]); break;
       }
     });
@@ -518,9 +519,9 @@ class Real(unittest.TestCase):
                 self.assertEqual((o["markOnRoad"], o["wetRoad"], o["wetHouse"], o["wetCorner"]), ([], 0, 0, 0))
                 if any(m.get("mesh") == "marina_hotel" for m in setting["marks"]):
                     self.assertEqual(o["hotel"], {"walls": 0, "under": [], "cams": []})      # across the road, clear under it, no camera in it
-                    self.assertEqual(o["marksTV"].get("marina_hotel"), None)      # and the TV view never through it
                 self.assertEqual(o["marks"] > 0, any(m.get("mesh") for m in setting["marks"]))
                 self.assertEqual(o["chase"], [])      # the chase camera never in or behind a wall
+                self.assertEqual(o["marksTV"], {})    # the TV view never through a big landmark
                 for mark, seconds in o["sights"].items():      # every landmark in the picture, unhidden, 3 s of a lap
                     self.assertGreaterEqual(seconds, 3, (mark, o["sights"]))
                 if any(m.get("mesh") == "tunnel" for m in setting["marks"]):

@@ -834,11 +834,25 @@ _TRACK_JS = r"""
       var p = tkAt(line, a[0] - 5), m = [p.x - p.hz * (TK_HALF + 1.6), p.y + 2.2, p.z + p.hx * (TK_HALF + 1.6), a[0] - 5, []];      // as they draw away under it
       m.cover = [a[0] - 5, a[1]]; cams.push(m);      // (under its bridges, between its blocks; from past its far end it is a wall of glass)
     });
+    var tall = marked.items.filter(function (c) {
+      var B = typeof TK_MARKS !== "undefined" && TK_MARKS[c.mesh];
+      return B && B[4] > 25 && !c.across && c.from === undefined && c.off > 0;
+    }).map(function (c) {
+      var B = TK_MARKS[c.mesh], sc = typeof c.scale === "number" ? c.scale : 1, i = tkIndex(line, c.s);
+      return {x: line.x[i] - line.hz[i] * c.sg * c.off, z: line.z[i] + line.hx[i] * c.sg * c.off, r: 0.9 * sc * Math.min(-B[0], B[1], -B[2], B[3]), top: line.y[i] + B[4] * sc};
+    });
     cams.around = line.length; cams.line = line;
     cams.frame = sand ? 8.5 : 13;        // how many metres high its picture is at the car (in the desert tighter: less sand in front)
     cams.at = function (s) { return Math.floor(tkBack(line, 0, -s) * n) % n; };       // the line's point at metre s
     cams.forEach(function (m) {          // a tunnel's cameras film only their own stretch: elsewhere the car is hidden
       if (m.cover) for (var i = 0; i < n; i++) { var f = (line.s[i] - m.cover[0] + 2 * line.length) % line.length; m[4][i] = f > m.cover[1] - m.cover[0]; }
+      else tall.forEach(function (t) {    // nor through a tall landmark beside the road (a circle inside its model, below its top)
+        for (var i = 0; i < n; i++) {
+          if (m[4][i]) continue;
+          var dx = line.x[i] - m[0], dz = line.z[i] - m[2], L = dx * dx + dz * dz || 1, u = Math.max(0, Math.min(1, ((t.x - m[0]) * dx + (t.z - m[2]) * dz) / L));
+          if (tkFar(m[0] + dx * u - t.x, m[2] + dz * u - t.z) < t.r && m[1] + (line.y[i] + 0.6 - m[1]) * u < t.top) m[4][i] = true;
+        }
+      });
     });
     function apart(a, b) { var d = Math.abs(a - b); return Math.min(d, line.length - d); }
     var hilly = Math.max.apply(null, line.y) - Math.min.apply(null, line.y) > 6;
