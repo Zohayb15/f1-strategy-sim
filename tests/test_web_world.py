@@ -120,6 +120,13 @@ function run(line, lanes, plan, setting) {
   out.inSea = sea ? things.filter(function (o) { return sea(o.x, o.z) > 0; }).length : 0;
   for (var c = 0; c < G.verts.length; c += TK_CORNER) if (G.verts[c + 11] > 0.5) wet++;
   out.sea = wet / (G.verts.length / TK_CORNER);
+  // the Strip's resorts along each side in lap order: no two neighbours washed or banded alike
+  var near = tkNearest(line.x, line.z), hotels = things.filter(function (o) { return /^resort_/.test(o.mesh); }).map(function (o) { var q = near(o.x, o.z), dx = o.x - line.x[q.i], dz = o.z - line.z[q.i]; return {s: line.s[q.i], side: -dx * line.hz[q.i] + dz * line.hx[q.i] > 0, o: o}; });
+  out.resorts = hotels.length; out.alike = 0;
+  [true, false].forEach(function (side) {
+    var row = hotels.filter(function (h) { return h.side === side; }).sort(function (a, b) { return a.s - b.s; });
+    for (var i = 1; i < row.length; i++) if (String(row[i].o.second) === String(row[i - 1].o.second) || String(row[i].o.accent) === String(row[i - 1].o.accent)) out.alike++;
+  });
   out.masts = things.filter(function (o) { return o.mesh === "floodmast"; }).map(function (o) { return line.s[tkNearest(line.x, line.z)(o.x, o.z).i]; }).sort(function (a, b) { return a - b; });
   return out;
 }
@@ -287,6 +294,9 @@ class Real(unittest.TestCase):
                 self.assertLessEqual(o["total"], 12500)
                 if setting["around"] == "city":
                     self.assertGreater(o["buildings"], 300)
+                if setting["resorts"]:
+                    self.assertGreater(o["resorts"], 10)
+                    self.assertEqual(o["alike"], 0)
         if not found:
             self.skipTest("no circuit in the local cache")
 

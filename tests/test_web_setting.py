@@ -18,6 +18,7 @@ class Settings(unittest.TestCase):
                     self.assertTrue(0 <= s[share] <= 1)
                 self.assertTrue(0 <= s["open"] <= 60)
                 self.assertIn(s["sea"], (True, False))
+                self.assertIn(s["resorts"], (True, False))
                 self.assertTrue(0 <= s["skyline"] <= 40 and s["skyline"] == int(s["skyline"]))
 
     def test_a_circuit_not_in_the_table_is_country_by_day(self):

@@ -14,11 +14,12 @@ and drawn by ``f1sim.web_gl``. A circuit that is not in the table is open countr
 - open: metres of open ground (squares, car parks, gardens) between the pavement and the first buildings
 - sea: true where the sea lies along one side (past the long side away from the pits)
 - skyline: how many towers stand far off, together, as a town's centre
+- resorts: true for the Strip's resort hotels along the longest straight
 """
 
 from __future__ import annotations
 
-COUNTRY = {"around": "country", "light": "day", "walls": 0, "tall": 0, "style": "modern", "palms": 0, "open": 0, "sea": False, "skyline": 0}
+COUNTRY = {"around": "country", "light": "day", "walls": 0, "tall": 0, "style": "modern", "palms": 0, "open": 0, "sea": False, "skyline": 0, "resorts": False}
 
 # by OpenF1's circuit_short_name, which stays the same when the location's name changes
 SETTINGS = {
@@ -32,7 +33,8 @@ SETTINGS = {
     "Baku": {"around": "city", "light": "day", "walls": 1, "tall": 0.35, "style": "old", "palms": 0.1, "open": 3},
     "Singapore": {"around": "city", "light": "night", "walls": 1, "tall": 1, "style": "glass", "palms": 0.5, "open": 8},
     # the Strip's resorts stand back behind their forecourts and car parks
-    "Las Vegas": {"around": "city", "light": "night", "walls": 1, "tall": 0.8, "style": "glass", "palms": 0.8, "open": 30},
+    "Las Vegas": {"around": "city", "light": "night", "walls": 1, "tall": 0.2, "style": "modern", "palms": 0.8, "open": 30,
+                  "resorts": True},
     "Miami": {"palms": 0.8},
 }
 

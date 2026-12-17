@@ -513,7 +513,8 @@ WORLD_JS = r"""
     old_a: [19.2, 12.6, 24.9, 1.7], old_b: [26.6, 13.3, 32.3, 0.9], old_c: [25, 12.5, 23.8, 1.7],
     flat_a: [22.2, 14.7, 35, 1.4], flat_b: [27.6, 18.3, 57.1, 0.3], flat_c: [22.2, 14.7, 26, 0.6],
     glass_a: [36.6, 30.3, 164, 1.72], glass_b: [39.6, 31.8, 115, 1.72], glass_c: [35.8, 32.3, 206.4, 1.72],
-    low_a: [24.7, 16.3, 9.3, 1.8], low_b: [21.9, 17.7, 12.5, 0.1]
+    low_a: [24.7, 16.3, 9.3, 1.8], low_b: [21.9, 17.7, 12.5, 0.1],
+    resort_a: [72, 56, 128, 2], resort_b: [72, 60, 140, 2], resort_c: [72, 52, 104, 2]
   };
   // what else a building keeps clear of: [length along z, depth behind the front, reach in front of it]
   var TK_FOOT = {stand_a: [20, 16.5, 1.6], stand_b: [20, 10.4, 0], screen: [9.6, 1.5, 0.6], marshal: [3.2, 2.2, 0.9]};
@@ -888,6 +889,7 @@ WORLD_JS = r"""
       if (masts) floodlights();
       pavement(1.4, true);
       if (open > 8) pavement(4.3 + open * (0.35 + 0.3 * rnd()), false);
+      if (setting.resorts) resorts(open);
       // the first row hard behind the pavement; then rows further back, fewer and fewer far out. After the
       // second, smaller ones fill what is left between two stretches of road close together.
       // A low town ("low") is open: plots stand empty between its buildings, and it soon thins out.
@@ -899,6 +901,31 @@ WORLD_JS = r"""
         if (r === 1 && k === 1) fill(100 + open);
       }
       skyline(setting.skyline || 0);
+    }
+    // The Strip: on the longest straight away from the pit lane, resort hotels side by side on both sides, set back
+    // behind their forecourts, each washed in its own colour of light (second) with LED bands in another (accent).
+    var GLOWS = [[0.58, 0.22, 0.95], [1, 0.32, 0.68], [0.22, 0.46, 1], [1, 0.74, 0.26], [0.2, 0.88, 0.84]];
+    function resorts(open) {
+      var best = null, from = -1, i;
+      for (i = 0; i <= n; i++) {
+        var p = ground.at(i % n, 0, 0), straight = i < n && Math.abs(bend[i]) < 1 / 700 && ground.lane(p[0], p[2]).d > 40;
+        if (straight && from < 0) from = i;
+        if (!straight && from >= 0) { if (!best || line.s[i - 1] - line.s[from] > best[1] - best[0]) best = [line.s[from], line.s[i - 1]]; from = -1; }
+      }
+      if (!best || best[1] - best[0] < 300) return;
+      var kinds = ["resort_a", "resort_b", "resort_c"];
+      for (var k = 0; k < 2; k++) {
+        var lastWash = -1, lastBand = -1, lastKind = -1;
+        for (var s = best[0] + 30 + 40 * rnd(); s < best[1] - 110; ) {
+          var kind = Math.floor(rnd() * 3); if (kind === lastKind) kind = (kind + 1) % 3;
+          var L = TK_BUILDINGS[kinds[kind]][0], r = index(s + L / 2), sg = k ? 1 : -1, p = ground.at(r, sg * (ground.edge[k][r] + 4.3 + open + 4 * rnd()), 0), h = heading(r) + (k ? 0 : Math.PI);
+          var wash = Math.floor(rnd() * 5); if (wash === lastWash) wash = (wash + 1) % 5;
+          var band = Math.floor(rnd() * 5); while (band === wash || band === lastBand) band = (band + 1) % 5;
+          if (building(kinds[kind], p[0], p[2], h, 4.3 + open - 0.6, {tint: [0.97, 0.95, 0.9], scale: [1, 0.9 + 0.2 * rnd(), 1], second: GLOWS[wash], accent: GLOWS[band]})) {
+            lastKind = kind; lastWash = wash; lastBand = band; s += L + 16 + 20 * rnd();
+          } else s += 8;
+        }
+      }
     }
     // A few towers far off, close together, as a town's centre seen across open ground; not in the sea.
     function skyline(count) {
