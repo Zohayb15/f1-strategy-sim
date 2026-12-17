@@ -1571,7 +1571,7 @@ _GL_JS = r"""
           if (m !== last) {
             last = m;
             if (m.two !== two) { two = m.two; if (two) gl.disable(gl.CULL_FACE); else gl.enable(gl.CULL_FACE); }
-            var lamp = lamps[m.name], glow = lamp === undefined ? m.pbr[3] : m.pbr[3] * lamp;
+            var lamp = lamps[m.name], glow = (lamp === undefined ? m.pbr[3] : m.pbr[3] * lamp) * (m.name === "rain_light" ? flash : 1);
             if (m.hour !== undefined) glow = m.hour < 0 ? -1 : glow * m.hour;            // lamps lit by the hour (-1: off, a dull lens)
             gl.uniform1i(U.kind, m.kind); gl.uniform1f(U.shifts, m.shift ? dash.lit : -1); gl.uniform4fv(U.base, m.base); gl.uniform4f(U.pbr, m.pbr[0], m.pbr[1], m.pbr[2], glow); gl.uniform4f(U.has, m.albedo ? 1 : 0, m.normals ? 1 : 0, m.orm ? 1 : 0, m.mask ? 1 : 0);
             gl.uniform2fv(U.repeat, m.repeat); if (m.cell) gl.uniform4fv(U.cell, m.cell);
@@ -1609,6 +1609,7 @@ _GL_JS = r"""
     var black = flat(0, 0, 0, 255);
 
     var lamps = {};                      // {material: share of its light}, from cam.lamps
+    var flash = 1;                       // the red rain light: steady when dry, flashing (4 a second) in the rain
     var frame = new Float32Array(76), ubo = gl.createBuffer(); gl.bindBuffer(gl.UNIFORM_BUFFER, ubo); gl.bufferData(gl.UNIFORM_BUFFER, 304, gl.DYNAMIC_DRAW); gl.bindBufferBase(gl.UNIFORM_BUFFER, 0, ubo);
     gl.enable(gl.CULL_FACE); gl.depthFunc(gl.LEQUAL);
     var radius = [things.wheel_front, things.wheel_rear].map(function (w) { return w.mesh.lods[0].max[1]; });
@@ -1706,6 +1707,7 @@ _GL_JS = r"""
       var wetR = tkClamp01(cam.rain), wetW = tkClamp01(cam.wet), wetG = Math.max(OVERCAST, Math.min(1, wetR * 1.6)), keyC = hour.keyC, exposure = hour.exposure, haze = hour.haze;
       if (wetG > 0) { keyC = keyC.map(function (k) { return k * (1 - 0.82 * wetG); }); exposure *= 1 + 0.32 * wetG; }
       if (wetR > 0) haze += 0.0032 * wetR;
+      flash = wetR > 0 ? 1 + wetR * ((clock(cam) * 4) % 1 < 0.5 ? 0.6 : -0.85) : 1;
       frame.set(view, 0); frame.set(shade[0], 16); frame.set(q[1] ? shade[1] : NOWHERE, 32); frame.set([eye[0], eye[1], eye[2], 1, SUN[0], SUN[1], SUN[2], 0, keyC[0], keyC[1], keyC[2], q[4] ? 0 : 1, haze, exposure, cam.near < 0.1 ? 0 : 6.5, clock(cam)], 48); frame.set(LAMP, 64); frame.set(ROOF, 68);
       frame.set([wetR, wetW, wetG, 0], 72);
       gl.bindBuffer(gl.UNIFORM_BUFFER, ubo); gl.bufferSubData(gl.UNIFORM_BUFFER, 0, frame);
