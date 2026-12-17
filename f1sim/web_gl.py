@@ -720,7 +720,7 @@ _GL_JS = r"""
     var o = {light: light, around: around, tall: Math.max(0, Math.min(1, +s.tall || 0)), sun: TK_SUN, key: TK_SUN, keyC: [4.0, 3.68, 3.2], exposure: 1.12, haze: 0.0003, lamps: -1};
     if (around === 1 && !light) o.haze = 0.00045;          // desert air
     if (light) {
-      o.key = tkUnit([0.09, 1, 0.05]); o.keyC = [2.7, 2.8, 3.05]; o.lamps = 1.6; o.exposure = 1.25; o.haze = 0.00035;
+      o.key = tkUnit([0.09, 1, 0.05]); o.keyC = [2.1, 2.0, 1.95]; o.lamps = 1.6; o.exposure = 1.0; o.haze = 0.00035;
       o.sun = light > 1 ? tkUnit([0.4, -0.6, 0.3]) : tkUnit([-0.75, -0.035, 0.66]);     // dusk: just under the horizon
     }
     return o;
