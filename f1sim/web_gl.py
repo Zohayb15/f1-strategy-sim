@@ -330,15 +330,27 @@ vec3 water(vec3 E, float far, float s) {           // s: sunlit(), as the ground
   vec2 g = texture(noise, q / 23.0 + t * vec2(0.012, 0.007)).rg - 0.5;
   g += (texture(noise, q / 7.3 + t * vec2(-0.021, 0.026)).gb - 0.5) * 0.8;
   g += (texture(noise, q / 2.1 + t * vec2(0.06, -0.045)).ba - 0.5) * 0.5 * (1.0 - calm);
+  // the waves tilt it more towards and away from the eye than across, more so after dark: what it mirrors is
+  // drawn out into long streaks towards the eye, broken by the waves
+  // (less so seen from high above, where the waves would only scatter specks)
+  float night = lamp.w, graze = night * (1.0 - smoothstep(0.3, 0.8, E.y)); vec2 v = normalize(E.xz + vec2(1e-4, 0.0)), across = vec2(-v.y, v.x);
+  g = v * dot(g, v) * (1.0 + 1.2 * graze) + across * dot(g, across) * (1.0 - 0.75 * night);
   vec3 n = normalize(vec3(g.x, 3.2 + 6.0 * calm, g.y));
-  float NV = clamp(dot(n, E), 0.02, 1.0), F = 0.02 + 0.7 * pow(1.0 - NV, 5.0);
+  // (by day it mirrors a little of the sky even seen from above, as calm water does)
+  float NV = clamp(dot(n, E), 0.02, 1.0), F = mix(0.1, 0.03, night) + 0.7 * pow(1.0 - NV, 5.0);
   vec3 r = reflect(-E, n); r.y = abs(r.y) + 0.004;
-  vec3 mirror = sky(r, 0.02) * vec3(0.8, 0.92, 0.95), deep = textureLod(irr, vec3(0.0, 1.0, 0.0), 0.0).rgb * vec3(0.035, 0.12, 0.13);
-  if (lamp.w > 0.5) deep = deep * 0.4 + sunC.rgb * flood(W) * vec3(0.004, 0.008, 0.009);
+  vec3 mirror = sky(r, mix(0.03, 0.3, night)) * vec3(0.82, 0.93, 0.96), deep;
+  if (night < 0.5) {                                // a soft, pale smear of the town round the shore
+    mirror = mix(mirror, sky(normalize(vec3(r.x, r.y * 0.3, r.z)), 0.35), 0.3);
+    deep = textureLod(irr, vec3(0.0, 1.0, 0.0), 0.0).rgb * vec3(0.05, 0.14, 0.15);
+  } else {                                          // dark navy; the streaks of light broken into pieces
+    mirror *= vec3(0.6, 0.75, 1.0) * (0.25 + 1.5 * smoothstep(0.35, 0.7, texture(noise, q / vec2(9.0, 3.0) + t * vec2(0.01, -0.03)).g)) / (1.0 + 0.5 * dot(mirror, vec3(0.3, 0.6, 0.1)));
+    deep = vec3(0.005, 0.011, 0.034) + sunC.rgb * flood(W) * vec3(0.002, 0.004, 0.008);
+  }
   vec3 c = mix(deep, mirror, F);
   if (lamp.w < 0.5) {                               // the sun's glitter
     vec3 L = sun.xyz, H = normalize(E + L); float NL = max(dot(n, L), 0.0);
-    c += sunC.rgb * s * F * min(glint(max(dot(n, H), 0.0), NL, NV, 0.09), 40.0) * NL;
+    c += sunC.rgb * s * F * min(glint(max(dot(n, H), 0.0), NL, NV, 0.12), 40.0) * NL;
   }
   return c;
 }
