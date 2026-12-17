@@ -1170,9 +1170,11 @@ _GL_JS = r"""
       var k = size > (t.car ? 0.42 : 0.3) ? 0 : size > (t.car ? 0.1 : 0.06) ? 1 : 2;
       return t.lods[Math.min(t.lods.length - 1, k + coarser)];
     }
-    function choose(planes, eye, t, cut, coarser) {       // the scenery that this camera (or the sun) sees
+    // dark: for the shadows of the lamps above, which the masts and street lights themselves do not cast
+    function choose(planes, eye, t, cut, coarser, dark) {       // the scenery that this camera (or the sun) sees
       for (var i = 0; i < scenery.length; i++) {
         var set = scenery[i], th = set.t, f = set.f;
+        if (dark && TK_LIT.indexOf(th.name) >= 0) continue;
         for (var c = 0; c < set.cells.length; c++) {
           var cell = set.cells[c], d = tkFar(tkFar(cell.at[0] - eye[0], cell.at[1] - eye[1]), cell.at[2] - eye[2]) - cell.r;
           if ((d > 0 && th.r * t / d < cut) || !tkSees(planes, cell.at[0], cell.at[1], cell.at[2], cell.r)) continue;
@@ -1364,8 +1366,9 @@ _GL_JS = r"""
         gl.bindFramebuffer(gl.FRAMEBUFFER, s.b); gl.viewport(0, 0, s.size, s.size); gl.clear(gl.DEPTH_BUFFER_BIT);
         var p = tkPlanes(m), flat32 = new Float32Array(m); reset();
         chooseCars(list, p, k ? eye : [f.x, f.y, f.z], k ? 2 : 30, 0.01, k ? 1 : 0);
-        choose(p, [f.x, f.y, f.z], k ? 3 : 8, 0.006, k ? 1 : 0); chooseProps(props, p, [f.x, f.y, f.z], k ? 3 : 8, 0.006, k ? 1 : 0); send();
-        [[G.cast, false], [G.castCut, true]].forEach(function (a) {
+        choose(p, [f.x, f.y, f.z], k ? 3 : 8, 0.006, k ? 1 : 0, hour.light > 0); chooseProps(props, p, [f.x, f.y, f.z], k ? 3 : 8, 0.006, k ? 1 : 0); send();
+        // after dark leaves, fences and crowds cast nothing: many lamps all round leave no shadow of them to see
+        (hour.light ? [[G.cast, false]] : [[G.cast, false], [G.castCut, true]]).forEach(function (a) {
           gl.useProgram(a[0].p); gl.uniformMatrix4fv(a[0].U.press, false, flat32);
           for (i = 0; i < used.length; i++) {
             var l = used[i], on = false;
