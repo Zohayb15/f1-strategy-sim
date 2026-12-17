@@ -204,7 +204,9 @@ One of each, placed by hand per circuit (`tools/blender/world_marks.py`). Metres
 | `oldwall_tower` | Baku | a round tower 10 m across, 12.5 m high, in the wall's line, `length` 8 | as `oldwall` |
 | `maiden_tower` | Baku | 29 m high, 16.5 m across, its buttress to +x | the middle of its foot |
 | `flame_tower` | Baku | 182 m high, about 46 m across at its widest | the middle of its foot; three stand together (the placement lane scales and turns them) |
-| `marina_hotel` | Yas Marina | 200 m along z (the hotel 140 m), a hotel 40 m high under a grid shell to 60 m that closes down at both ends, 34 m deep | the front's middle at the ground; front (the road) +x at x = 0 |
+| `marina_hotel` | Yas Marina | 200 m along z, 92 m across (x = -46 to 46), the grid shell to 60 m. Two hotel blocks: x = -36 to -13.5, z = -60 to 60, 36 m high; x = 13.5 to 34, z = -55 to 55, 32 m high. A two-floor bridge between them, z = 18 to 32, y = 9 to 16 | the road's middle at road level; the road runs through it along z at x = 0. Nothing is lower than 9 m within 12 m of x = 0; the shell's ends come down to the ground at x = ±14. Anchor `bridge`: the middle of the bridge's underside, (0, 9, 25) |
+| `garden` | Monaco | 40 m along z, 30 m across (x = -15 to 15); all under 4 m but its few palms (to 7 m) | the middle at the ground; lawn beds in hedges, gravel paths, a small round pavilion in the middle, low palms at the corners |
+| `pool` | Monaco | 60 m along z, 30 m across (x = -15 to 15); all under 5 m | the middle at the ground; the open-air pool (water 50 m by 18 m, 0.3 m below the deck) nearer +x, low stands along -x, small white buildings at both ends |
 
 Materials:
 - `sphere_skin`: kind `light`, `"sphere": true`, white, glow 1. Its uv is longitude (u, 0 to 1 once round, from +x
@@ -215,7 +217,7 @@ Materials:
   lights it in the placed building's `accent` colour; by day white steel.
 - `flame_skin`: kind `facade`, `"led": true`, the picture and cells of `facade_glass`, uv in metres as any facade: glass by
   day; after dark the light lane draws moving flames (or other colour) over it, the whole height (the mesh's max y).
-- `limestone`: kind `solid`, picture `world_ashlar.webp` (limestone courses, 4 m, near white: the tint gives the honey), uv in metres;
+- `limestone`: kind `solid`, picture `world_ashlar.webp` (limestone courses, 4 m, pale warm cream: a tint near white gives pale cream), uv in metres;
   Baku's wall, towers and the Maiden Tower.
 - Also used: `prop`, `concrete`, `glass`, `facade_*`, `neon` (the fairground, the casino's lamps), `band` (the big wheel's
-  rim, the sphere's base), `lamp` (the tunnel's strip lights). Anchors: `hub` (the axle) on `bigwheel` and `ferris`.
+  rim, the sphere's base), `lamp` (the tunnel's strip lights), `grass` and `gravel` (the garden's lawns, hedges and paths), `trunk` and `frond` (its palms). Anchors: `hub` (the axle) on `bigwheel` and `ferris`, `bridge` on `marina_hotel`.
