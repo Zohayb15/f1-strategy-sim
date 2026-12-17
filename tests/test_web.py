@@ -81,7 +81,7 @@ class PageData(unittest.TestCase):
             "race", "raceLaps", "compounds", "model", "fuel", "start", "startLap",
             "startCause", "startKind", "pit", "caps", "minStint", "maxStops", "bestMaxStops",
             "tolerance", "drivers", "skipped", "warnings", "weather", "redFlags", "traffic",
-            "trafficNote", "track", "trackNote", "livery"})
+            "trafficNote", "track", "trackNote", "setting", "livery"})
         self.assertEqual(set(self.data["weather"]), {"trackMin", "trackMax", "rainLaps",
                                                      "tempLimit", "wearLimit", "wearDefault",
                                                      "wearStderr", "wearRaces", "wearYears"})
