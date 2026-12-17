@@ -194,6 +194,11 @@ WORLD_JS = r"""
         index.push(a[s + 1], a[s], b2[s], a[s + 1], b2[s], b2[s + 1]);
         s += SKIRT + 1; index.push(a[s], a[s + 1], b2[s + 1], a[s], b2[s + 1], b2[s]); s -= SKIRT + 1;
       }
+      if (deck[i] && deck[(i + 1) % n]) {                      // the underside of a bridge, seen from the road below
+        var under = [a[SKIRT], a[ring - 1], b2[SKIRT], b2[ring - 1]].map(function (v) {
+          v *= TK_CORNER; return corner(verts.slice(v, v + 3), verts.slice(v + 6, v + TK_CORNER)); });
+        index.push(under[0], under[3], under[1], under[0], under[2], under[3]);
+      }
       over = over || deck[i];
       if (i % 24 === 23 || i === n - 1) { chunk(mark, over); mark = index.length; over = false; }
     }
@@ -468,6 +473,12 @@ WORLD_JS = r"""
     }
     function filmed(x, z) { return cams.some(function (p) { return tkFar(p[0] - x, p[1] - z) < 40; }); }
 
+    // Where the circuit crosses itself, is the road nearest to x, z another stretch, well above or
+    // below the one at point r? (its height is not this stretch's height there)
+    function other(x, z, r) {
+      var q = ground.near(x, z).i, far = Math.abs(line.s[q] - line.s[r]);
+      return Math.min(far, line.length - far) > 90 && Math.abs(line.y[q] - line.y[r]) > 2.5;
+    }
     // Barriers on both sides: pieces of exactly 4 m from one point of the edge to the next.
     function barriers() {
       for (var k = 0; k < 2; k++) {
@@ -481,9 +492,11 @@ WORLD_JS = r"""
           var a = path[i - 1], u = 1, lo = 0, hi = 1;
           for (var t = 0; t < 12; t++) { u = (lo + hi) / 2; if (tkFar(a[0] + (path[i][0] - a[0]) * u - p[0], a[2] + (path[i][2] - a[2]) * u - p[2]) < 4) lo = u; else hi = u; }
           var q = [a[0] + (path[i][0] - a[0]) * u, 0, a[2] + (path[i][2] - a[2]) * u], mx = (p[0] + q[0]) / 2, mz = (p[2] + q[2]) / 2;
-          var r = i % n, y0 = ground.height(p[0], p[2]), y1 = ground.height(q[0], q[2]);
+          var r = i % n, over0 = other(p[0], p[2], r), over1 = other(q[0], q[2], r), crossing = over0 || over1 || other(mx, mz, r);
+          var y0 = over0 ? line.y[r] : ground.height(p[0], p[2]), y1 = over1 ? line.y[r] : ground.height(q[0], q[2]);
           s += 4;
-          if (ground.edge[k][r] > TK_HALF + 1.2 && clear(mx, mz, TK_HALF + 1, 12)) {
+          // (a piece that would still stand steeper than any road is left out)
+          if (ground.edge[k][r] > TK_HALF + 1.2 && Math.abs(y1 - y0) < 1.2 && (crossing || clear(mx, mz, TK_HALF + 1, 12))) {
             var h = Math.atan2(q[0] - p[0], q[2] - p[2]), wall = (noise(s, k + 1) > 0.52 || s < 400 || s > line.length - 500) && !filmed(mx, mz);
             if (!k) h += Math.PI;
             // a little over 4 m long, so that the posts and walls of two pieces meet with no sky between them

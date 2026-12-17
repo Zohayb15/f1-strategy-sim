@@ -131,6 +131,22 @@ const r = G.lane(lanes[0].x[60], lanes[0].z[60]); out.onLane = r.d;
 console.log(JSON.stringify(out));
 """
 
+# A circuit that crosses itself, as Suzuka does: a figure of eight, 8 m up one time and at 0 the other
+_CROSS = r"""
+const D = {track: %s};
+%s
+const points = [], N = 420, out = {};
+for (let i = 0; i <= N; i++) { const t = i / N * 2 * Math.PI; points.push([600 * Math.sin(t), 400 * Math.sin(2 * t), 4 + 4 * Math.cos(t), 200]); }
+const line = tkLine(points, true, 4, 1, 6);
+const bend = tkBend(line), G = tkGround(line, [], bend, line.x.map(() => 200));
+const walls = tkDress(line, [], bend, G).filter(o => ["armco", "fence"].includes(o.mesh)), near = walls.filter(o => Math.hypot(o.x, o.z) < 40);
+out.slope = Math.max(...walls.map(o => Math.abs(o.slope)));
+out.up = near.filter(o => o.y > 7 && o.y < 8.5).length; out.down = near.filter(o => o.y < 1 && o.y > -1).length; out.near = near.length;
+out.under = 0;                           // the bridge's underside: corners that face down, over the road below
+for (let i = 0; i < G.verts.length; i += TK_CORNER) if (G.verts[i + 4] < -0.9 && Math.hypot(G.verts[i], G.verts[i + 2]) < 12 && G.verts[i + 1] > 5) out.under++;
+console.log(JSON.stringify(out));
+"""
+
 # The pit complex round the lane, and a crew through one stop: lane space for every part and person
 _PIT = r"""
 const D = {track: %s};
@@ -182,6 +198,16 @@ class World(unittest.TestCase):
         self.assertLess(got["height"], 0.3)
         self.assertAlmostEqual(got["side"], 3, delta=0.2)
         self.assertLess(got["onLane"], 1.5)
+
+    def test_where_the_circuit_crosses_itself(self):
+        race = circle_race()
+        world = TRACK_JS[TRACK_JS.index("  // Where a car is"):TRACK_JS.index("  var TK_SHADERS")]
+        got = json.loads(run_node(_CROSS % (json.dumps(build_track(race, FakeClient(race))), "var TK = D.track;\n" + world)))
+        self.assertLess(got["slope"], 0.3)                 # no barrier hangs between the two roads
+        self.assertGreater(got["up"], 10)                  # each road keeps its own
+        self.assertGreater(got["down"], 4)
+        self.assertEqual(got["up"] + got["down"], got["near"])
+        self.assertGreater(got["under"], 0)
 
     def test_pit_complex(self):
         race = circle_race()
