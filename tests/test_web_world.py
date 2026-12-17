@@ -251,6 +251,16 @@ function run(line, lanes, plan, setting) {
     lanes.forEach(function (l) { for (var i = 0; i < l.x.length; i++) if (G.water(l.x[i], l.z[i]) < 0) out.wetRoad++; });
     houses.forEach(function (b) { b.r.forEach(function (p) { if (G.water(p[0], p[1]) < 0) out.wetHouse++; }); });
     for (var c = 0; c < G.verts.length; c += TK_CORNER) if (G.verts[c + 12] > 1.5 && (road(G.verts[c], G.verts[c + 2]) < TK_HALF + 1 || lane(G.verts[c], G.verts[c + 2]) < 4.8 + 1)) out.wetCorner++;
+    // the shore behind the road's wall: how near the water comes (metres past the wall), and along how many
+    // metres of road it is within 15 m of it
+    out.shoreNear = 1e9; out.shoreRun = 0;
+    for (var i = 0; i < line.n; i++) for (var k = 0; k < 2; k++) {
+      for (var dw = G.edge[k][i]; dw < G.edge[k][i] + 80; dw += 0.5) {
+        var w = G.at(i, (k ? 1 : -1) * dw, 0); if (G.water(w[0], w[2]) >= 0) continue;
+        if (road(w[0], w[2]) > dw - 0.5) { out.shoreNear = Math.min(out.shoreNear, dw - G.edge[k][i]); if (dw - G.edge[k][i] <= 15) out.shoreRun += line.s[(i + 1) % line.n] - line.s[i] || 0; }
+        break;
+      }
+    }
   }
   // how near the road the nearest tower stands (glass_*, flat_b)
   out.near = Math.min.apply(null, houses.filter(function (b) { return /^(glass_|flat_b)/.test(b.o.mesh); }).map(function (b) { return road(b.o.x, b.o.z); }).concat([1e9]));
@@ -480,13 +490,17 @@ class Real(unittest.TestCase):
                 self.assertEqual((o["markOnRoad"], o["wetRoad"], o["wetHouse"], o["wetCorner"]), ([], 0, 0, 0))
                 if any(m.get("mesh") == "marina_hotel" for m in setting["marks"]):
                     self.assertEqual(o["hotel"], {"walls": 0, "under": []})      # across the road, clear under it
-                self.assertEqual(o["marks"] > 0, bool(setting["marks"]))
+                self.assertEqual(o["marks"] > 0, any(m.get("mesh") for m in setting["marks"]))
                 self.assertEqual(o["chase"], [])      # the chase camera never in or behind a wall
                 for mark, seconds in o["sights"].items():      # every landmark in the picture, unhidden, 3 s of a lap
                     self.assertGreaterEqual(seconds, 3, (mark, o["sights"]))
                 if any(m.get("mesh") == "tunnel" for m in setting["marks"]):
                     self.assertGreater(o["tunnelWall"], 6.5 + 0.1)      # the tunnel's walls clear of the road
                     self.assertEqual(o["tunnelTV"], [])      # its TV cameras inside, clear of its columns, cars in sight
+                if setting.get("sea"):
+                    self.assertGreater(o["shoreRun"], 1500)     # the sea close behind the corniche's wall, seen from the road
+                if any(m.get("water") for m in setting["marks"]) or setting.get("sea"):
+                    self.assertGreaterEqual(o["shoreNear"], 2)  # and never over the road, its run-off or its wall
                 if setting["around"] == "country":
                     continue
                 self.assertEqual((o["onRoad"], o["onLane"], o["inPit"], o["touching"]), (0, 0, 0, 0), o)
