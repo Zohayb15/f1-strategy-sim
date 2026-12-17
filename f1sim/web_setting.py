@@ -1,0 +1,35 @@
+"""Where each circuit lies and at what hour it races, for the track view's scenery.
+
+OpenF1 has nothing about a circuit's surroundings, so this small table is written by hand.
+It picks the kind of place and of light; what stands where is made up by ``f1sim.web_world``
+and drawn by ``f1sim.web_gl``. A circuit that is not in the table is open country by day.
+
+- around: "country" (grass and woods), "desert" (sand, palms) or "city" (paved, buildings)
+- light: "day", "dusk" (the sun just gone, floodlights on) or "night" (floodlights)
+- walls: share of the lap that runs between concrete walls close to the road, 0..1
+- tall: how high the city stands, 0 (a few floors) to 1 (towers)
+- style: the buildings: "old" (pale stone, shutters), "modern" (flats, offices), "glass" (towers)
+- palms: share of the trees that are palms, 0..1
+"""
+
+from __future__ import annotations
+
+COUNTRY = {"around": "country", "light": "day", "walls": 0, "tall": 0, "style": "modern", "palms": 0}
+
+# by OpenF1's circuit_short_name, which stays the same when the location's name changes
+SETTINGS = {
+    "Sakhir": {"around": "desert", "light": "night", "palms": 1},
+    "Lusail": {"around": "desert", "light": "night", "palms": 1},
+    "Yas Marina Circuit": {"around": "desert", "light": "dusk", "palms": 1, "style": "glass", "tall": 0.3},
+    "Jeddah": {"around": "city", "light": "night", "walls": 1, "tall": 0.25, "palms": 1},
+    "Monte Carlo": {"around": "city", "light": "day", "walls": 1, "tall": 0.45, "style": "old", "palms": 0.5},
+    "Baku": {"around": "city", "light": "day", "walls": 1, "tall": 0.35, "style": "old", "palms": 0.1},
+    "Singapore": {"around": "city", "light": "night", "walls": 1, "tall": 1, "style": "glass", "palms": 0.5},
+    "Las Vegas": {"around": "city", "light": "night", "walls": 1, "tall": 0.8, "style": "glass", "palms": 0.8},
+    "Miami": {"palms": 0.8},
+}
+
+
+def setting_for(circuit: str) -> dict:
+    """The setting of a circuit, every field filled in."""
+    return {**COUNTRY, **SETTINGS.get(circuit, {})}
