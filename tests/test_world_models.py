@@ -9,6 +9,9 @@ from tests.test_models import ASSETS, KINDS, cross, dot, load_tkm, picture_size,
 BUILDINGS = ["old_a", "old_b", "old_c", "flat_a", "flat_b", "flat_c", "glass_a", "glass_b", "glass_c", "low_a", "low_b"]
 OTHERS = ["palm_a", "palm_b", "palm_c", "floodmast", "streetlamp", "rock", "scrub", "raintree"]
 RESORTS = ["resort_a", "resort_b", "resort_c"]
+MARKS = ["sphere", "lattice_tower", "bigwheel", "ferris", "three_towers", "tunnel", "tunnel_end", "yacht_a", "yacht_b", "boat",
+         "jetty", "casino", "oldwall", "oldwall_tower", "maiden_tower", "flame_tower", "marina_hotel"]
+MODULES = {"tunnel": 10, "jetty": 20, "oldwall": 8, "oldwall_tower": 8}
 FACADES = ["facade_old", "facade_stone", "facade_flat", "facade_glass", "facade_fins", "facade_shed", "wash"]
 
 
@@ -44,6 +47,29 @@ class CityAndDesert(unittest.TestCase):
                 self.assertLessEqual(hi[2] - lo[2], mesh["length"] + 1.5)
                 for lod in mesh["lods"]:
                     self.assertTrue(any(part["material"].startswith("facade_") for part in lod["parts"]))
+
+    def test_landmarks(self):
+        for name in MARKS:
+            with self.subTest(mesh=name):
+                mesh = self.meshes[name]
+                counts = [triangles(lod) for lod in mesh["lods"]]
+                self.assertEqual(3, len(counts))
+                self.assertEqual(counts, sorted(counts, reverse=True))
+                self.assertLessEqual(counts[0], 4000 if name in MODULES else 15000)
+                self.assertLessEqual(counts[-1], 300)
+                if name in MODULES:
+                    self.assertEqual(MODULES[name], mesh["length"])
+                    lo, hi = mesh["lods"][0]["min"], mesh["lods"][0]["max"]
+                    self.assertLessEqual(hi[2] - lo[2], MODULES[name] + 0.01 + (3.5 if name == "oldwall_tower" else 0))
+        for name in ("bigwheel", "ferris"):
+            self.assertIn("hub", self.meshes[name]["anchors"])
+        self.assertTrue(self.materials["sphere_skin"]["sphere"])
+        self.assertEqual("light", self.materials["sphere_skin"]["kind"])
+        self.assertTrue(self.materials["flame_skin"]["led"])
+        self.assertTrue(self.materials["gridshell"]["glows"])
+        self.assertEqual(3, len(self.materials["lattice"]["floodlit"]))
+        top = self.meshes["sphere"]["lods"][0]["max"][1]
+        self.assertAlmostEqual(112, top, delta=1)
 
     def test_resorts(self):
         self.assertTrue(self.materials["wash"]["wash"])
@@ -86,7 +112,7 @@ class CityAndDesert(unittest.TestCase):
 
     def test_size(self):
         with open(self.path, "rb") as f:
-            self.assertLess(len(gzip.compress(f.read(), 9)), 1_600_000)
+            self.assertLess(len(gzip.compress(f.read(), 9)), 1_950_000)
 
     def test_walls_face_out(self):
         for name in BUILDINGS + RESORTS:

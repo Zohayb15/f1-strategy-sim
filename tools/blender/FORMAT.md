@@ -73,7 +73,7 @@ Material (everything optional but `kind`; colours are sRGB 0..1):
 | | geometry, gzipped | pictures |
 |---|---|---|
 | car | 1.6 MB | 0.8 MB |
-| world | 1.6 MB | 1.8 MB |
+| world | 1.95 MB | 1.8 MB |
 
 Car: LOD 0 about 60,000 triangles with its four wheels, LOD 1 about 9,000, LOD 2 about 1,000.
 
@@ -204,16 +204,18 @@ One of each, placed by hand per circuit (`tools/blender/world_marks.py`). Metres
 | `oldwall_tower` | Baku | a round tower 10 m across, 12.5 m high, in the wall's line, `length` 8 | as `oldwall` |
 | `maiden_tower` | Baku | 29 m high, 16.5 m across, its buttress to +x | the middle of its foot |
 | `flame_tower` | Baku | 182 m high, about 46 m across at its widest | the middle of its foot; three stand together (the placement lane scales and turns them) |
-| `marina_hotel` | Yas Marina | 200 m along z, 48 m high under a grid shell to 58 m, 34 m deep | the front's middle at the ground; front (the road) +x at x = 0 |
+| `marina_hotel` | Yas Marina | 200 m along z, a hotel 40 m high under a grid shell to 60 m, 34 m deep | the front's middle at the ground; front (the road) +x at x = 0 |
 
 Materials:
 - `sphere_skin`: kind `light`, `"sphere": true`, white, glow 1. Its uv is longitude (u, 0 to 1 once round, from +x
   towards +z) and latitude (v, 0 at the top to 1 at the ground). The light lane fills it with moving abstract colour.
-- `lattice`: kind `cutout`, picture `world_lattice.webp` (iron trusses and diamond grids), `"floodlit": [1, 0.72, 0.32]`:
+- `lattice`: kind `cutout`, picture `world_lattice.webp` (one square iron truss panel, 3.5 m), `"floodlit": [1, 0.72, 0.32]`:
   after dark the light lane lights it in that colour (the tower's gold).
-- `gridshell`: kind `cutout`, picture `world_lattice.webp` (the diamond grid), `"glows": true`: after dark the light lane
+- `gridshell`: kind `cutout`, picture `world_grid.webp` (one diamond of steel round a pale glass panel), `"glows": true`: after dark the light lane
   lights it in the placed building's `accent` colour; by day white steel.
 - `flame_skin`: kind `facade`, `"led": true`, the picture and cells of `facade_glass`, uv in metres as any facade: glass by
   day; after dark the light lane draws moving flames (or other colour) over it, the whole height (the mesh's max y).
+- `limestone`: kind `solid`, picture `world_ashlar.webp` (limestone courses, 4 m, near white: the tint gives the honey), uv in metres;
+  Baku's wall, towers and the Maiden Tower.
 - Also used: `prop`, `concrete`, `glass`, `facade_*`, `neon` (the fairground, the casino's lamps), `band` (the big wheel's
   rim, the sphere's base), `lamp` (the tunnel's strip lights). Anchors: `hub` (the axle) on `bigwheel` and `ferris`.

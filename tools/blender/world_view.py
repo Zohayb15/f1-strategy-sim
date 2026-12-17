@@ -808,6 +808,78 @@ def scene_raintrees(m, cars):
     look((12, 1.7, -30), (0, 7, 10), 1.0)
 
 
+def scene_vegas(m, cars):
+    """The Strip's landmarks from the road: the sphere, the lattice tower, the big wheel."""
+    city_ground()
+    m.place("sphere", (-120, 0, 40), 0)
+    m.place("lattice_tower", (-70, 0, -140), 0)
+    m.place("bigwheel", (-90, 0, 230), 0)
+    look((40, 3, -330), (-60, 70, 40), 0.85)
+
+
+def scene_tunnel(m, cars):
+    """Monaco's tunnel from the road before it, the harbour beside, yachts at a jetty."""
+    city_ground()
+    strip(9.0, -300, 300, 300, -0.4, (0.06, 0.12, 0.14), 0.08)
+    for i in range(8):
+        m.place("tunnel", (0, 0, 5 + 10 * i), 0)
+    m.place("tunnel_end", (0, 0, 0), 180)
+    m.place("tunnel_end", (0, 0, 80), 0)
+    for i in range(3):
+        m.place("jetty", (30, -0.4, -40 + 20 * i), 0)
+    m.place("yacht_a", (40, -0.4, -10), 0)
+    m.place("yacht_b", (22, -0.4, -30), 180)
+    m.place("boat", (33, -0.4, -45), 0)
+    m.place("boat", (27, -0.4, -48), 180)
+    look((2.5, 1.6, -40), (1, 3, 10), 1.0)
+
+
+def scene_inside(m, cars):
+    """Inside the tunnel, from a car."""
+    city_ground()
+    strip(9.0, -300, 300, 300, -0.4, (0.06, 0.12, 0.14), 0.08)
+    for i in range(8):
+        m.place("tunnel", (0, 0, 5 + 10 * i), 0)
+    m.place("tunnel_end", (0, 0, 0), 180)
+    look((1.5, 1.4, 12), (0.5, 2.2, 40), 1.0)
+
+
+def scene_harbour(m, cars):
+    """The yachts and the casino from across the harbour."""
+    city_ground()
+    strip(-60.0, -300, 300, 300, -0.4, (0.06, 0.12, 0.14), 0.08)
+    m.place("casino", (-75, 0, 0), 0)
+    for i in range(4):
+        m.place("jetty", (-30, -0.4, -60 + 20 * i), 0)
+    m.place("yacht_a", (-20, -0.4, -20), 0)
+    m.place("yacht_b", (-40, -0.4, -40), 0)
+    m.place("yacht_b", (-20, -0.4, 15), 180)
+    m.place("boat", (-38, -0.4, 5), 0)
+    m.place("boat", (-38, -0.4, 15), 20)
+    look((25, 6, -70), (-50, 8, 0), 0.8)
+
+
+def scene_baku(m, cars):
+    """The old town's wall and its tower, the Maiden Tower, the flame towers on their hill."""
+    city_ground()
+    for i in range(10):
+        m.place("oldwall_tower" if i in (3, 8) else "oldwall", (0, 0, -40 + 8 * i), 0, tint=(0.9, 0.8, 0.62))
+    m.place("maiden_tower", (-40, 0, 20), 0)
+    for i, (x, z, s) in enumerate(((-300, -80, 1.0), (-340, -20, 0.92), (-280, 40, 0.85))):
+        m.place("flame_tower", (x, 40, z), 120 * i + 30, scale=s)
+    look((14, 2, -60), (-30, 20, 10), 0.95)
+
+
+def scene_asia(m, cars):
+    """Singapore's three towers and its wheel, Yas Marina's hotel, Suzuka's fair wheel."""
+    city_ground()
+    m.place("three_towers", (-260, 0, -60), 0)
+    m.place("bigwheel", (-200, 0, 260), 0)
+    m.place("marina_hotel", (-30, 0, -120), 0)
+    m.place("ferris", (-40, 0, 120), 0)
+    look((60, 10, -330), (-120, 80, 60), 0.85)
+
+
 def scene_lods(m, cars):
     """Each building in its three levels, side by side."""
     city_ground()
@@ -822,7 +894,8 @@ def scene_lods(m, cars):
 
 SCENES = {"street": scene_street, "shops": scene_shops, "streetup": scene_streetup, "skyline": scene_skyline, "towers": scene_towers, "desert": scene_desert,
           "palms": scene_palms, "palmclose": scene_palmclose, "lods": scene_lods, "strip": scene_strip,
-          "stripclose": scene_stripclose, "raintrees": scene_raintrees,
+          "stripclose": scene_stripclose, "raintrees": scene_raintrees, "vegas": scene_vegas, "tunnel": scene_tunnel,
+          "inside": scene_inside, "harbour": scene_harbour, "baku": scene_baku, "asia": scene_asia,
           "crew": scene_crew, "crewback": scene_crewback, "crewfar": scene_crewfar, "pitlane": scene_pitlane, "pitstop": scene_pitstop, "pithigh": scene_pithigh, "garagefront": scene_garage,
           "pitprops": scene_pitprops, "straight": scene_straight, "corner": scene_corner, "trees": scene_trees, "treeclose": scene_treeclose,
           "dressing": scene_dressing, "stand": scene_stand}

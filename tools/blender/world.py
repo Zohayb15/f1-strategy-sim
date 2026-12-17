@@ -25,6 +25,7 @@ import world_cut
 import world_facade
 import world_ground
 import world_kit
+import world_marks
 import world_paint
 from world_city import CITY
 from world_crew import CREW
@@ -35,7 +36,7 @@ from world_track import CIRCUIT
 from world_trees import TREES
 
 OUT = os.path.normpath(os.path.join(HERE, "..", "..", "f1sim", "assets"))
-PROPS = {**PITS, **CREW, **CIRCUIT, **TREES, **CITY, **RESORTS, **DESERT}
+PROPS = {**PITS, **CREW, **CIRCUIT, **TREES, **CITY, **RESORTS, **DESERT, **world_marks.MARKS}
 
 MATERIALS = {
     "prop": {"kind": "solid", "albedo": "world_prop.webp", "normal": "world_prop_n.webp", "orm": "world_prop_orm.webp",
@@ -83,6 +84,17 @@ for name, f in world_facade.FACADES.items():
         "kind": "facade", "albedo": f"world_facade_{name}.webp", "cells": list(f["cells"]),
         "repeat": [round(1 / f["tile"][0], 6), round(1 / f["tile"][1], 6)],
         "rough": 0.25 if name in ("glass", "fins") else 0.8, **f.get("extra", {})}
+MATERIALS.update({
+    # the landmarks (FORMAT.md, "The landmarks")
+    "sphere_skin": {"kind": "light", "color": [1, 1, 1], "glow": 1, "sphere": True},
+    "lattice": {"kind": "cutout", "albedo": "world_lattice.webp", "repeat": [round(1 / 3.5, 6)] * 2, "doubleSided": True, "blend": True,
+                "rough": 0.6, "metal": 0.4, "floodlit": [1, 0.72, 0.32]},
+    "gridshell": {"kind": "cutout", "albedo": "world_grid.webp", "repeat": [0.2, 0.2], "doubleSided": True, "blend": True,
+                  "rough": 0.3, "glows": True},
+    "flame_skin": {**MATERIALS["facade_glass"], "led": True},
+    "limestone": {"kind": "solid", "albedo": "world_ashlar.webp", "normal": "world_concrete_n.webp", "rough": 0.85,
+                  "repeat": [0.25, 0.25]},
+})
 for i in range(1, 6):
     MATERIALS[f"start_{i}"] = {"kind": "light", "color": [1, 0.05, 0.03], "glow": 4}
 for name, (_, size, rough, _, _) in world_ground.GROUND.items():
@@ -154,6 +166,10 @@ def pictures(out, which):
             save("facade_" + name, world_facade.paint(name), 80)
     if "palm" in which:
         save("palm", paint_palm(), 75)
+    if "marks" in which:
+        save("lattice", world_marks.paint_lattice(), 80)
+        save("grid", world_marks.paint_grid(), 80)
+        save("ashlar", world_marks.paint_ashlar(), 78)
     if "ground" in which or "sand" in which:
         for name, (_, _, _, qa, qn) in world_ground.GROUND.items():
             if "ground" not in which and name != "sand":
@@ -188,7 +204,7 @@ def main():
     tkm.write(path, meshes, MATERIALS)
     raw, packed = add_header(path, {})
     print(f"world.tkm: {len(meshes)} meshes, {raw / 1e6:.2f} MB, {packed / 1e6:.2f} MB gzipped")
-    which = [w for w in a.pictures.split(",") if w] if a.only or a.pictures else ["prop", "team", "cut", "mesh", "ground", "facade", "palm"]
+    which = [w for w in a.pictures.split(",") if w] if a.only or a.pictures else ["prop", "team", "cut", "mesh", "ground", "facade", "palm", "marks"]
     pictures(a.out, which)
     files = [f for f in os.listdir(a.out) if f.startswith("world_") and f.endswith(".webp")]
     print(f"pictures: {len(files)}, {sum(os.path.getsize(os.path.join(a.out, f)) for f in files) / 1e6:.2f} MB")
