@@ -128,6 +128,7 @@ layout(location = 0) in vec3 aP; layout(location = 1) in vec4 aN; layout(locatio
 layout(location = 5) in vec4 m0; layout(location = 6) in vec4 m1; layout(location = 7) in vec4 m2;
 layout(location = 8) in vec4 c0; layout(location = 9) in vec4 c1; layout(location = 10) in vec4 c2; layout(location = 11) in vec4 c3;
 uniform vec3 pMin, pSize; uniform vec4 uvBox; uniform vec2 repeat; uniform mat4 press;
+uniform int kind; uniform vec4 cell; uniform float pix;      // pix: metres a pixel covers, a metre away
 out vec3 W, N, Q; out vec4 T, C; out vec2 uv; flat out vec4 A0, A1, A2, A3; flat out vec2 B;
 void main() {
   vec4 p = vec4(pMin + aP * pSize, 1.0); Q = p.xyz; W = vec3(dot(m0, p), dot(m1, p), dot(m2, p)); B = vec2(m0.w, m2.w);
@@ -135,6 +136,9 @@ void main() {
 #ifdef CAST
   gl_Position = press * vec4(W, 1.0);
 #else
+  // a lit strip that should never be thinner than some three pixels (cell.x 1: its middle at y cell.y, half
+  // its depth cell.z): from far off it grows up and down from its middle line, as its glow would
+  if (kind == 6 && cell.x > 0.5 && cell.x < 1.5) W.y += sign(Q.y - cell.y) * max(0.0, 1.5 * pix * distance(eye.xyz, W) - cell.z);
   N = vec3(dot(m0.xyz, aN.xyz), dot(m1.xyz, aN.xyz), dot(m2.xyz, aN.xyz)); T = vec4(dot(m0.xyz, aT.xyz), dot(m1.xyz, aT.xyz), dot(m2.xyz, aT.xyz), aT.w);
   C = vec4(pow(aC.rgb, vec3(2.2)), aC.a);
   A0 = vec4(pow(c0.rgb, vec3(2.2)), c0.a); A1 = vec4(pow(c1.rgb, vec3(2.2)), c1.a); A2 = vec4(pow(c2.rgb, vec3(2.2)), c2.a); A3 = vec4(pow(c3.rgb, vec3(2.2)), c3.a);
@@ -237,7 +241,7 @@ void main() {
   float on = shifts < 0.0 ? 1.0 : step(floor((-Q.x + 0.0476) / 0.0068 + 0.5) + 0.5, shifts) * 0.97 + 0.03;
   if (kind == 6 && pbr.w >= 0.0) { color = vec4(film(hazed((cell.w > 2.5 ? skin(uv, air.w) : b * (cell.w > 1.5 ? A2.rgb : tint)) * max(pbr.w, 0.02) * on, W)), still); return; }
   if (kind == 6 && cell.w > 2.5) { b = vec3(0.6, 0.6, 0.58); rough = 0.55; }      // the sphere by day: off-white panels
-  else if (kind == 6) { b *= 0.3; rough = 0.25; }  // a lamp switched off by the hour: a pale lens
+  else if (kind == 6 && cell.x < 1.5) { b *= 0.3; rough = 0.25; }  // a lamp switched off by the hour: a pale lens (a lit underside, cell.x 2: as it is)
   if (has.z > 0.5) { vec3 o = texture(orm, uv).rgb; ao *= o.r; rough *= o.g; metal *= o.b; }
   if (!gl_FrontFacing && kind != 5) n = -n;
   vec3 nc = n;
@@ -1039,8 +1043,8 @@ _GL_JS = r"""
       var c = (m.color || PLAIN[m.kind] || [1, 1, 1]).map(function (v) { return Math.pow(v, 2.2); }), place = TK_PLACES.indexOf(name.replace("decal:", ""));
       return {name: name, kind: KINDS[m.kind] || 0, base: [c[0], c[1], c[2], 0.45], pbr: [m.metal === undefined ? m.kind === "paint" ? 0.25 : m.orm ? 1 : 0 : m.metal, m.rough === undefined && m.orm ? 1 : m.rough === undefined ? ROUGH[m.kind] || 0.7 : m.rough, m.coat === undefined ? COAT[m.kind] || 0 : m.coat, m.glow === undefined ? m.kind === "light" ? 1 : 0 : m.glow],
         albedo: await picture(m.albedo, true), normals: await picture(m.normal), orm: await picture(m.orm), mask: await picture(m.mask), two: !!m.doubleSided || m.kind === "cutout",
-        repeat: m.repeat || [1, 1], cell: m.kind === "cutout" ? [m.blend ? 1 : 0].concat(m.floodlit || (m.glows ? [-1, 0, 0] : [0, 0, 0])) : m.kind === "facade" ? [(m.cells || [1, 1])[0], (m.cells || [1, 1])[1], m.wash ? 1 : 0, m.led ? 1 : m.warm ? 2 : 0] : m.kind === "light" ? [0, 0, 0, m.sphere ? 3 : name === "band" ? 2 : 0] : place < 0 ? null : [place % 2 / 2, Math.floor(place / 2) / 5, 0.5, 0.2],
-        blend: !!m.blend, hidden: m.kind === "decal" && place < 0, hour: name === "neon" || name === "band" || m.sphere ? hour.lamps : undefined};
+        repeat: m.repeat || [1, 1], cell: m.kind === "cutout" ? [m.blend ? 1 : 0].concat(m.floodlit || (m.glows ? [-1, 0, 0] : [0, 0, 0])) : m.kind === "facade" ? [(m.cells || [1, 1])[0], (m.cells || [1, 1])[1], m.wash ? 1 : 0, m.led ? 1 : m.warm ? 2 : 0] : m.kind === "light" ? (m.grow ? [1, m.grow[0], m.grow[1], 0] : [m.soffit ? 2 : 0, 0, 0, m.sphere ? 3 : name === "band" ? 2 : 0]) : place < 0 ? null : [place % 2 / 2, Math.floor(place / 2) / 5, 0.5, 0.2],
+        blend: !!m.blend, hidden: m.kind === "decal" && place < 0, hour: name === "neon" || name === "band" || m.sphere || m.grow || m.soffit ? hour.lamps : undefined};
     }
     // a mesh ready to draw: for each level of detail its own buffers, with room for copies (64 bytes
     // each: three rows of the place, then four colours)
@@ -1548,6 +1552,7 @@ _GL_JS = r"""
       if (focus && (cam.near < 0.1 || tkFar(cam.eye[0] - focus.x, cam.eye[2] - focus.z) < 14)) dash.show(focus);
       var q = STEPS[paint.level], w = Math.max(2, Math.round(box[2] * q[0])), h = Math.max(2, Math.round(box[3] * q[0])), T = targets(target && target.h === h && target.w >= w && target.w < w + 4 ? target.w : w, h);
       var aspect = box[2] / box[3], view = tkEye(cam.eye, cam.to, cam.fov, aspect, cam.near), planes = tkPlanes(view), t = 1 / Math.tan(cam.fov / 2), eye = cam.eye, i;
+      [G.thing, G.cut].forEach(function (g) { gl.useProgram(g.p); gl.uniform1f(g.U.pix, 2 / (t * h)); });     // for strips kept a few pixels deep
       var props = cam.props || [], owners = [];
       props.forEach(function (o) { if (o.car && owners.indexOf(o.car) < 0) owners.push(o.car); });
       number(cars.concat(garages, owners));

@@ -219,6 +219,9 @@ Materials:
   day; after dark the light lane draws moving flames (or other colour) over it, the whole height (the mesh's max y).
 - `facade_hotel`: kind `facade`, `"warm": true`, the picture and cells of `facade_glass`: Singapore's three towers; after dark
   the light lane lights most of their rooms warm, in blocks where the windows are too fine to see.
+- `terrace_edge`: kind `light`, `"grow": [y, half]`: the three towers' terrace's lit edge, a strip round height y (m) and
+  half as deep; the light lane keeps it a few pixels deep however far off. `terrace_under` (kind `light`, `"soffit": true`):
+  the terrace's underside, washed with light after dark, a plain surface by day.
 - `limestone`: kind `solid`, picture `world_ashlar.webp` (limestone courses, 4 m, pale warm cream: a tint near white gives pale cream), uv in metres;
   Baku's wall, towers and the Maiden Tower.
 - Also used: `prop`, `concrete`, `glass`, `facade_*`, `neon` (the fairground, the casino's lamps), `band` (the big wheel's
