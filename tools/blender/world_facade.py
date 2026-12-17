@@ -15,15 +15,17 @@ from world_paint import RNG, Sheet, blur, fbm, smooth
 
 FACADES = {
     # Monaco: rendered walls, louvred shutters; French windows to the balconies on every other floor
-    "old": dict(px=(1024, 512), tile=(12.0, 6.6), cells=(4, 2), rows=[(1.1, 1.75, 0.95), (1.1, 2.35, 0.12)]),
+    "old": dict(px=(1024, 512), tile=(12.0, 6.6), cells=(4, 2), rows=[(1.35, 1.75, 0.95), (1.35, 2.35, 0.12)]),
     # Baku: ashlar, tall windows in carved surrounds
-    "stone": dict(px=(1024, 512), tile=(12.8, 7.0), cells=(4, 2), rows=[(1.3, 2.0, 0.85), (1.3, 2.5, 0.12)]),
-    # flats: plain render, wide windows, doors to the balconies
-    "flat": dict(px=(512, 512), tile=(7.2, 6.0), cells=(2, 2), rows=[(2.4, 1.5, 0.9), (2.5, 2.35, 0.1)]),
-    # towers: a curtain wall, glass from the sill to the ceiling, spandrels over the floors
-    "glass": dict(px=(512, 512), tile=(6.0, 7.6), cells=(4, 2), rows=[(1.42, 2.75, 0.85), (1.42, 2.75, 0.85)]),
+    "stone": dict(px=(1024, 512), tile=(12.8, 7.0), cells=(4, 2), rows=[(1.5, 2.0, 0.85), (1.5, 2.5, 0.12)]),
+    # flats: plain render, windows, doors to the balconies
+    "flat": dict(px=(512, 512), tile=(7.2, 6.0), cells=(3, 2), rows=[(1.6, 1.5, 0.9), (1.6, 2.35, 0.1)]),
+    # towers (Singapore): a cool blue-grey curtain wall, thin mullions, a white band at each floor
+    "glass": dict(px=(512, 512), tile=(6.0, 7.0), cells=(4, 2), rows=[(1.44, 2.45, 0.55), (1.44, 2.45, 0.55)]),
+    # towers and offices: warm glass between vertical fins
+    "fins": dict(px=(512, 512), tile=(6.0, 7.0), cells=(3, 2), rows=[(1.6, 2.8, 0.35), (1.6, 2.8, 0.35)]),
     # warehouses: ribbed sheet steel, a strip of windows high up
-    "shed": dict(px=(512, 512), tile=(8.0, 8.0), cells=(2, 1), rows=[(2.8, 0.9, 5.9)]),
+    "shed": dict(px=(512, 512), tile=(8.0, 8.0), cells=(4, 1), rows=[(1.6, 0.9, 5.9)]),
     # the Strip's resort slabs: pale walls, a hotel room's window to each cell, lit at night by coloured floodlight
     "wash": dict(px=(512, 512), tile=(8.0, 6.4), cells=(4, 2), rows=[(1.6, 1.75, 0.8), (1.6, 1.75, 0.8)],
                  material="wash", extra={"wash": True}),
@@ -250,21 +252,46 @@ def paint_flat(seed=7):
 
 
 def paint_glass(seed=9):
-    """A curtain wall: vision glass with the sky in it, spandrel panels, thin mullions."""
-    c = _Cells("glass", (0.55, 0.57, 0.6))
+    """Singapore's curtain wall: cool blue-grey vision glass with the sky in it, thin light mullions,
+    and a white band (the slab's edge and the spandrel) across each floor."""
+    c = _Cells("glass", (0.9, 0.91, 0.92))
     rng = RNG(seed)
     s = c.s
-    s.rgb[:] = (0.42, 0.45, 0.48)                       # spandrels: opaque glass in front of the slab
-    s.rgb *= (1 + 0.03 * fbm(s.h, s.w, 2, 2, 3, rng))[..., None]
+    s.rgb *= (1 + 0.02 * fbm(s.h, s.w, 2, 8, 3, rng))[..., None]
     for j in range(c.cy):
         for i in range(c.cx):
             x0, y0, x1, y1 = c.window(i, j)
-            _glass(c, rng, x0, y0, x1, y1, (0.16, 0.2, 0.24), 0.3, blind=rng.choice([0.0, 0.0, 0.0, 0.2, 0.5]))
-            g = (0.62, 0.64, 0.66)
-            c.rect(x0 - 0.04, 0, x0, c.H, g, alpha=0.0)
-            c.rect(x1, 0, x1 + 0.04, c.H, g, alpha=0.0)
-            c.rect(i * c.cw, y1 - 0.02, (i + 1) * c.cw, y1 + 0.04, g, alpha=0.0)
-            c.rect(i * c.cw, y0 - 0.04, (i + 1) * c.cw, y0, g, alpha=0.0)
+            _glass(c, rng, x0, y0, x1, y1, (0.2, 0.27, 0.33), 0.32, blind=rng.choice([0.0, 0.0, 0.0, 0.0, 0.15, 0.4]))
+            c.s.rgb[int(y0 * c.sy):int(y1 * c.sy), int(x0 * c.sx):int(x1 * c.sx)] *= (0.92, 0.97, 1.04)
+            g = (0.72, 0.74, 0.77)
+            c.rect(x0 - 0.03, y0, x0, y1, g, alpha=0.0)                             # mullions
+            c.rect(x1, y0, x1 + 0.03, y1, g, alpha=0.0)
+            c.rect(i * c.cw, y0 + (y1 - y0) * 0.78, (i + 1) * c.cw, y0 + (y1 - y0) * 0.78 + 0.03, g, alpha=0.0)  # a transom
+        y = (j + 1) * c.ch                                                          # the white band's shadow line under it
+        c.rect(0, y - c.rows[j][2] - 0.04, c.W, y - c.rows[j][2], (0.62, 0.63, 0.65), alpha=0.0, opacity=0.5)
+    return np.dstack([np.clip(s.rgb, 0, 1), s.a])
+
+
+def paint_fins(seed=15):
+    """Warm glass behind vertical fins: bronze-tinted panes, a dark spandrel, a fin at each cell's edge
+    with a lit side and a shaded side, and its shadow on the glass."""
+    c = _Cells("fins", (0.86, 0.84, 0.8))
+    rng = RNG(seed)
+    s = c.s
+    for j in range(c.cy):
+        top = j * c.ch
+        c.rect(0, top, c.W, top + c.ch, (0.38, 0.33, 0.27), alpha=0.0)              # spandrel: dark bronze
+        for i in range(c.cx):
+            x0, y0, x1, y1 = c.window(i, j)
+            _glass(c, rng, x0, y0, x1, y1, (0.26, 0.21, 0.15), 0.28, blind=rng.choice([0.0, 0.0, 0.0, 0.25, 0.6]))
+            c.rect(x0, y0, x0 + 0.18, y1, (0.0, 0.0, 0.0), opacity=0.35, soft=3)   # the fin's shadow
+        c.rect(0, top + c.ch - c.rows[j][2] - 0.08, c.W, top + c.ch - c.rows[j][2], (0.72, 0.66, 0.56), alpha=0.0)
+    f = 0.4                                                                         # the fins, over everything
+    for i in range(c.cx + 1):
+        x = i * c.cw
+        c.rect(x - f / 2, 0, x + f / 2, c.H, (0.93, 0.9, 0.84), alpha=0.0)
+        c.rect(x - f / 2, 0, x - f / 2 + 0.12, c.H, (0.99, 0.97, 0.93), alpha=0.0)
+        c.rect(x + f / 2 - 0.1, 0, x + f / 2, c.H, (0.68, 0.65, 0.6), alpha=0.0)
     return np.dstack([np.clip(s.rgb, 0, 1), s.a])
 
 

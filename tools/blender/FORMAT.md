@@ -157,8 +157,8 @@ What the models give (`tools/blender/world_city.py`, `world_desert.py`, `world_f
 
 - Facades: `facade_old` (Monaco render, shutters), `facade_stone` (Baku ashlar), `facade_flat` (flats), `facade_glass`
   (cool blue-grey curtain wall, thin mullions, white bands at the floors: `glass_a`, `glass_c`), `facade_fins` (warm glass
-  behind vertical fins: `glass_b`, `flat_b`), `facade_shed` (ribbed steel). Windows are 1.3 to 1.8 m wide in cells of
-  1.5 to 3.2 m, floors 3.0 to 3.6 m (`cells` and `repeat` give the exact sizes). Wall pixels have alpha 1 (of 255), not 0, because WebP throws away the
+  behind vertical fins: `glass_b`, `flat_b`), `facade_shed` (ribbed steel). Windows are 1.35 to 1.6 m wide in cells of
+  1.5 to 3.2 m, floors 3.0 to 3.5 m (`cells` and `repeat` give the exact sizes). Wall pixels have alpha 1 (of 255), not 0, because WebP throws away the
   colour of wholly clear pixels: read alpha < 0.5 as wall. Under the glass the picture is the glass by day (dark, the
   sky in its top, curtains, blinds); give it no tint. Every floor line is a whole number of tiles in v, and each wall's
   u starts at 0 at its left end (seen from outside), so window numbers repeat from wall to wall: add the wall's normal
