@@ -169,14 +169,33 @@ uniform sampler2D albedo, normals, orm, mask, decals;
 out vec4 color;
 // kinds: 0 solid, 1 paint, 2 carbon, 3 rubber, 4 glass, 5 cut-out, 6 light, 7 decal, 8 tyre compound, 9 facade
 // the sphere's skin (q: longitude 0..1 round, latitude 0 at the top to 1 at the ground; t: the page's clock):
-// abstract colours that drift and slowly change, saturated so that they stay colours when bright
-vec3 skin(vec2 q, float t) {
-  vec2 p = vec2(q.x * 2.0, q.y);
-  float a = texture(noise, p * vec2(0.5, 0.35) + vec2(t * 0.003, 0.0)).r, c = texture(noise, p * vec2(1.0, 0.7) - vec2(0.0, t * 0.004)).g;
-  vec3 col = 0.5 + 0.5 * cos(6.2832 * (a * 0.45 + c * 0.2 + t * 0.008 + q.y * 0.25 + vec3(0.0, 0.33, 0.67)));
-  col = max(col - 0.25 * min(col.r, min(col.g, col.b)) - 0.1, 0.0) * 1.15;
-  float m = smoothstep(0.25, 0.75, c + 0.3 * sin(6.2832 * (q.x * 4.0 + q.y * 1.5) + t * 0.15));
-  return col * (0.3 + 0.7 * m);
+// four abstract pictures, each in a few related colours, that change into each other slowly
+vec3 picture(float k, vec2 q, float t) {
+  if (k < 0.5) {                                    // light through deep blue water
+    vec2 p = vec2(q.x * 4.0, q.y * 2.0);
+    float a = texture(noise, p * 0.5 + t * vec2(0.008, 0.004)).r, b = texture(noise, p * 0.65 - t * vec2(0.005, 0.009)).g;
+    float line = 1.0 - smoothstep(0.0, 0.05, abs(a - b));
+    return mix(vec3(0.02, 0.2, 0.42), vec3(0.0, 0.03, 0.14), q.y) + vec3(0.35, 0.75, 1.0) * line * (0.9 - 0.5 * q.y);
+  }
+  if (k < 1.5) {                                    // a field of points drifting round it, on deep violet
+    vec2 g = vec2((q.x + t * 0.003) * 64.0, q.y * 32.0), id = vec2(mod(floor(g.x), 64.0), floor(g.y)), f = fract(g) - 0.5;
+    vec4 h = texture(noise, (id + 0.5) / 64.0);
+    float d = length(f - (h.rg - 0.5) * 0.6), on = step(0.45, h.b) * (0.5 + 0.5 * sin(t * (0.6 + h.a) + h.r * 30.0));
+    return vec3(0.03, 0.01, 0.07) + mix(vec3(1.0, 0.8, 0.45), vec3(0.85, 0.9, 1.0), h.a) * (1.0 - smoothstep(0.08, 0.26, d)) * (0.4 + 0.6 * on) * 1.4;
+  }
+  if (k < 2.5) {                                    // ribbons of magenta, violet and deep blue, flowing
+    float v = q.y * 5.0 + 0.6 * sin(6.2832 * q.x * 2.0 + t * 0.2) + 0.3 * sin(6.2832 * q.x * 5.0 - t * 0.13), w = fract(v), n = floor(v);
+    vec3 c = mod(n, 3.0) < 0.5 ? vec3(0.85, 0.1, 0.55) : mod(n, 3.0) < 1.5 ? vec3(0.45, 0.12, 0.85) : vec3(0.1, 0.2, 0.75);
+    return c * smoothstep(0.0, 0.08, w) * smoothstep(1.0, 0.9, w) * (0.6 + 0.4 * sin(6.2832 * w));
+  }
+  // a planet turning slowly: blue seas, ochre and green land, white cloud
+  float lon = q.x + t * 0.004, n = texture(noise, vec2(lon * 2.0, q.y * 1.2)).r * 0.6 + texture(noise, vec2(lon * 5.0, q.y * 3.0)).g * 0.4;
+  vec3 c = mix(vec3(0.02, 0.1, 0.32), mix(vec3(0.42, 0.3, 0.12), vec3(0.14, 0.32, 0.12), texture(noise, vec2(lon * 3.0, q.y * 2.0)).b), smoothstep(0.52, 0.56, n));
+  return mix(c, vec3(0.75), smoothstep(0.58, 0.72, texture(noise, vec2((q.x + t * 0.007) * 3.0, q.y * 2.5)).a) * 0.8);
+}
+vec3 skin(vec2 q, float t) {                        // each picture held some 24 s, then 8 s to change
+  float k = t / 32.0, i = floor(k);
+  return mix(picture(mod(i, 4.0), q, t), picture(mod(i + 1.0, 4.0), q, t), smoothstep(0.75, 1.0, k - i));
 }
 float dice(vec2 q, vec2 k) {                        // a steady random number for a window q of the building at k
   uvec2 u = uvec2(ivec2(floor(q)) + 50000) * uvec2(1664525u, 22695477u) + uvec2(ivec2(floor(k)) + 50000) * uvec2(2654435761u, 40503u);
