@@ -830,17 +830,18 @@ WORLD_JS = r"""
       }
     }
     // Street lamps (and palms) on the pavement just behind the wall; at night, rows of floodlight masts.
-    function pavement() {
+    // back: metres behind the wall; lamps: false for a row of palms alone (across open ground before the buildings)
+    function pavement(back, lamps) {
       var PALMS = ["palm_a", "palm_b", "palm_c"];
       for (var k = 0; k < 2; k++) {
         var sg = k ? 1 : -1, s0 = 10 * rnd();
         for (var s = s0, c = 0; s < line.length - 8; s += 14 + 4 * rnd(), c++) {
-          var r = index(s), p = ground.at(r, sg * (ground.edge[k][r] + 1.4), 0), q = ground.near(p[0], p[2]);
-          var lamp = c % 2 === 0, mesh = lamp ? "streetlamp" : PALMS[Math.floor(rnd() * 3)];
+          var r = index(s), p = ground.at(r, sg * (ground.edge[k][r] + back), 0), q = ground.near(p[0], p[2]);
+          var lamp = lamps && c % 2 === 0, mesh = lamp ? "streetlamp" : PALMS[Math.floor(rnd() * 3)];
           if (!lamp && rnd() > palms) continue;
           if (masts && lamp) continue;                    // at night the masts light the road
           var f = foot(p[0], p[2], heading(r) + (k ? 0 : Math.PI), 1.2, 1.2, 0);
-          if (q.d < ground.edge[q.side > 0 ? 1 : 0][q.i] + 0.8 || seen(p[0], p[2]) || ground.lane(p[0], p[2]).d < 8 || (plan && plan.covers(p[0], p[2], 2)) || !roomFor(f, 0.5)) continue;
+          if (q.d < ground.edge[q.side > 0 ? 1 : 0][q.i] + back - 0.6 || seen(p[0], p[2]) || ground.lane(p[0], p[2]).d < 8 || (plan && plan.covers(p[0], p[2], 2)) || !roomFor(f, 0.5)) continue;
           keep(f);
           put(mesh, p[0], p[2], lamp ? f.h : rnd() * 6.28, lamp ? null : {scale: 0.8 + 0.4 * rnd(), tint: [0.92 + 0.12 * rnd(), 0.95 + 0.08 * rnd(), 0.9]});
         }
@@ -861,28 +862,30 @@ WORLD_JS = r"""
       }
     }
     function streets() {
-      var pitch = setting.style === "glass" ? 46 : setting.style === "old" ? 26 : 31;
+      var pitch = setting.style === "glass" ? 46 : setting.style === "old" ? 26 : 31, open = setting.open || 0;
       keepPlaced();
       if (masts) floodlights();
-      pavement();
+      pavement(1.4, true);
+      if (open > 8) pavement(4.3 + open * (0.35 + 0.3 * rnd()), false);
       // the first row hard behind the pavement; then rows further back, fewer and fewer far out. After the
       // second, smaller ones fill what is left between two stretches of road close together.
       for (var r = 0; r < 12 && built < BUILT; r++) for (var k = 0; k < 2; k++) {
-        var front = function (i) { return ground.edge[k][i] + 4.3 + r * pitch; };
-        front.need = 4.3 + r * pitch - 0.6;
+        var front = function (i) { return ground.edge[k][i] + 4.3 + open + r * pitch; };
+        front.need = 4.3 + open + r * pitch - 0.6;
         row(k, r, front, r < 2 ? 1 : Math.max(0.2, 1 - 0.16 * (r - 1)));
-        if (r === 1 && k === 1) fill(100);
+        if (r === 1 && k === 1) fill(100 + open);
       }
     }
     function fill(reach) {               // on a grid of 11 m, a small building facing the nearest road, where one fits
+      var open = setting.open || 0;
       var x0 = Math.min.apply(null, line.x) - reach, z0 = Math.min.apply(null, line.z) - reach, x1 = Math.max.apply(null, line.x) + reach, z1 = Math.max.apply(null, line.z) + reach;
       var small = setting.style === "old" ? ["old_c", "old_a", "flat_c", "low_b"] : setting.style === "glass" ? ["flat_c", "flat_a", "low_a", "glass_b"] : ["flat_c", "low_b", "flat_a", "low_a"], last = null;
       for (var x = x0; x < x1; x += 11) for (var z = z0; z < z1; z += 11) {
         var px = x + 6 * rnd() - 3, pz = z + 6 * rnd() - 3, q = ground.near(px, pz);
-        if (q.d > reach || q.d < ground.edge[q.side > 0 ? 1 : 0][q.i] + 6) continue;
+        if (q.d > reach || q.d < ground.edge[q.side > 0 ? 1 : 0][q.i] + 6 + open) continue;
         var vx = line.x[q.i] - px, vz = line.z[q.i] - pz, kind = small[Math.floor(rnd() * small.length)];
         if (kind === last) kind = small[(small.indexOf(kind) + 1) % small.length];
-        if (building(kind, px, pz, Math.atan2(-vz, vx), 3.7, {tint: tint(kind), scale: [1, 0.86 + 0.24 * rnd(), 1]})) last = kind;
+        if (building(kind, px, pz, Math.atan2(-vz, vx), 3.7 + open, {tint: tint(kind), scale: [1, 0.86 + 0.24 * rnd(), 1]})) last = kind;
       }
     }
     // The desert: sand and low dunes (tkGround), rocks and dry bushes, palms round the stands and the paddock,

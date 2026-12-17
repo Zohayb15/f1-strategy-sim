@@ -16,6 +16,7 @@ class Settings(unittest.TestCase):
                 self.assertIn(s["style"], ("old", "modern", "glass"))
                 for share in ("walls", "tall", "palms"):
                     self.assertTrue(0 <= s[share] <= 1)
+                self.assertTrue(0 <= s["open"] <= 60)
 
     def test_a_circuit_not_in_the_table_is_country_by_day(self):
         self.assertEqual(setting_for("Nowhere"), COUNTRY)
