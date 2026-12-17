@@ -765,7 +765,7 @@ _TRACK_JS = r"""
     var cams = line.cams = [], count = Math.max(4, Math.round(line.length / 320)), n = line.n, city = !!setting && setting.around === "city";
     function add(q, out) {
       var sd = bend[q] > 0 ? -1 : 1, up = city ? 10 : 4.5;
-      if (city) out = Math.min(out, TK_HALF + 4);
+      if (city) out = TK_HALF + 4;
       var m = [line.x[q] - line.hz[q] * sd * out, line.y[q] + up, line.z[q] + line.hx[q] * sd * out, line.s[q], []]; look(m); cams.push(m);
     }
     cams.around = line.length;
