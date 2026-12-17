@@ -27,12 +27,13 @@ layout(std140) uniform Frame { mat4 VP; mat4 S0; mat4 S1; vec4 eye; vec4 sun; ve
 _LIGHT = _FRAME + """
 uniform samplerCube env, irr; uniform sampler2DShadow shade0, shade1; uniform sampler2D noise, lightMap, roofMap;
 // Under a roof (a tunnel): the roof map (roof.xy its corner, roof.z 1 / its size, roof.w 1 where there is one)
-// says how much is covered, and the road's height there. roofed: under() at the place being lit, for lit()
-float roofed = 0.0;
-float under(vec3 P) {
-  if (roof.w < 0.5) return 0.0;
-  vec2 m = texture(roofMap, (P.xz - roof.xy) * roof.z).rg;
-  return m.r * (1.0 - smoothstep(m.g + 6.6, m.g + 7.0, P.y));         // the roof's top, 7.2 m up, is out in the open
+// says how much is covered, the road's height there, and how near the open columns it is (daylight comes in
+// there, soft). roofed, roofDay: under() at the place being lit, for lit()
+float roofed = 0.0, roofDay = 0.0;
+void under(vec3 P) {
+  if (roof.w < 0.5) return;
+  vec3 m = texture(roofMap, (P.xz - roof.xy) * roof.z).rgb;
+  roofed = m.r * (1.0 - smoothstep(m.g + 6.6, m.g + 7.0, P.y)); roofDay = m.b;         // the roof's top, 7.2 m up, is out in the open
 }
 float flood(vec3 P) {                               // how much of the floodlights reaches P: 1 by day
   if (lamp.w < 0.5) return 1.0;
@@ -89,13 +90,16 @@ vec3 lit(vec3 base, float metal, float rough, float coat, vec3 N, vec3 NC, vec3 
   vec2 k = skyPart(rough, NV); float shut = clamp(pow(NV + ao, exp2(-16.0 * rough - 1.0)) - 1.0 + ao, 0.0, 1.0);
   vec3 fill = textureLod(irr, N, 0.0).rgb; fill = mix(fill, vec3(dot(fill, vec3(0.3, 0.6, 0.1))), 0.45);   // shade is cool, not navy
   // under a roof the sky's light mostly goes (the sun's goes by the shadow maps), and strip lamps above light it
-  float open = 1.0 - 0.93 * roofed;
+  // (no sunlight at all under it: no hard patches between the columns, no hard shadows of the cars; only soft
+  // daylight near the columns)
+  float open = 1.0 - 0.93 * roofed * (1.0 - 0.5 * roofDay);
+  c *= 1.0 - roofed;
   c += (diff * fill * 1.32 * ao + sky(reflect(-E, N), rough) * (F0 * k.x + k.y) * shut) * open;
-  if (roofed > 0.0) c += diff * vec3(1.0, 0.9, 0.74) * (roofed * ao * (0.45 + 0.55 * max(N.y, 0.0)) * 1.6);
+  if (roofed > 0.0) c += diff * (vec3(1.0, 0.86, 0.66) * (0.45 + 0.55 * max(N.y, 0.0)) * 1.4 + sunC.rgb * 0.05 * roofDay) * (roofed * ao);
   if (lamp.w > 0.5) c += diff * sunC.rgb * (fl * ao * (0.2 + 0.1 * N.y));     // the masts all round light the sides too
   if (coat > 0.0) {
     float nv = clamp(abs(dot(NC, E)), 0.02, 1.0), f = (0.04 + 0.96 * pow(1.0 - nv, 5.0)) * coat, nl = max(dot(NC, L), 0.0);
-    c = c * (1.0 - f) + (sky(reflect(-E, NC), 0.03) * open + vec3(0.5, 0.45, 0.37) * roofed) * f * mix(0.3, 1.0, ao) + sunC.rgb * s * (0.04 + 0.96 * pow(1.0 - EH, 5.0)) * coat * min(glint(max(dot(NC, H), 0.0), nl, nv, 0.14), 40.0) * nl;
+    c = c * (1.0 - f) + (sky(reflect(-E, NC), 0.03) * open + vec3(0.5, 0.45, 0.37) * roofed) * f * mix(0.3, 1.0, ao) + sunC.rgb * s * (1.0 - roofed) * (0.04 + 0.96 * pow(1.0 - EH, 5.0)) * coat * min(glint(max(dot(NC, H), 0.0), nl, nv, 0.14), 40.0) * nl;
   }
   return c;
 }
@@ -165,14 +169,33 @@ uniform sampler2D albedo, normals, orm, mask, decals;
 out vec4 color;
 // kinds: 0 solid, 1 paint, 2 carbon, 3 rubber, 4 glass, 5 cut-out, 6 light, 7 decal, 8 tyre compound, 9 facade
 // the sphere's skin (q: longitude 0..1 round, latitude 0 at the top to 1 at the ground; t: the page's clock):
-// abstract colours that drift and slowly change, saturated so that they stay colours when bright
-vec3 skin(vec2 q, float t) {
-  vec2 p = vec2(q.x * 2.0, q.y);
-  float a = texture(noise, p * vec2(0.5, 0.35) + vec2(t * 0.003, 0.0)).r, c = texture(noise, p * vec2(1.0, 0.7) - vec2(0.0, t * 0.004)).g;
-  vec3 col = 0.5 + 0.5 * cos(6.2832 * (a * 0.45 + c * 0.2 + t * 0.008 + q.y * 0.25 + vec3(0.0, 0.33, 0.67)));
-  col = max(col - 0.25 * min(col.r, min(col.g, col.b)) - 0.1, 0.0) * 1.15;
-  float m = smoothstep(0.25, 0.75, c + 0.3 * sin(6.2832 * (q.x * 4.0 + q.y * 1.5) + t * 0.15));
-  return col * (0.3 + 0.7 * m);
+// four abstract pictures, each in a few related colours, that change into each other slowly
+vec3 picture(float k, vec2 q, float t) {
+  if (k < 0.5) {                                    // light through deep blue water
+    vec2 p = vec2(q.x * 4.0, q.y * 2.0);
+    float a = texture(noise, p * 0.5 + t * vec2(0.008, 0.004)).r, b = texture(noise, p * 0.65 - t * vec2(0.005, 0.009)).g;
+    float line = 1.0 - smoothstep(0.0, 0.05, abs(a - b));
+    return mix(vec3(0.02, 0.2, 0.42), vec3(0.0, 0.03, 0.14), q.y) + vec3(0.35, 0.75, 1.0) * line * (0.9 - 0.5 * q.y);
+  }
+  if (k < 1.5) {                                    // a field of points drifting round it, on deep violet
+    vec2 g = vec2((q.x + t * 0.003) * 64.0, q.y * 32.0), id = vec2(mod(floor(g.x), 64.0), floor(g.y)), f = fract(g) - 0.5;
+    vec4 h = texture(noise, (id + 0.5) / 64.0);
+    float d = length(f - (h.rg - 0.5) * 0.6), on = step(0.45, h.b) * (0.5 + 0.5 * sin(t * (0.6 + h.a) + h.r * 30.0));
+    return vec3(0.03, 0.01, 0.07) + mix(vec3(1.0, 0.8, 0.45), vec3(0.85, 0.9, 1.0), h.a) * (1.0 - smoothstep(0.08, 0.26, d)) * (0.4 + 0.6 * on) * 1.4;
+  }
+  if (k < 2.5) {                                    // ribbons of magenta, violet and deep blue, flowing
+    float v = q.y * 5.0 + 0.6 * sin(6.2832 * q.x * 2.0 + t * 0.2) + 0.3 * sin(6.2832 * q.x * 5.0 - t * 0.13), w = fract(v), n = floor(v);
+    vec3 c = mod(n, 3.0) < 0.5 ? vec3(0.85, 0.1, 0.55) : mod(n, 3.0) < 1.5 ? vec3(0.45, 0.12, 0.85) : vec3(0.1, 0.2, 0.75);
+    return c * smoothstep(0.0, 0.08, w) * smoothstep(1.0, 0.9, w) * (0.6 + 0.4 * sin(6.2832 * w));
+  }
+  // a planet turning slowly: blue seas, ochre and green land, white cloud
+  float lon = q.x + t * 0.004, n = texture(noise, vec2(lon * 2.0, q.y * 1.2)).r * 0.6 + texture(noise, vec2(lon * 5.0, q.y * 3.0)).g * 0.4;
+  vec3 c = mix(vec3(0.02, 0.1, 0.32), mix(vec3(0.42, 0.3, 0.12), vec3(0.14, 0.32, 0.12), texture(noise, vec2(lon * 3.0, q.y * 2.0)).b), smoothstep(0.52, 0.56, n));
+  return mix(c, vec3(0.75), smoothstep(0.58, 0.72, texture(noise, vec2((q.x + t * 0.007) * 3.0, q.y * 2.5)).a) * 0.8);
+}
+vec3 skin(vec2 q, float t) {                        // each picture held some 24 s, then 8 s to change
+  float k = t / 32.0, i = floor(k);
+  return mix(picture(mod(i, 4.0), q, t), picture(mod(i + 1.0, 4.0), q, t), smoothstep(0.75, 1.0, k - i));
 }
 float dice(vec2 q, vec2 k) {                        // a steady random number for a window q of the building at k
   uvec2 u = uvec2(ivec2(floor(q)) + 50000) * uvec2(1664525u, 22695477u) + uvec2(ivec2(floor(k)) + 50000) * uvec2(2654435761u, 40503u);
@@ -270,7 +293,7 @@ void main() {
   // shine that is finer than a pixel is spread out, so edges do not sparkle
   vec3 dn = fwidth(n); rough = clamp(sqrt(rough * rough + min(0.25, 0.35 * dot(dn, dn))), 0.06, 1.0);
   float s = sunlit(W, normalize(N) * (gl_FrontFacing ? 1.0 : -1.0)) * smoothstep(0.05, 0.4, ao), fl = flood(W);
-  roofed = under(W);
+  under(W);
   vec3 c = lit(b, metal, rough, coat, n, nc, E, ao, s * fl, kind == 5 ? 0.2 : 0.0, fl);
 #ifdef CUT
   c += b * sunC.rgb * s * 0.3 * pow(max(dot(-E, sun.xyz), 0.0), 3.0);      // light through leaves
@@ -326,15 +349,27 @@ vec3 water(vec3 E, float far, float s) {           // s: sunlit(), as the ground
   vec2 g = texture(noise, q / 23.0 + t * vec2(0.012, 0.007)).rg - 0.5;
   g += (texture(noise, q / 7.3 + t * vec2(-0.021, 0.026)).gb - 0.5) * 0.8;
   g += (texture(noise, q / 2.1 + t * vec2(0.06, -0.045)).ba - 0.5) * 0.5 * (1.0 - calm);
+  // the waves tilt it more towards and away from the eye than across, more so after dark: what it mirrors is
+  // drawn out into long streaks towards the eye, broken by the waves
+  // (less so seen from high above, where the waves would only scatter specks)
+  float night = lamp.w, graze = night * (1.0 - smoothstep(0.3, 0.8, E.y)); vec2 v = normalize(E.xz + vec2(1e-4, 0.0)), across = vec2(-v.y, v.x);
+  g = v * dot(g, v) * (1.0 + 1.2 * graze) + across * dot(g, across) * (1.0 - 0.75 * night);
   vec3 n = normalize(vec3(g.x, 3.2 + 6.0 * calm, g.y));
-  float NV = clamp(dot(n, E), 0.02, 1.0), F = 0.02 + 0.7 * pow(1.0 - NV, 5.0);
+  // (by day it mirrors a little of the sky even seen from above, as calm water does)
+  float NV = clamp(dot(n, E), 0.02, 1.0), F = mix(0.1, 0.03, night) + 0.7 * pow(1.0 - NV, 5.0);
   vec3 r = reflect(-E, n); r.y = abs(r.y) + 0.004;
-  vec3 mirror = sky(r, 0.02) * vec3(0.8, 0.92, 0.95), deep = textureLod(irr, vec3(0.0, 1.0, 0.0), 0.0).rgb * vec3(0.035, 0.12, 0.13);
-  if (lamp.w > 0.5) deep = deep * 0.4 + sunC.rgb * flood(W) * vec3(0.004, 0.008, 0.009);
+  vec3 mirror = sky(r, mix(0.03, 0.3, night)) * vec3(0.82, 0.93, 0.96), deep;
+  if (night < 0.5) {                                // a soft, pale smear of the town round the shore
+    mirror = mix(mirror, sky(normalize(vec3(r.x, r.y * 0.3, r.z)), 0.35), 0.3);
+    deep = textureLod(irr, vec3(0.0, 1.0, 0.0), 0.0).rgb * vec3(0.05, 0.14, 0.15);
+  } else {                                          // dark navy; the streaks of light broken into pieces
+    mirror *= vec3(0.6, 0.75, 1.0) * (0.25 + 1.5 * smoothstep(0.35, 0.7, texture(noise, q / vec2(9.0, 3.0) + t * vec2(0.01, -0.03)).g)) / (1.0 + 0.5 * dot(mirror, vec3(0.3, 0.6, 0.1)));
+    deep = vec3(0.005, 0.011, 0.034) + sunC.rgb * flood(W) * vec3(0.002, 0.004, 0.008);
+  }
   vec3 c = mix(deep, mirror, F);
   if (lamp.w < 0.5) {                               // the sun's glitter
     vec3 L = sun.xyz, H = normalize(E + L); float NL = max(dot(n, L), 0.0);
-    c += sunC.rgb * s * F * min(glint(max(dot(n, H), 0.0), NL, NV, 0.09), 40.0) * NL;
+    c += sunC.rgb * s * F * min(glint(max(dot(n, H), 0.0), NL, NV, 0.12), 40.0) * NL;
   }
   return c;
 }
@@ -436,7 +471,7 @@ void main() {
   rough = clamp(rough + 0.1 * fade, 0.3, 1.0);
   // after dark: the pools under the lamps stronger on the ground, and the light all round from the lamps too
   float s = sunlit(W, normalize(N)), fl = flood(W); fl *= sqrt(fl); float ao = lamp.w > 0.5 ? 0.3 + 0.7 * min(fl, 1.0) : 1.0;
-  roofed = under(W);
+  under(W);
   vec3 c = lit(a, 0.0, rough, 0.0, n, n, E, ao, s * fl, 0.0, fl);
   if (K.z > 1.5) c = water(E, far, s);      // (sunlit() a second time makes the shader too big for some cards)
   color = vec4(film(hazed(c, W)), still);
@@ -835,7 +870,7 @@ _GL_JS = r"""
   // Where a roof covers the ground, worked out once: tunnels ({x, y, z, heading, scale} of each `tunnel`
   // module, 10 m along its z and 13.6 m wide between its walls). A dot a metre (or more on a long one), at
   // most 1024 across. Gives {size, at: [x, z] of its corner, span, data: for each dot how covered (0 to 1),
-  // and the road's height}.
+  // the road's height, how near the open columns (its +x side) it is (0 to 1), 0}.
   function tkRoofMap(roofs) {
     var lo = [1e9, 1e9], hi = [-1e9, -1e9], i, a, b;
     var boxes = roofs.map(function (o) {
@@ -845,13 +880,13 @@ _GL_JS = r"""
       return {x: o.x, z: o.z, y: o.y, f: f, w: w, l: l, r: r};
     });
     var span = Math.max(hi[0] - lo[0], hi[1] - lo[1]) + 8, step = Math.max(1, span / 1024), size = Math.ceil(span / step), x0 = lo[0] - 4, z0 = lo[1] - 4;
-    var data = new Float32Array(size * size * 2);
+    var data = new Float32Array(size * size * 4);
     boxes.forEach(function (o) {
       var cx = (o.x - x0) / step - 0.5, cz = (o.z - z0) / step - 0.5, r = o.r / step + 1;
       for (b = Math.max(0, Math.floor(cz - r)); b <= Math.min(size - 1, Math.ceil(cz + r)); b++) for (a = Math.max(0, Math.floor(cx - r)); a <= Math.min(size - 1, Math.ceil(cx + r)); a++) {
         var dx = (a - cx) * step, dz = (b - cz) * step, along = dx * o.f[0] + dz * o.f[1], across = dx * o.f[1] - dz * o.f[0];
-        var k = Math.max(0, Math.min(1, (o.w - Math.abs(across)) / step + 0.5)) * Math.max(0, Math.min(1, (o.l + 0.5 * step - Math.abs(along)) / step + 1)), j = (b * size + a) * 2;
-        if (k > data[j]) { data[j] = k; data[j + 1] = o.y; }
+        var k = Math.max(0, Math.min(1, (o.w - Math.abs(across)) / step + 0.5)) * Math.max(0, Math.min(1, (o.l + 0.5 * step - Math.abs(along)) / step + 1)), j = (b * size + a) * 4;
+        if (k > data[j]) { data[j] = k; data[j + 1] = o.y; data[j + 2] = Math.max(0, Math.min(1, (across / (o.w / 7.1) - 1) / 5.8)); }
       }
     });
     return {size: size, at: [x0, z0], span: size * step, data: data};
@@ -974,6 +1009,8 @@ _GL_JS = r"""
     var PLAIN = {carbon: [0.25, 0.25, 0.26], rubber: [0.2, 0.2, 0.2], glass: [0.12, 0.13, 0.14]}, ROUGH = {paint: 0.36, carbon: 0.38, rubber: 0.86, glass: 0.05, compound: 0.75, cutout: 0.85}, COAT = {paint: 1, carbon: 0.5};
     async function material(name, m) {
       var c = (m.color || PLAIN[m.kind] || [1, 1, 1]).map(function (v) { return Math.pow(v, 2.2); }), place = TK_PLACES.indexOf(name.replace("decal:", ""));
+      // the old wall's and Maiden Tower's corners carry honey colours that turn the pale stone orange: undone
+      if (name === "limestone") c = [c[0], c[1] * 1.25, c[2] * 1.9];
       return {name: name, kind: KINDS[m.kind] || 0, base: [c[0], c[1], c[2], 0.45], pbr: [m.metal === undefined ? m.kind === "paint" ? 0.25 : m.orm ? 1 : 0 : m.metal, m.rough === undefined && m.orm ? 1 : m.rough === undefined ? ROUGH[m.kind] || 0.7 : m.rough, m.coat === undefined ? COAT[m.kind] || 0 : m.coat, m.glow === undefined ? m.kind === "light" ? 1 : 0 : m.glow],
         albedo: await picture(m.albedo, true), normals: await picture(m.normal), orm: await picture(m.orm), mask: await picture(m.mask), two: !!m.doubleSided || m.kind === "cutout",
         repeat: m.repeat || [1, 1], cell: m.kind === "cutout" ? [m.blend ? 1 : 0].concat(m.floodlit || (m.glows ? [-1, 0, 0] : [0, 0, 0])) : m.kind === "facade" ? [(m.cells || [1, 1])[0], (m.cells || [1, 1])[1], m.wash ? 1 : 0, m.led ? 1 : 0] : m.kind === "light" ? [0, 0, 0, m.sphere ? 3 : name === "band" ? 2 : 0] : place < 0 ? null : [place % 2 / 2, Math.floor(place / 2) / 5, 0.5, 0.2],
@@ -1223,8 +1260,8 @@ _GL_JS = r"""
     var roofMap = texture(UNITS.roofMap, gl.TEXTURE_2D, gl.CLAMP_TO_EDGE), ROOF = [0, 0, 0, 0];
     if (roofs.length) {
       var rm = tkRoofMap(roofs);
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG16F, rm.size, rm.size, 0, gl.RG, gl.FLOAT, rm.data); ROOF = [rm.at[0], rm.at[1], 1 / rm.span, 1];
-    } else gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG16F, 1, 1, 0, gl.RG, gl.FLOAT, new Float32Array([0, 0]));
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, rm.size, rm.size, 0, gl.RGBA, gl.FLOAT, rm.data); ROOF = [rm.at[0], rm.at[1], 1 / rm.span, 1];
+    } else gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, 1, 1, 0, gl.RGBA, gl.FLOAT, new Float32Array([0, 0, 0, 0]));
     await tkPause();
     var garages = [];                    // their blocks stay, so only the pictures change later
     scenery.forEach(function (s) {
