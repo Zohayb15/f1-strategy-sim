@@ -759,13 +759,14 @@ _TRACK_JS = r"""
   // The trackside cameras, about one every 320 m on the outside of the bend: [x, y, z, metres round the lap,
   // the points of the line that it cannot see because a higher road and its wall are in between]. One more
   // close to the road for a stretch that none of them sees. In a city's streets (setting: f1sim.web_setting)
-  // they stand on the pavement just behind the wall, 10 m up, over the fences and clear of the buildings.
+  // they look down from 20 m up, as from a balcony, over the fences that bend round in front of them, and
+  // hang between the kerb and the wall, where no building stands.
   function tkCams(line, bend, setting) {
     if (line.cams) return line.cams;
     var cams = line.cams = [], count = Math.max(4, Math.round(line.length / 320)), n = line.n, city = !!setting && setting.around === "city";
     function add(q, out) {
-      var sd = bend[q] > 0 ? -1 : 1, up = city ? 10 : 4.5;
-      if (city) out = TK_HALF + 4;
+      var sd = bend[q] > 0 ? -1 : 1, up = city ? 20 : 4.5;
+      if (city) out = TK_HALF + 1.6;
       var m = [line.x[q] - line.hz[q] * sd * out, line.y[q] + up, line.z[q] + line.hx[q] * sd * out, line.s[q], []]; look(m); cams.push(m);
     }
     cams.around = line.length;
