@@ -278,6 +278,26 @@ void layer(float id, float size, float w, vec3 tone, float rough, float bump) { 
   sum += a * tone * w; tilt += vec3(m.x, 0.0, -m.y) * bump * w; shine += rough * w; total += w;
 }
 float band(float x, float a, float b) { float e = max(fwidth(x), 0.004) * 0.75; return smoothstep(a - e, a + e, x) * (1.0 - smoothstep(b - e, b + e, x)); }
+// Water (K.z 2): small waves that the wind moves (air.w: the page's clock), mirroring the sky and the city
+// (the environment picture) more and more towards the horizon; deep blue-green below. After dark it is
+// black but for the lamps and windows, which its waves draw out into long streaks.
+vec3 water(vec3 E, float far, float s) {           // s: sunlit(), as the ground has it
+  float t = air.w, calm = smoothstep(30.0, 400.0, far); vec2 q = W.xz;
+  vec2 g = texture(noise, q / 23.0 + t * vec2(0.012, 0.007)).rg - 0.5;
+  g += (texture(noise, q / 7.3 + t * vec2(-0.021, 0.026)).gb - 0.5) * 0.8;
+  g += (texture(noise, q / 2.1 + t * vec2(0.06, -0.045)).ba - 0.5) * 0.5 * (1.0 - calm);
+  vec3 n = normalize(vec3(g.x, 3.2 + 6.0 * calm, g.y));
+  float NV = clamp(dot(n, E), 0.02, 1.0), F = 0.02 + 0.7 * pow(1.0 - NV, 5.0);
+  vec3 r = reflect(-E, n); r.y = abs(r.y) + 0.004;
+  vec3 mirror = sky(r, 0.02) * vec3(0.8, 0.92, 0.95), deep = textureLod(irr, vec3(0.0, 1.0, 0.0), 0.0).rgb * vec3(0.035, 0.12, 0.13);
+  if (lamp.w > 0.5) deep = deep * 0.4 + sunC.rgb * flood(W) * vec3(0.004, 0.008, 0.009);
+  vec3 c = mix(deep, mirror, F);
+  if (lamp.w < 0.5) {                               // the sun's glitter
+    vec3 L = sun.xyz, H = normalize(E + L); float NL = max(dot(n, L), 0.0);
+    c += sunC.rgb * s * F * min(glint(max(dot(n, H), 0.0), NL, NV, 0.09), 40.0) * NL;
+  }
+  return c;
+}
 void main() {
   vec3 E = normalize(eye.xyz - W), n = normalize(N);
   bool wall = K.z > 0.01 && abs(n.y) < 0.5;        // the side of a bridge or a retaining wall: its picture runs along it and up
@@ -375,6 +395,7 @@ void main() {
   // after dark: the pools under the lamps stronger on the ground, and the light all round from the lamps too
   float s = sunlit(W, normalize(N)), fl = flood(W); fl *= sqrt(fl); float ao = lamp.w > 0.5 ? 0.3 + 0.7 * min(fl, 1.0) : 1.0;
   vec3 c = lit(a, 0.0, rough, 0.0, n, n, E, ao, s * fl, 0.0, fl);
+  if (K.z > 1.5) c = water(E, far, s);      // (sunlit() a second time makes the shader too big for some cards)
   color = vec4(film(hazed(c, W)), still);
 }
 """
@@ -1374,6 +1395,10 @@ _GL_JS = r"""
 
     paint.eye = things.body.anchors.eye;      // the driver's eyes, for the onboard camera
     return paint;
+    // the page's own clock (seconds of the race) for what moves on its own: water, lit skins; it stands still
+    // while paused, and a capture taken frame by frame repeats exactly
+    var slider = document.getElementById("tk-time");
+    function clock(cam) { return (cam.t !== undefined ? +cam.t : slider ? +slider.value : 0) % 3600 || 0; }
     function paint(box, cam, cars, focus, live, now) {
       live = live && !paint.steady && !window.TK_STEADY;
       if (live && box[0] === 0) measure(now);
@@ -1432,7 +1457,7 @@ _GL_JS = r"""
       SHADOWS.forEach(function (s) { bind(s.unit, gl.TEXTURE_2D, s.t); });
 
       // what every shader knows
-      frame.set(view, 0); frame.set(shade[0], 16); frame.set(q[1] ? shade[1] : NOWHERE, 32); frame.set([eye[0], eye[1], eye[2], 1, SUN[0], SUN[1], SUN[2], 0, hour.keyC[0], hour.keyC[1], hour.keyC[2], q[4] ? 0 : 1, hour.haze, hour.exposure, cam.near < 0.1 ? 0 : 6.5, 0], 48); frame.set(LAMP, 64);
+      frame.set(view, 0); frame.set(shade[0], 16); frame.set(q[1] ? shade[1] : NOWHERE, 32); frame.set([eye[0], eye[1], eye[2], 1, SUN[0], SUN[1], SUN[2], 0, hour.keyC[0], hour.keyC[1], hour.keyC[2], q[4] ? 0 : 1, hour.haze, hour.exposure, cam.near < 0.1 ? 0 : 6.5, clock(cam)], 48); frame.set(LAMP, 64);
       gl.bindBuffer(gl.UNIFORM_BUFFER, ubo); gl.bufferSubData(gl.UNIFORM_BUFFER, 0, frame);
       bind(UNITS.env, gl.TEXTURE_CUBE_MAP, env); bind(UNITS.irr, gl.TEXTURE_CUBE_MAP, irr); bind(UNITS.lightMap, gl.TEXTURE_2D, lightMap);
 
