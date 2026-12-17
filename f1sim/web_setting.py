@@ -10,22 +10,24 @@ and drawn by ``f1sim.web_gl``. A circuit that is not in the table is open countr
 - tall: how high the city stands, 0 (a few floors) to 1 (towers)
 - style: the buildings: "old" (pale stone, shutters), "modern" (flats, offices), "glass" (towers)
 - palms: share of the trees that are palms, 0..1
+- open: metres of open ground (squares, car parks, gardens) between the pavement and the first buildings
 """
 
 from __future__ import annotations
 
-COUNTRY = {"around": "country", "light": "day", "walls": 0, "tall": 0, "style": "modern", "palms": 0}
+COUNTRY = {"around": "country", "light": "day", "walls": 0, "tall": 0, "style": "modern", "palms": 0, "open": 0}
 
 # by OpenF1's circuit_short_name, which stays the same when the location's name changes
 SETTINGS = {
     "Sakhir": {"around": "desert", "light": "night", "palms": 1},
     "Lusail": {"around": "desert", "light": "night", "palms": 1},
     "Yas Marina Circuit": {"around": "desert", "light": "dusk", "palms": 1, "style": "glass", "tall": 0.3},
-    "Jeddah": {"around": "city", "light": "night", "walls": 1, "tall": 0.25, "palms": 1},
+    "Jeddah": {"around": "city", "light": "night", "walls": 1, "tall": 0.25, "palms": 1, "open": 18},
     "Monte Carlo": {"around": "city", "light": "day", "walls": 1, "tall": 0.45, "style": "old", "palms": 0.5},
-    "Baku": {"around": "city", "light": "day", "walls": 1, "tall": 0.35, "style": "old", "palms": 0.1},
-    "Singapore": {"around": "city", "light": "night", "walls": 1, "tall": 1, "style": "glass", "palms": 0.5},
-    "Las Vegas": {"around": "city", "light": "night", "walls": 1, "tall": 0.8, "style": "glass", "palms": 0.8},
+    "Baku": {"around": "city", "light": "day", "walls": 1, "tall": 0.35, "style": "old", "palms": 0.1, "open": 3},
+    "Singapore": {"around": "city", "light": "night", "walls": 1, "tall": 1, "style": "glass", "palms": 0.5, "open": 8},
+    # the Strip's resorts stand back behind their forecourts and car parks
+    "Las Vegas": {"around": "city", "light": "night", "walls": 1, "tall": 0.8, "style": "glass", "palms": 0.8, "open": 30},
     "Miami": {"palms": 0.8},
 }
 
