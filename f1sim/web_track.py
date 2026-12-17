@@ -794,6 +794,16 @@ _TRACK_JS = r"""
     marked.items.forEach(function (c) {
       if (c.camera !== "low") return;
       var e = TK_HALF + 1.6, m, p, q, s;
+      if (c.across) {                    // across the road from "side", "off" metres out (less where another road is
+        p = tkAt(line, c.at * line.length); s = p.s; var sa = c.side === "left" ? -1 : 1, o;      // nearer), "up" metres up
+        for (o = c.off; o > TK_HALF + 3; o -= 1) {
+          var ax = p.x - p.hz * sa * o, az = p.z + p.hx * sa * o, clear = true;
+          for (var j = 0; j < n && clear; j += 2) if (tkFar(line.x[j] - ax, line.z[j] - az) < TK_HALF + 3) clear = false;
+          if (clear) break;
+        }
+        m = [p.x - p.hz * sa * o, p.y + c.up, p.z + p.hx * sa * o, s + 40, []]; m.cover = [s - c.span, s + c.span]; cams.push(m);
+        return;
+      }
       if (!c.toward) {
         p = tkAt(line, c.at * line.length); s = p.s === undefined ? c.at * line.length : p.s; var sg = c.side === "left" ? -1 : 1;
         m = [p.x - p.hz * sg * e, p.y + 2.6, p.z + p.hx * sg * e, s - c.back / 2 + 40, []]; m.cover = [s - c.back, s - 30]; cams.push(m);

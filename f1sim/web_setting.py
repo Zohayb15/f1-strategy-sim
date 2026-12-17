@@ -63,7 +63,8 @@ SETTINGS = {
 # - water: {"water": True, "from", "to", "side", "quay" (metres from the road's middle, or [[share, metres], ...]),
 #   "far": [[share, metres], ...] (the rest of its shore, back towards "from"), "level" (metres to the lowest road)}
 # - a low TV camera: {"camera": "low", "toward": a landmark's mesh} with it behind the cars, or {"camera": "low", "at",
-#   "side", "back" (metres of road it films, coming towards it)}
+#   "side", "back" (metres of road it films, coming towards it)}, or with "across": True, "at", "side", "off", "up",
+#   "span", filming the cars across the road from that side (nearer where another road is)
 # - a park: {"park": True, "from", "to", "side", "off": [near, far] (metres), "palms" (share)}: small terraced
 #   gardens, palms, trees and bushes on the empty ground there (bushes alone under a TV camera's lines)
 # - jetties: {"mesh": "jetty", "from", "to", "side", "every" (metres), "long": [min, max], "yachts", "boats" (how many)}
@@ -108,6 +109,11 @@ MARKS = {
     ],
     "Suzuka": [
         {"mesh": "ferris", "at": 0.985, "side": "left", "off": 50, "turn": 60, "clear": True},
+    ],
+    # TV cameras across the corniche from the land side, the sea behind the cars
+    "Jeddah": [
+        {"camera": "low", "across": True, "at": 0.48, "side": "left", "off": 40, "up": 7, "span": 45},
+        {"camera": "low", "across": True, "at": 0.745, "side": "left", "off": 40, "up": 7, "span": 45},
     ],
     "Yas Marina Circuit": [
         {"water": True, "from": 0.826, "to": 0.868, "side": "left", "quay": 16},
