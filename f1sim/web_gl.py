@@ -1402,7 +1402,7 @@ _GL_JS = r"""
         var ahead = k && !cam.still ? 90 : 0, m = shadowView(s, [f.x + dx / dl * ahead, f.y, f.z + dz / dl * ahead]); shade.push(tkTimes(HALF, m));
         bind(s.unit, gl.TEXTURE_2D, null);
         s.kept = q[5] > 1 ? shade[k] : null; s.box = box[0];
-        if (!q[1] && k) return;
+        if (!q[1] && k || hour.light && !k) return;          // after dark only the wide map is read (sunlit)
         gl.bindFramebuffer(gl.FRAMEBUFFER, s.b); gl.viewport(0, 0, s.size, s.size); gl.clear(gl.DEPTH_BUFFER_BIT);
         var p = tkPlanes(m), flat32 = new Float32Array(m); reset();
         chooseCars(list, p, k ? eye : [f.x, f.y, f.z], k ? 2 : 30, 0.01, k ? 1 : 0);
