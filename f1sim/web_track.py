@@ -815,7 +815,7 @@ _TRACK_JS = r"""
     var box = $("tk"), glCanvas = $("tk-gl"), over = $("tk-over"), ctx = over.getContext("2d"), bar = $("tk-time"), play = $("tk-play");
     // the 3D picture: the map stands in for it until it is ready, and where there is none
     var paint = null, waiting = true, drawn = false, kmh = [];
-    var ORANGE = [0.95, 0.3, 0.05], BLUE = [0.07, 0.38, 0.92], GREY = [0.5, 0.52, 0.55];
+    var ORANGE = [0.98, 0.47, 0.05], BLUE = [0.07, 0.38, 0.92], GREY = [0.5, 0.52, 0.55];
     var livery = tkLivery(D.livery, {mine: ORANGE, real: BLUE}, ask), plan = tkPitPlan(line, world.lane, livery.teams.length);
     function ready(p) {
       paint = p; waiting = false;
