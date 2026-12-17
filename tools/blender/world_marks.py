@@ -365,7 +365,7 @@ def hull(k, L, B, D, fb, tint, lod, sheer=0.6, stripe=None):
     grid(k, "prop", P, R["plain"].uv(uv), tint, centre=np.array([0.0, 0.0, 0.0]))
     k.plate("prop", P[0], (0, 0, -1), R["plain"], tint)
     deck = [P[j][0] for j in range(ns + 1)][::-1] + [P[j][-1] for j in range(ns + 1)]
-    k.plate("prop", deck, (0, 1, 0), R["plain"], (0.78, 0.66, 0.5))
+    k.plate("prop", deck, (0, 1, 0), R["plain"], (0.88, 0.8, 0.68))
     return P
 
 
@@ -398,35 +398,55 @@ def _cabin(k, z0, z1, w, y0, h, rake, lod, tint=WHITE, aft=2.5):
     roof[-1] = (hi[-1][0] - 0.2, y1, z0 - aft)
     k.plate("prop", roof, (0, 1, 0), R["plain"], (0.93, 0.93, 0.93))
     k.plate("prop", [(x, y1 - 0.15, z) for x, y_, z in roof], (0, -1, 0), R["plain"], (0.8, 0.8, 0.8))
-    k.plate("prop", [(x, y0 + 0.01, z) for x, z in [(w, z0), (w, z0 - aft), (-w, z0 - aft), (-w, z0)]], (0, 1, 0), R["plain"], (0.72, 0.6, 0.45))
+    k.plate("prop", [(x, y0 + 0.01, z) for x, z in [(w, z0), (w, z0 - aft), (-w, z0 - aft), (-w, z0)]], (0, 1, 0), R["plain"], (0.88, 0.8, 0.68))
     if lod == 0:
         for s_ in (-1, 1):                                              # posts under the roof's aft corners
             k.rod("prop", (s_ * (w - 0.5), y0, z0 - aft + 0.4), (s_ * (w - 0.5), y1 - 0.1, z0 - aft + 0.4), 0.06, 4, R["metal"], (0.85, 0.85, 0.86))
 
 
-def yacht(L, B, D, fb, decks, hull_tint, seed):
+def yacht(L, B, D, fb, decks, hull_tint, seed, sport=False, ports=False):
+    """A motor yacht: white hull, deckhouses that step back (or, ``sport``, one long low one under a
+    raked windscreen and an open hardtop), hull windows along its sides (``ports``)."""
     def build(lod):
         k = Kit(seed)
-        hull(k, L, B, D, fb, hull_tint, lod, sheer=L * 0.025)
+        hull(k, L, B, D, fb, hull_tint, lod, sheer=L * (0.035 if sport else 0.025))
         y = fb + 0.1
         if decks and lod < 2:                                           # a swim platform at the stern
-            k.box("prop", (-B / 2 * 0.85, 0.25, -L / 2 - 1.6), (B / 2 * 0.85, 0.55, -L / 2 + 0.05), R["plain"], (0.72, 0.6, 0.45))
-        for i in range(decks):
-            z0 = -L * (0.36 - 0.05 * i)
-            z1 = L * (0.22 - 0.07 * i)
-            w = B / 2 * (0.86 - 0.1 * i)
-            _cabin(k, z0, z1, w, y + i * 2.7, 2.7, L * (0.1 + 0.03 * i), lod, aft=L * 0.06)
-        if decks and lod < 2:                                           # a radar arch on the top deck
+            k.box("prop", (-B / 2 * 0.85, 0.25, -L / 2 - 1.6), (B / 2 * 0.85, 0.55, -L / 2 + 0.05), R["plain"], (0.84, 0.76, 0.64))
+        if ports and lod < 2:                                           # a dark band of hull windows each side, midships
+            for sd in (-1, 1):
+                x = sd * (B / 2 * 1.01 + 0.04)
+                z0, z1 = -L * 0.4, -L * 0.04
+                q = [(x, fb * 0.5, z0), (x, fb * 0.5, z1), (x, fb * 0.72, z1), (x, fb * 0.72, z0)]
+                if sd > 0:
+                    q = [q[1], q[0], q[3], q[2]]
+                face(k, "glass", [np.array(v) for v in q], (sd, 0, 0), R["plain"])
+        if sport:                                                       # one long low deckhouse, a steep rake, an open hardtop
+            if decks:
+                _cabin(k, -L * 0.3, L * 0.26, B / 2 * 0.84, y, 2.1, L * 0.2, lod, aft=L * 0.04)
+            if decks > 1 and lod < 2:
+                yt, w, zc = y + 2.1, B / 2 * 0.6, -L * 0.1
+                for sd in (-1, 1):
+                    k.box("prop", (sd * w - 0.12, yt, zc - 0.2), (sd * w + 0.12, yt + 2.0, zc + 0.2), R["plain"], WHITE)
+                k.box("prop", (-w - 0.3, yt + 2.0, zc - 3.2), (w + 0.3, yt + 2.2, zc + 1.4), R["plain"], WHITE)
+                k.quad("glass", (w, yt, zc + 1.6), (-w, yt, zc + 1.6), (-w, yt + 1.0, zc + 1.2), (w, yt + 1.0, zc + 1.2), R["plain"], both=True)
+        else:
+            for i in range(decks):
+                z0 = -L * (0.36 - 0.06 * i)
+                z1 = L * (0.22 - 0.09 * i)
+                w = B / 2 * (0.86 - 0.12 * i)
+                _cabin(k, z0, z1, w, y + i * 2.7, 2.7, L * (0.1 + 0.04 * i), lod, aft=L * (0.06 + 0.03 * i))
+        if decks and not sport and lod < 2:                             # a radar arch and a mast on the top deck
             yt = y + decks * 2.7
-            w = B / 2 * (0.86 - 0.1 * (decks - 1)) * 0.7
+            w = B / 2 * (0.86 - 0.12 * (decks - 1)) * 0.7
             zc = -L * 0.05
-            for s in (-1, 1):
-                k.box("prop", (s * w - 0.15, yt, zc - 0.8), (s * w + 0.15, yt + 2.0, zc + 0.3), R["plain"], WHITE)
+            for sd in (-1, 1):
+                k.box("prop", (sd * w - 0.15, yt, zc - 0.8), (sd * w + 0.15, yt + 2.0, zc + 0.3), R["plain"], WHITE)
             k.box("prop", (-w - 0.15, yt + 2.0, zc - 0.9), (w + 0.15, yt + 2.3, zc + 0.4), R["plain"], WHITE)
-            k.rod("prop", (0, yt + 2.3, zc), (0, yt + 3.2, zc), 0.08, 4, R["metal"], (0.3, 0.3, 0.3))
-            if lod == 0:                                                # a rail round the foredeck
-                k.tube("prop", [(B / 2 * 0.92, fb + 1.0 + 0.3, L * 0.1), (B / 4, fb + 1.0 + 0.5, L * 0.42), (0, fb + 1.0 + 0.6, L * 0.48),
-                                (-B / 4, fb + 1.0 + 0.5, L * 0.42), (-B / 2 * 0.92, fb + 1.0 + 0.3, L * 0.1)], 0.04, 3, R["metal"], (0.85, 0.85, 0.86), caps=False)
+            k.rod("prop", (0, yt + 2.3, zc), (0, yt + 4.5, zc - 0.3), 0.1, 4, R["metal"], (0.9, 0.9, 0.9))
+        if decks and lod == 0:                                          # a rail round the foredeck
+            k.tube("prop", [(B / 2 * 0.92, fb + 1.0 + 0.3, L * 0.1), (B / 4, fb + 1.0 + 0.5, L * 0.42), (0, fb + 1.0 + 0.6, L * 0.48),
+                            (-B / 4, fb + 1.0 + 0.5, L * 0.42), (-B / 2 * 0.92, fb + 1.0 + 0.3, L * 0.1)], 0.04, 3, R["metal"], (0.85, 0.85, 0.86), caps=False)
         if not decks:                                                   # an open boat: a console, a screen, an outboard
             k.box("prop", (-0.5, fb, -0.6), (0.5, fb + 1.0, 0.4), R["plain"], WHITE, skip="y")
             k.quad("glass", (0.5, fb + 1.0, 0.45), (-0.5, fb + 1.0, 0.45), (-0.5, fb + 1.5, 0.2), (0.5, fb + 1.5, 0.2), R["plain"], both=True)
@@ -788,8 +808,8 @@ MARKS = {
     "three_towers": (three_towers, 3, None, SHADE),
     "tunnel": (tunnel, 3, 10.0, MODULE),
     "tunnel_end": (tunnel_end, 3, None, SHADE),
-    "yacht_a": (yacht(45.0, 8.6, 3.0, 3.2, 3, (0.14, 0.18, 0.28), 307), 3, None, SHADE),
-    "yacht_b": (yacht(25.0, 6.0, 2.0, 2.2, 2, (0.95, 0.95, 0.95), 308), 3, None, SHADE),
+    "yacht_a": (yacht(45.0, 8.6, 3.0, 3.2, 3, (0.97, 0.97, 0.96), 307, ports=True), 3, None, SHADE),
+    "yacht_b": (yacht(25.0, 6.0, 2.0, 2.2, 2, (0.97, 0.97, 0.97), 308, sport=True), 3, None, SHADE),
     "boat": (yacht(9.0, 3.0, 0.8, 1.0, 0, (0.96, 0.96, 0.96), 309), 3, None, SHADE),
     "jetty": (jetty, 3, 20.0, MODULE),
     "casino": (casino, 3, None, SHADE),
