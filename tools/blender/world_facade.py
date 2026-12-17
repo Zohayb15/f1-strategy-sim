@@ -24,6 +24,9 @@ FACADES = {
     "glass": dict(px=(512, 512), tile=(6.0, 7.6), cells=(4, 2), rows=[(1.42, 2.75, 0.85), (1.42, 2.75, 0.85)]),
     # warehouses: ribbed sheet steel, a strip of windows high up
     "shed": dict(px=(512, 512), tile=(8.0, 8.0), cells=(2, 1), rows=[(2.8, 0.9, 5.9)]),
+    # the Strip's resort slabs: pale walls, a hotel room's window to each cell, lit at night by coloured floodlight
+    "wash": dict(px=(512, 512), tile=(8.0, 6.4), cells=(4, 2), rows=[(1.6, 1.75, 0.8), (1.6, 1.75, 0.8)],
+                 material="wash", extra={"wash": True}),
 }
 
 
@@ -283,6 +286,24 @@ def paint_shed(seed=11):
             c.rect(x0 + (x1 - x0) * q / 4 - 0.03, y0, x0 + (x1 - x0) * q / 4 + 0.03, y1, (0.5, 0.51, 0.52), alpha=0.0)
     c.rect(0, c.H - 0.12, c.W, c.H, (0.55, 0.55, 0.55), alpha=0.0)       # the base rail
     return np.dstack([np.clip(s.rgb, 0, 1), s.a])
+
+
+def paint_wash(seed=13):
+    """A resort's slab: smooth pale render, a shallow band at each floor, bronze glass, curtains drawn."""
+    c = _Cells("wash", (0.92, 0.915, 0.9))
+    rng = RNG(seed)
+    _wall(c, rng, 0.012, 0.03)
+    for j in range(c.cy):
+        y = (j + 1) * c.ch
+        c.rect(0, y - 0.55, c.W, y - 0.25, (0.84, 0.835, 0.82), alpha=0.0)              # the band at the floor
+        c.rect(0, y - 0.25, c.W, y - 0.2, (0.66, 0.66, 0.65), alpha=0.0, opacity=0.5)
+        for i in range(c.cx):
+            x0, y0, x1, y1 = c.window(i, j)
+            c.rect(x0 - 0.06, y0 - 0.06, x1 + 0.06, y1 + 0.04, (0.62, 0.62, 0.62), alpha=0.0, opacity=0.6, soft=2)
+            _glass(c, rng, x0, y0, x1, y1, (0.2, 0.15, 0.1), 0.25, curtains=0.32 if rng.random() < 0.7 else 0.0,
+                   blind=rng.choice([0.0, 0.0, 0.3, 0.9]))
+            _frame(c, x0, y0, x1, y1, 0.045, (0.7, 0.66, 0.6))
+    return np.dstack([np.clip(c.s.rgb, 0, 1), c.s.a])
 
 
 def paint(name):
