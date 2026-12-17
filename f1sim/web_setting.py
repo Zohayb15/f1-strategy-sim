@@ -16,13 +16,14 @@ and drawn by ``f1sim.web_gl``. A circuit that is not in the table is open countr
 - sea: true where the sea lies along one side (past the long side away from the pits)
 - skyline: how many towers stand far off, together, as a town's centre
 - resorts: true for the Strip's resort hotels along the longest straight
+- stone: the old town's stone, "honey" (limestone) or "" (pale pastels)
 - glow: the light of windows and the far skyline after dark: "white" (cool office light), "colour" (neon and
   LED), "warm" (sodium and lamplight), or "" (the plain default)
 """
 
 from __future__ import annotations
 
-COUNTRY = {"around": "country", "light": "day", "walls": 0, "tall": 0, "style": "modern", "palms": 0, "raintrees": 0, "open": 0, "sea": False, "skyline": 0, "resorts": False, "glow": ""}
+COUNTRY = {"around": "country", "light": "day", "walls": 0, "tall": 0, "style": "modern", "palms": 0, "raintrees": 0, "open": 0, "sea": False, "skyline": 0, "resorts": False, "stone": "", "glow": ""}
 
 # by OpenF1's circuit_short_name, which stays the same when the location's name changes
 SETTINGS = {
@@ -33,7 +34,7 @@ SETTINGS = {
     "Jeddah": {"around": "city", "light": "night", "walls": 1, "tall": 0.1, "style": "low", "palms": 1, "open": 18,
                "sea": True, "skyline": 8, "glow": "warm"},
     "Monte Carlo": {"around": "city", "light": "day", "walls": 1, "tall": 0.45, "style": "old", "palms": 0.5},
-    "Baku": {"around": "city", "light": "day", "walls": 1, "tall": 0.35, "style": "old", "palms": 0.1, "open": 3},
+    "Baku": {"around": "city", "light": "day", "walls": 1, "tall": 0.35, "style": "old", "palms": 0.1, "open": 3, "stone": "honey"},
     "Singapore": {"around": "city", "light": "night", "walls": 1, "tall": 1, "style": "glass", "palms": 0.7, "raintrees": 0.85,
                   "open": 8, "glow": "white"},
     # the Strip's resorts stand back behind their forecourts and car parks

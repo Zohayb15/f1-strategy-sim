@@ -805,11 +805,13 @@ WORLD_JS = r"""
       old: [[0.97, 0.91, 0.8], [0.94, 0.81, 0.64], [0.96, 0.86, 0.8], [0.99, 0.96, 0.9], [0.9, 0.73, 0.6], [0.98, 0.89, 0.7], [0.93, 0.9, 0.84]],
       flat: [[0.96, 0.96, 0.94], [0.86, 0.86, 0.84], [0.93, 0.89, 0.81], [0.77, 0.78, 0.8], [0.99, 0.97, 0.94], [0.88, 0.84, 0.78]],
       glass: [[0.82, 0.88, 0.93], [0.72, 0.78, 0.84], [0.9, 0.91, 0.93], [0.64, 0.7, 0.75], [0.86, 0.86, 0.82]],
-      low: [[0.94, 0.88, 0.76], [0.97, 0.95, 0.9], [0.86, 0.81, 0.71], [0.9, 0.9, 0.88]]
+      low: [[0.94, 0.88, 0.76], [0.97, 0.95, 0.9], [0.86, 0.81, 0.71], [0.9, 0.9, 0.88]],
+      // honey limestone (Baku's old town and boulevard), for "old" and "low" where the setting's stone is honey
+      honey: [[0.93, 0.79, 0.56], [0.88, 0.73, 0.5], [0.96, 0.85, 0.64], [0.84, 0.69, 0.48], [0.91, 0.78, 0.6], [0.97, 0.89, 0.72]]
     };
     var lastTint = -1;
     function tint(kind) {
-      var list = TINTS[kind.replace(/_.*/, "")], k = Math.floor(rnd() * list.length);
+      var group = kind.replace(/_.*/, ""), list = TINTS[setting.stone === "honey" && (group === "old" || group === "low") ? "honey" : group], k = Math.floor(rnd() * list.length);
       if (k === lastTint) k = (k + 1) % list.length;
       lastTint = k; var t = list[k], m = 0.95 + 0.08 * rnd();
       return [t[0] * m, t[1] * m, t[2] * m];
@@ -820,7 +822,7 @@ WORLD_JS = r"""
       // (towers mostly stand a street or two back, so that the road is not a canyon)
       if (style === "glass") kinds = u < (far ? 0.12 * tall : row ? 0.25 + 0.35 * tall : 0.05 + 0.15 * tall) ? ["glass_a", "glass_c"] : far && u < 0.75 ? ["flat_c", "low_a", "flat_a"] : ["flat_a", "flat_c"];     // (the cool towers)
       else if (style === "low") kinds = u < 0.8 ? ["low_a", "low_b"] : u < 0.97 ? ["flat_c", "low_b"] : ["flat_a", "flat_c"];
-      else if (style === "old") kinds = u < (far ? 0.35 : row ? 0.62 : 0.86) ? ["old_a", "old_b", "old_c"] : u < 1 - 0.5 * tall * (row ? 1 : 0.3) ? ["flat_a", "flat_c", "old_c", "low_b"] : ["flat_b", "flat_a"];
+      else if (style === "old") kinds = u < (far ? 0.35 : row ? 0.62 : 0.86) ? (setting.stone === "honey" ? ["old_b", "old_a", "old_b", "old_c"] : ["old_a", "old_b", "old_c"]) : u < 1 - 0.5 * tall * (row ? 1 : 0.3) ? ["flat_a", "flat_c", "old_c", "low_b"] : ["flat_b", "flat_a"];
       else kinds = u < (far ? 0.6 : 0.08) ? ["flat_c", "low_a", "low_b", "old_c"] : u < 1 - 0.6 * tall ? ["flat_a", "flat_c", "flat_b"] : ["flat_b", "glass_b"];
       var k = kinds[Math.floor(rnd() * kinds.length)];
       return k === last ? kinds[(kinds.indexOf(k) + 1) % kinds.length] : k;
@@ -861,19 +863,23 @@ WORLD_JS = r"""
       var PALMS = ["palm_a", "palm_b", "palm_c"];
       for (var k = 0; k < 2; k++) {
         var sg = k ? 1 : -1, s0 = 10 * rnd();
-        for (var s = s0, c = 0; s < line.length - 8; s += 14 + 4 * rnd(), c++) {
-          var r = index(s), p = ground.at(r, sg * (ground.edge[k][r] + back), 0), q = ground.near(p[0], p[2]);
+        for (var s = s0, c = 0, steep = false; s < line.length - 8; s += steep ? 7 + 3 * rnd() : 14 + 4 * rnd(), c++) {
+          var r = index(s), p = ground.at(r, sg * (ground.edge[k][r] + back), 0), q = ground.near(p[0], p[2]), rise = 0;
+          // where the land rises hard behind the wall (a blank face of concrete), a close row of tall palms
+          // and lamps before it (trunks and posts are thin: only the cameras' own lines of sight keep them away)
+          for (var o = 6; o <= 26 && lamps && palms; o += 5) { var up = ground.at(r, sg * (ground.edge[k][r] + o), 0); rise = Math.max(rise, ground.height(up[0], up[2]) - ground.height(p[0], p[2])); }
+          steep = rise > 5;
           var lamp = lamps && c % 2 === 0, mesh = lamp ? "streetlamp" : PALMS[Math.floor(rnd() * 3)];
-          if (!lamp && rnd() > palms) continue;
+          if (!lamp && !steep && rnd() > palms) continue;
           if (masts && lamp) continue;                    // at night the masts light the road
           // a rain tree stands further back, its wide crown clear of the wall and of the cameras' view
           var rain = !lamp && rnd() < (setting.raintrees || 0), size = 0.6 + 0.2 * rnd();      // (crown 16 m across at full size)
           if (rain) { p = ground.at(r, sg * (ground.edge[k][r] + 7.2), 0); q = ground.near(p[0], p[2]); }
           var f = rain ? foot(p[0], p[2], heading(r) + (k ? 0 : Math.PI), 16 * size, 8 * size, 8 * size) : foot(p[0], p[2], heading(r) + (k ? 0 : Math.PI), 1.2, 1.2, 0);
-          if (q.d < ground.edge[q.side > 0 ? 1 : 0][q.i] + (rain ? 7.2 : back) - 0.6 || seen(p[0], p[2]) || (rain && inSight(p[0], p[2], 11.4 * size)) || ground.lane(p[0], p[2]).d < (rain ? 14 : 8) || (plan && plan.covers(p[0], p[2], rain ? 8 : 2)) || !roomFor(f, 0.5)) continue;
+          if (q.d < ground.edge[q.side > 0 ? 1 : 0][q.i] + (rain ? 7.2 : back) - 0.6 || (steep ? inSight(p[0], p[2], 1.5) : seen(p[0], p[2])) || (rain && inSight(p[0], p[2], 11.4 * size)) || ground.lane(p[0], p[2]).d < (rain ? 14 : 8) || (plan && plan.covers(p[0], p[2], rain ? 8 : 2)) || !roomFor(f, 0.5)) continue;
           keep(f);
           if (rain) { put("raintree", p[0], p[2], rnd() * 6.28, {scale: size, tint: [0.9 + 0.12 * rnd(), 0.95 + 0.08 * rnd(), 0.88]}); continue; }
-          put(mesh, p[0], p[2], lamp ? f.h : rnd() * 6.28, lamp ? null : {scale: 0.8 + 0.4 * rnd(), tint: [0.92 + 0.12 * rnd(), 0.95 + 0.08 * rnd(), 0.9]});
+          put(mesh, p[0], p[2], lamp ? f.h : rnd() * 6.28, lamp ? null : {scale: steep ? 1.05 + 0.3 * rnd() : 0.8 + 0.4 * rnd(), tint: [0.92 + 0.12 * rnd(), 0.95 + 0.08 * rnd(), 0.9]});
         }
       }
     }
