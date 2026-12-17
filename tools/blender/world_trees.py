@@ -333,5 +333,44 @@ def bush(lod):
     return k
 
 
+def raintree(lod):
+    """Singapore's rain tree: a short trunk that splits low into long limbs reaching out and up,
+    under a broad, flat umbrella of fine leaves about 16 m wide and 12 m high."""
+    k = Kit(77)
+    rng = k.rng
+    wood, tint = (0.42, 0.38, 0.33), np.array([0.8, 0.95, 0.7])
+    if lod == 2:                                         # far away: a soft dark lens on a trunk
+        ring = [np.array([8.0 * math.cos(a), 9.6, 8.0 * math.sin(a)]) for a in np.arange(8) * math.pi / 4]
+        P = np.array(ring + [(0, 12.0, 0), (0, 7.2, 0)])
+        N = np.array([unit(p - [0, 9.6, 0]) * [1, 0, 1] + [0, 0.6, 0] for p in ring] + [(0, 1, 0), (0, -1, 0)])
+        I = [(8, (i + 1) % 8, i) for i in range(8)] + [(9, i, (i + 1) % 8) for i in range(8)]
+        k.add("prop", P, unit(N), R["plain"].uv(np.full((10, 2), 0.5)), I, np.array([0.16, 0.24, 0.1]))
+        k.box("prop", (-0.35, -0.4, -0.35), (0.35, 7.6, 0.35), R["bark"], wood, skip="yY")
+        return k
+    thick, fork = 0.5, np.array([0.15, 2.6, 0.1])
+    _limb(k, (0, -0.4, 0), fork, thick, thick * 0.8, "bark", wood, (8, 5)[lod], steps=2)
+    heart = np.array([0, 9.6, 0])
+    limbs, cards, size = (7, 9, 2.05) if lod == 0 else (5, 5, 3.0)
+    turn = rng.random() * 6.28
+    for i in range(limbs):
+        a = turn + i * 2 * math.pi / limbs + rng.normal(0, 0.2)
+        d = np.array([math.cos(a), 0, math.sin(a)])
+        reach = rng.uniform(3.8, 5.2)
+        mid = fork + d * reach * 0.55 + [0, 3.0, 0]
+        end = fork + d * reach + [0, 5.4 + rng.uniform(-0.4, 0.5), 0]
+        _limb(k, fork, mid, thick * 0.55, thick * 0.3, "bark", wood, 6 if lod == 0 else 4, sag=0.3, steps=2)
+        _limb(k, mid, end, thick * 0.3, thick * 0.1, "bark", wood, 5 if lod == 0 else 3, sag=0.2, steps=2 if lod == 0 else 1)
+        lobes = ((end + [0, 0.9, 0], 2.6, 0.42), (mid + d * 0.6 + [0, 2.6, 0], 2.2, 0.48), (end + d * 1.6 + [0, 0.1, 0], 2.0, 0.36))
+        for c, (q, b, dark) in enumerate(lobes):
+            if lod and c == 2:
+                continue
+            _clump(k, q, (b, b * 0.42, b), cards, size, "leaf_2", tint * rng.uniform(0.92, 1.06), heart, dark=dark)
+    for i in range(3 if lod == 0 else 2):                # the crown's flat top
+        q = np.array([rng.normal(0, 1.6), 11.0, rng.normal(0, 1.6)])
+        _clump(k, q, (2.8, 0.9, 2.8), cards, size, "leaf_2", tint * 1.04, heart, dark=0.55)
+    return k
+
+
 TREES = {"tree_" + k: (tree(k), 3, None, None) for k in KINDS}
 TREES["bush"] = (bush, 2, None, None)
+TREES["raintree"] = (raintree, 3, None, None)

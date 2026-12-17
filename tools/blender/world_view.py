@@ -796,6 +796,18 @@ def scene_stripclose(m, cars):
     look((13, 1.6, -40), (0, 9, 0), 1.0)
 
 
+def scene_raintrees(m, cars):
+    """Rain trees over a Singapore street, from a car's camera; the far levels behind."""
+    city_ground()
+    street_row(m, ["flat_b", "glass_a", "flat_a", "glass_b"], -40, x=-8)
+    for i, z in enumerate(range(-30, 90, 18)):
+        m.place("raintree", (-1.5, 0, z), 47 * i)
+    for lod, z in ((1, 40), (2, 60)):
+        m.place("raintree", (22, 0, z), 0, lod=lod)
+    m.place("raintree", (22, 0, 20), 0)
+    look((12, 1.7, -30), (0, 7, 10), 1.0)
+
+
 def scene_lods(m, cars):
     """Each building in its three levels, side by side."""
     city_ground()
@@ -810,7 +822,7 @@ def scene_lods(m, cars):
 
 SCENES = {"street": scene_street, "shops": scene_shops, "streetup": scene_streetup, "skyline": scene_skyline, "towers": scene_towers, "desert": scene_desert,
           "palms": scene_palms, "palmclose": scene_palmclose, "lods": scene_lods, "strip": scene_strip,
-          "stripclose": scene_stripclose,
+          "stripclose": scene_stripclose, "raintrees": scene_raintrees,
           "crew": scene_crew, "crewback": scene_crewback, "crewfar": scene_crewfar, "pitlane": scene_pitlane, "pitstop": scene_pitstop, "pithigh": scene_pithigh, "garagefront": scene_garage,
           "pitprops": scene_pitprops, "straight": scene_straight, "corner": scene_corner, "trees": scene_trees, "treeclose": scene_treeclose,
           "dressing": scene_dressing, "stand": scene_stand}
