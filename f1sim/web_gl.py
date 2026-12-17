@@ -605,8 +605,8 @@ _GL_JS = r"""
   // blur, plainer and fewer shadows), unless paint.steady is true (or window.TK_STEADY), as for a capture
   // taken frame by frame: that always gets full quality. paint.level says which step the last picture had.
   // It gives the view's matrix.
-  // teams: the livery's teams, for the garages.
-  async function tkGL(canvas, line, lanes, bend, kmh, teams, plan) {
+  // teams: the livery's teams, for the garages. setting: where the circuit lies (f1sim.web_setting), or nothing.
+  async function tkGL(canvas, line, lanes, bend, kmh, teams, plan, setting) {
     if (!window.DecompressionStream || !window.createImageBitmap) return null;
     var gl = canvas.getContext("webgl2", {antialias: false, alpha: false, depth: false, stencil: false, powerPreference: "high-performance"});
     if (!gl || !gl.getExtension("EXT_color_buffer_float")) return null;
@@ -784,7 +784,7 @@ _GL_JS = r"""
     await tkPause();
 
     // ---- the world
-    var land = tkGround(line, lanes, bend, kmh, plan), groundVao = gl.createVertexArray();
+    var land = tkGround(line, lanes, bend, kmh, plan, setting), groundVao = gl.createVertexArray();
     gl.bindVertexArray(groundVao);
     gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, land.verts, gl.STATIC_DRAW);
     [[0, 3, 0], [1, 3, 12], [2, 4, 24], [3, 3, 40], [4, 3, 52]].forEach(function (a) { gl.enableVertexAttribArray(a[0]); gl.vertexAttribPointer(a[0], a[1], gl.FLOAT, false, TK_CORNER * 4, a[2]); });
@@ -795,7 +795,7 @@ _GL_JS = r"""
     var scenery = [];
     (function () {
       var by = {};
-      tkDress(line, lanes, bend, land, teams || [], plan || null).forEach(function (o) { if (things[o.mesh]) (by[o.mesh] = by[o.mesh] || []).push(o); });
+      tkDress(line, lanes, bend, land, teams || [], plan || null, setting).forEach(function (o) { if (things[o.mesh]) (by[o.mesh] = by[o.mesh] || []).push(o); });
       for (var name in by) {
         var t = things[name], set = {t: t, f: new Float32Array(by[name].length * 16), cells: [], cars: []}, u = new Uint32Array(set.f.buffer), cells = {}, at = 0;
         by[name].forEach(function (o) { var k = Math.floor(o.x / 90) + "," + Math.floor(o.z / 90); (cells[k] = cells[k] || []).push(o); });

@@ -83,7 +83,7 @@ WORLD_JS = r"""
     return out;
   }
   var TK_CORNER = 16;
-  function tkGround(line, lanes, bend, kmh, plan) {
+  function tkGround(line, lanes, bend, kmh, plan, setting) {
     var n = line.n, i, j, k, s, G = {line: line, lanes: lanes, bend: bend};
     var lx = [], lz = [], ly = [], lh = [], ls = [], before = 0, ends = [];
     lanes.forEach(function (l) {
@@ -480,7 +480,8 @@ WORLD_JS = r"""
   // Each kind of thing is one small function; add another and call it at the end.
   // ground: tkGround's answer (near, lane, height, edge, ...). plan: tkPitPlan's, or null.
   // teams: [{name, key, look, numbers, car}] from tkLivery, in the race's order; may be empty.
-  function tkDress(line, lanes, bend, ground, teams, plan) {
+  // setting: where the circuit lies (f1sim.web_setting), or nothing for open country by day.
+  function tkDress(line, lanes, bend, ground, teams, plan, setting) {
     var out = [], rnd = tkRandom(20247), n = line.n;
     function put(mesh, x, z, heading, more) {
       var o = {mesh: mesh, x: x, y: ground.height(x, z), z: z, heading: heading, slope: 0, scale: 1, tint: null};

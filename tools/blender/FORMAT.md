@@ -129,3 +129,24 @@ Materials of the world, beyond the table above:
 - Lamps the page can switch: `start_1` .. `start_5` (gantry, left to right for the driver),
   `signal_red`, `signal_green` (over the box), `exit_red`, `exit_green` (lane exit), `flag`
   (marshal's light panel).
+
+## The city and the desert
+`f1sim/web_setting.py` says which circuits get these. Lengths along z, front (street side) to +x, x = 0 the front wall,
+the rest behind it, 2 m into the ground. Every mesh has a last level cheap enough for hundreds in view (a building: under 60 triangles).
+
+| Mesh | What |
+|---|---|
+| `old_a`, `old_b`, `old_c` | pale stone or rendered town houses, 5 to 8 floors, shutters, balconies, shops at the street; 16 to 24 m long |
+| `flat_a`, `flat_b`, `flat_c` | modern blocks of flats and offices, 4 to 14 floors; 20 to 30 m long |
+| `glass_a`, `glass_b`, `glass_c` | towers of glass, 80 to 180 m high, on a podium; 30 to 40 m long |
+| `low_a`, `low_b` | one- and two-floor buildings: warehouse or villa, 16 to 24 m long |
+| `palm_a`, `palm_b`, `palm_c` | date palm, tall palm, young palm |
+| `floodmast` | a tall mast with a bank of lamps that lean over the road, origin at its foot, road at +x |
+| `streetlamp` | a street light, its arm over +x |
+| `rock`, `scrub` | a low desert boulder, a dry bush |
+
+A building's walls are material kind `facade`: `albedo` is a tiling picture of `cells: [across, up]` windows, `repeat`
+goes with uv in metres, and its alpha says how much of a place is a window's glass (255) or wall (0). The page
+decides by window (the whole part of uv * repeat * cells, and the building) which are lit at night. The walls take the
+building's `tint`. Shop fronts and signs that shine at night are material `neon` (kind `light`): off by day.
+`world_sand` with `world_sand_n` is the desert's ground picture.

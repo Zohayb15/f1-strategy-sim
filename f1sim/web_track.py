@@ -868,7 +868,7 @@ _TRACK_JS = r"""
     box.setAttribute("data-ready", "0");       // "1" once the 3D picture is there, "map" where there is none
     for (var k = 0; k < line.n; k++) kmh.push(line.v[k] / TK.seconds * 3.6);
     if (!window.DecompressionStream || !tkFile("car.tkm") && document.readyState !== "loading") ready(null);
-    else tkGL(glCanvas, line, list, bend, kmh, livery.teams, plan).then(ready, function (e) { if (window.console) window.console.warn(String(e)); ready(null); });
+    else tkGL(glCanvas, line, list, bend, kmh, livery.teams, plan, D.setting).then(ready, function (e) { if (window.console) window.console.warn(String(e)); ready(null); });
     glCanvas.addEventListener("webglcontextlost", function () { paint = null; ask(); });
     var cams = tkCams(line, bend);
     var TYRES = {SOFT: [0.9, 0.16, 0.18], MEDIUM: [0.97, 0.8, 0.12], HARD: [0.95, 0.95, 0.95], INTERMEDIATE: [0.2, 0.68, 0.33], WET: [0.16, 0.42, 0.85]};

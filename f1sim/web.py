@@ -43,6 +43,7 @@ from f1sim.sim import (Simulator, Strategy, _ascii, _by_position, _compare, _neu
 from f1sim.track import build_track
 from f1sim.tyres import DRY_COMPOUNDS, MIN_DRIVER_LAPS, TyreModel, fit_tyre_model, neutral_laps
 from f1sim.web_livery import LOGO_FOLDER, livery_data
+from f1sim.web_setting import setting_for
 from f1sim.web_track import TRACK_CSS, TRACK_JS, track_section
 from f1sim.web_traffic import TRAFFIC_JS, build_traffic_data, traffic_section
 from f1sim.weather import (MEASURED_WEAR_PCT, MEASURED_WEAR_RACES, MEASURED_WEAR_STDERR,
@@ -221,6 +222,7 @@ def build_page_data(race: Race, model: TyreModel, sim: Simulator | None = None,
         # the traffic view (f1sim.web_traffic): None, with the reason, if it cannot be built
         "traffic": traffic, "trafficNote": traffic_note,
         "track": track, "trackNote": track_note,
+        "setting": setting_for(str(race.session.get("circuit_short_name") or "")),
         # the cars' numbers, teams and logos in the track view (f1sim.web_livery)
         "livery": livery_data(race, logos if track else None),
     }
