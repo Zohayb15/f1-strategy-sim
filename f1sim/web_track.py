@@ -1241,6 +1241,7 @@ _TRACK_JS = r"""
       drove.sort(function (g, h) { return h.cross.length - g.cross.length || g.cross[g.cross.length - 1] - h.cross[h.cross.length - 1]; }).forEach(function (g) {
         var o = el("option", null, g.code); o.value = "car" + g.n; group.appendChild(o);
       });
+      group.hidden = !drove.length;      // (a race with no traffic data: no empty "Another car" heading)
       menu.value = was;
       if (menu.value !== was || !menu.value) menu.value = "mine";
     }
