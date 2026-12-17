@@ -889,7 +889,8 @@ _GL_JS = r"""
           if (look.lamp) own.lamp = Object.assign({}, look.lamp, {shift: true});
           if (look.screen) own.screen = Object.assign({}, look.screen, {albedo: dash.t});
         }
-        if (f === 1 && TK_LIT.indexOf(name) >= 0) {     // their lamps shine after dark only
+        // their lamps shine after dark only (open country by day keeps its poles' lamps as they always were)
+        if (f === 1 && TK_LIT.indexOf(name) >= 0 && (hour.light || hour.around)) {
           own = {}; for (q in look) own[q] = look[q].kind === KINDS.light ? Object.assign({}, look[q], {hour: hour.lamps}) : look[q];
         }
         things[name] = {car: f === 0, name: name, anchors: mesh.anchors || {}, lods: mesh.lods.map(function (l) { return level(l, m0.data, own, f === 0); }),
