@@ -492,9 +492,9 @@ WORLD_JS = r"""
   // the models in world.tkm measure (tests/test_web_world.py checks): [length along z, depth behind the front
   // wall, height, reach in front of it (cornices, balconies, awnings)].
   var TK_BUILDINGS = {
-    old_a: [19.2, 12.6, 24.9, 1.7], old_b: [26.6, 13.3, 32.3, 1.7], old_c: [25, 12.5, 23.8, 1.7],
+    old_a: [19.2, 12.6, 24.9, 1.7], old_b: [26.6, 13.3, 32.3, 0.9], old_c: [25, 12.5, 23.8, 1.7],
     flat_a: [22.2, 14.7, 35, 1.4], flat_b: [27.6, 18.3, 57.1, 0.3], flat_c: [22.2, 14.7, 26, 0.6],
-    glass_a: [36.6, 30.3, 164, 0.3], glass_b: [39.6, 31.8, 115, 0.3], glass_c: [35.8, 32.3, 206.4, 0.3],
+    glass_a: [36.6, 30.3, 164, 1.72], glass_b: [39.6, 31.8, 115, 1.72], glass_c: [35.8, 32.3, 206.4, 1.72],
     low_a: [24.7, 16.3, 9.3, 1.8], low_b: [21.9, 17.7, 12.5, 0.1]
   };
   // what else a building keeps clear of: [length along z, depth behind the front, reach in front of it]
