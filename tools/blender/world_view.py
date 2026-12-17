@@ -777,6 +777,37 @@ def scene_palmclose(m, cars):
     look((11, 1.5, -12), (0, 5.0, 6), 1.0)
 
 
+def scene_strip(m, cars):
+    """The Strip's resorts from across the road, a forecourt of palms before them."""
+    city_ground()
+    street_row(m, ["resort_a", "resort_b", "resort_c"], -110, tints=[(0.95, 0.9, 0.8), (0.97, 0.86, 0.62), (0.92, 0.93, 0.95)], x=-12)
+    for z in range(-108, 120, 14):
+        m.place("palm_b", (-4, 0, z), 37 * z)
+        m.place("streetlamp", (3.2, 0, z + 7), 0)
+    look((70, 6, -150), (-20, 55, 10), 0.85)
+
+
+def scene_stripclose(m, cars):
+    """A resort's front from a car's camera."""
+    city_ground()
+    street_row(m, ["resort_c", "resort_a", "resort_b"], -100, tints=[(0.92, 0.93, 0.95), (0.95, 0.9, 0.8), (0.97, 0.86, 0.62)], x=-2)
+    for z in range(-98, 120, 14):
+        m.place("palm_b", (1.5, 0, z), 37 * z)
+    look((13, 1.6, -40), (0, 9, 0), 1.0)
+
+
+def scene_raintrees(m, cars):
+    """Rain trees over a Singapore street, from a car's camera; the far levels behind."""
+    city_ground()
+    street_row(m, ["flat_b", "glass_a", "flat_a", "glass_b"], -40, x=-8)
+    for i, z in enumerate(range(-30, 90, 18)):
+        m.place("raintree", (-1.5, 0, z), 47 * i)
+    for lod, z in ((1, 40), (2, 60)):
+        m.place("raintree", (22, 0, z), 0, lod=lod)
+    m.place("raintree", (22, 0, 20), 0)
+    look((12, 1.7, -30), (0, 7, 10), 1.0)
+
+
 def scene_lods(m, cars):
     """Each building in its three levels, side by side."""
     city_ground()
@@ -790,7 +821,8 @@ def scene_lods(m, cars):
 
 
 SCENES = {"street": scene_street, "shops": scene_shops, "streetup": scene_streetup, "skyline": scene_skyline, "towers": scene_towers, "desert": scene_desert,
-          "palms": scene_palms, "palmclose": scene_palmclose, "lods": scene_lods,
+          "palms": scene_palms, "palmclose": scene_palmclose, "lods": scene_lods, "strip": scene_strip,
+          "stripclose": scene_stripclose, "raintrees": scene_raintrees,
           "crew": scene_crew, "crewback": scene_crewback, "crewfar": scene_crewfar, "pitlane": scene_pitlane, "pitstop": scene_pitstop, "pithigh": scene_pithigh, "garagefront": scene_garage,
           "pitprops": scene_pitprops, "straight": scene_straight, "corner": scene_corner, "trees": scene_trees, "treeclose": scene_treeclose,
           "dressing": scene_dressing, "stand": scene_stand}

@@ -154,8 +154,36 @@ STRING = [(0, -0.12), (0.12, -0.06), (0.12, 0.08), (0, 0.12)]
 
 # ---- the street
 
-def shops(k, z0, z1, g, lod, rng, base=(0.62, 0.6, 0.56), stone=True, awnings=0.0, inset=0.0, x=0.0):
-    """Shop fronts along the ground floor, from z0 to z1: piers, glass, a lit inside, signs."""
+def arch(k, x, a, b, g, lod, mat, reg, base, glow=(1.0, 0.8, 0.52)):
+    """A round arch over a bay from z = b to a, its crown under the ground floor's top: the stone
+    round it, and a lit fanlight (``neon``) in it over the shop's glass (which ends 3.45 m up)."""
+    r, zc = (a - b) / 2, (a + b) / 2
+    s = g - 0.3 - r
+    t = np.linspace(0, math.pi, 9 if lod == 0 else 5)
+    zs, ys = zc + r * np.cos(t), s + r * np.sin(t)
+    out = (1, 0, 0)
+    for i in range(len(t) - 1):
+        z0_, z1_, y0_, y1_ = zs[i], zs[i + 1], ys[i], ys[i + 1]
+        face(k, mat, [(x, y0_, z0_), (x, y1_, z1_), (x, g, z1_), (x, g, z0_)], out, reg, base)
+        if max(y0_, y1_) > 3.47:
+            face(k, "neon", [(x - 0.01, 3.45, z0_), (x - 0.01, 3.45, z1_), (x - 0.01, max(y1_, 3.45), z1_), (x - 0.01, max(y0_, 3.45), z0_)],
+                 out, PALM["white"], glow)
+    for z_ in (b, a):                                                   # the spandrels down to the springing
+        face(k, mat, [(x, s, z_), (x, s, z_ + (0.12 if z_ == b else -0.12)), (x, g, z_ + (0.12 if z_ == b else -0.12)), (x, g, z_)], out, reg, base)
+    if lod == 0:                                                        # the arch's moulded edge
+        for i in range(len(t) - 1):
+            p0 = np.array([x + 0.06, ys[i], zs[i]])
+            p1 = np.array([x + 0.06, ys[i + 1], zs[i + 1]])
+            q0 = np.array([x + 0.06, s + (r + 0.22) * math.sin(t[i]), zc + (r + 0.22) * math.cos(t[i])])
+            q1 = np.array([x + 0.06, s + (r + 0.22) * math.sin(t[i + 1]), zc + (r + 0.22) * math.cos(t[i + 1])])
+            face(k, "prop", [p0, p1, q1, q0], out, R["plain"], (0.95, 0.94, 0.9))
+        for z_, sg in ((b, 1), (a, -1)):                                # the springing's capitals
+            k.box("prop", (x - 0.02, s - 0.14, z_ - 0.32 * sg - 0.0), (x + 0.12, s, z_ + 0.06 * sg), R["plain"], (0.94, 0.93, 0.89), skip="x")
+
+
+def shops(k, z0, z1, g, lod, rng, base=(0.62, 0.6, 0.56), stone=True, awnings=0.0, inset=0.0, x=0.0, arches=False):
+    """Shop fronts along the ground floor, from z0 to z1: piers, glass, a lit inside, signs;
+    with ``arches``, an arcade of round arches with lit fanlights instead of signs."""
     long = z1 - z0
     n = max(1, round(long / 4.6))
     bay = long / n
@@ -175,7 +203,9 @@ def shops(k, z0, z1, g, lod, rng, base=(0.62, 0.6, 0.56), stone=True, awnings=0.
             c = np.asarray(lit[rng.integers(len(lit))]) * (0.25 if i == door else rng.uniform(0.6, 1.0))
             k.quad("neon", (x + 0.02, 0.45, a), (x + 0.02, 0.45, b), (x + 0.02, 3.4, b), (x + 0.02, 3.4, a), PALM[f"shop_{rng.integers(1, 4)}"], c)
             k.quad("glass", (x + 0.04, 0.45, a), (x + 0.04, 0.45, b), (x + 0.04, 3.4, b), (x + 0.04, 3.4, a), R["plain"])
-            if i != door:
+            if arches:
+                arch(k, x + 0.08, a, b, g, lod, mat, reg, base)
+            elif i != door:
                 m = (a + b) / 2
                 w = min(2.4, (a - b) * 0.6)
                 k.quad("neon", (x + 0.05, 3.75, m + w / 2), (x + 0.05, 3.75, m - w / 2), (x + 0.05, 4.05, m - w / 2), (x + 0.05, 4.05, m + w / 2), PALM["white"],
@@ -197,8 +227,12 @@ def shops(k, z0, z1, g, lod, rng, base=(0.62, 0.6, 0.56), stone=True, awnings=0.
         m = (a + b) / 2
         k.box("prop", (x - 0.36, 0.45, m - 0.03), (x - 0.3, 3.45, m + 0.03), R["metal"], DARK, skip="xyY")      # the glass's middle bar
         k.box("prop", (x - 0.36, 2.75, b), (x - 0.3, 2.8, a), R["metal"], DARK, skip="xzZ")
+        if arches:
+            arch(k, x + 0.08, a, b, g, lod, mat, reg, base)
         if i == door:                                                    # the way in to the flats: a dark door
             k.quad("prop", (x - 0.29, 0.45, m + 0.7), (x - 0.29, 0.45, m - 0.7), (x - 0.29, 2.75, m - 0.7), (x - 0.29, 2.75, m + 0.7), R["slats"], (0.22, 0.18, 0.15))
+            continue
+        if arches:
             continue
         w = min(3.0, (a - b) * 0.75)                                    # a sign over the shop, lit at night
         sc = signs[rng.integers(len(signs))]
@@ -364,7 +398,7 @@ def house(p):
             else:
                 walls(k, C, DEEP, g, bmat, tint=base, skip=skip)
             if shop:
-                shops(k, z0, z1, g, lod, rng, base, stone, p.get("awnings", 0.0))
+                shops(k, z0, z1, g, lod, rng, base, stone, p.get("awnings", 0.0), arches=p.get("arches", False))
             walls(k, C, g, top, face, style, g, vt)
         else:
             walls(k, C, DEEP, top, face, style, 0.0, vt)
@@ -502,7 +536,7 @@ def tower(p):
         rng = np.random.default_rng(p["seed"])
         y0 = p["podium"]["g"] + p["podium"]["floors"] * spec(p["podium"]["style"])[1]
         tint = p.get("tint", WHITE)
-        style = "glass"
+        style = p.get("style", "glass")
         for x0, x1, z0, z1, c, h in p["tiers"]:
             corners = chamfer(x0, x1, z0, z1, c) if c else ring(x0, x1, z0, z1)
             prism(k, corners, y0 - 0.5, h, style, y0, tint, lod)
@@ -539,7 +573,7 @@ def _crown_screen(k, lod, rng, y):
 
 def _crown_band(k, lod, rng, y):
     """glass_b: a lit band round the top, and a sign frame with no name on it."""
-    corners = ring(-18.0, -6.0, -9.75, 9.75)
+    corners = ring(-18.0, -6.0, -10.0, 10.0)
     for i in range(4):
         p0, p1 = corners[i], corners[(i + 1) % 4]
         a, b = np.array([p0[0], 0, p0[1]]), np.array([p1[0], 0, p1[1]])
@@ -547,7 +581,7 @@ def _crown_band(k, lod, rng, y):
         n = np.array([-d[2], 0, d[0]]) * 0.05
         k.quad("neon", a + n + [0, y - 1.2, 0], b + n + [0, y - 1.2, 0], b + n + [0, y - 0.6, 0], a + n + [0, y - 0.6, 0], PALM["white"], (1.0, 0.82, 0.5))
     if lod == 0:
-        plant(k, -17, -7, -8.5, 8.5, y, rng, lod, tanks=False)
+        plant(k, -17, -7, -9, 9, y, rng, lod, tanks=False)
 
 
 def _crown_spire(k, lod, rng, y):
@@ -599,10 +633,10 @@ def _villa(lod):
     k = Kit(102)
     rng = np.random.default_rng(102)
     L = 21.6
-    C = ring(-17.4, -6.6, -7.2, 7.2)                                    # the house, set back
+    C = ring(-16.2, -6.6, -7.2, 7.2)                                    # the house, set back
     walls(k, C, DEEP, 6.0, "facade_flat", "flat", 0.0)
     roof(k, C, 6.0, tint=(0.6, 0.58, 0.55))
-    wing = ring(-13.8, -6.6, 7.2, 10.8)                                 # a one-floor wing
+    wing = ring(-13.8, -6.6, 7.2, 9.6)                                  # a one-floor wing
     walls(k, wing, DEEP, 3.0, "facade_flat", "flat", 0.0, skip=(1,))
     roof(k, wing, 3.0, tint=(0.6, 0.58, 0.55))
     if lod < 2:
@@ -613,7 +647,7 @@ def _villa(lod):
             k.box("prop", (-6.6, 2.9, -3.0), (-4.6, 3.15, 3.0), R["plain"], (0.95, 0.94, 0.9))                 # a porch roof on columns
             for z in (-2.7, 2.7):
                 k.tube("prop", [(-4.85, 0, z), (-4.85, 2.9, z)], 0.17, 8, R["plain"], (0.95, 0.94, 0.9), caps=False)
-            plant(k, -16.4, -7.6, -6.2, 6.2, 6.0, rng, lod)
+            plant(k, -15.2, -7.6, -6.2, 6.2, 6.0, rng, lod)
             for z in (-4.0, 4.0):
                 aircon(k, -6.6, 4.2, z)
     # the boundary wall on the street, a gate in it
@@ -709,22 +743,22 @@ def floodmast(lod):
 PLANS = {
     "old_a": dict(seed=1, style="old", L=18.0, D=12.0, g=4.6, floors=5, top="hip", awnings=0.6, ac=0.35,
                   balconies={1: "iron", 3: "iron"}, base=(0.86, 0.8, 0.7)),
-    "old_b": dict(seed=2, style="stone", L=25.6, D=12.8, g=4.8, floors=6, top="cornice", parapet=1.0, ac=0.3, awnings=0.2,
+    "old_b": dict(seed=2, style="stone", L=25.6, D=12.8, g=4.8, floors=6, top="cornice", parapet=1.0, ac=0.3, awnings=0.0, arches=True,
                   balconies={1: "stone", 3: "iron", 5: "iron"}, base=(0.85, 0.8, 0.72)),
     "old_c": dict(seed=3, style="old", L=24.0, D=12.0, g=4.4, floors=4, top="mansard", awnings=0.4, ac=0.25,
                   balconies={1: "iron", 3: "iron"}, base=(0.9, 0.88, 0.84), stone=True),
     "flat_a": dict(seed=4, style="flat", L=21.6, D=14.4, g=4.5, floors=8, top="parapet", ac=0.3,
                    balconies={"all": "band"}, base=(0.72, 0.72, 0.72)),
-    "flat_b": dict(seed=5, style="glass", L=27.0, D=18.0, g=5.0, floors=12, top="parapet", parapet=1.0, ac=0.0,
-                   base=(0.55, 0.55, 0.56), glass_tint=(0.85, 0.92, 0.95)),
+    "flat_b": dict(seed=5, style="fins", L=27.0, D=18.0, g=5.0, floors=13, top="parapet", parapet=1.0, ac=0.0,
+                   base=(0.55, 0.55, 0.56), glass_tint=(1.0, 0.97, 0.93)),
     "flat_c": dict(seed=6, style="flat", L=21.6, D=14.4, g=4.5, floors=5, top="parapet", ac=0.5,
                    balconies={0: "iron", 2: "iron", 4: "iron"}, base=(0.8, 0.76, 0.68), stone=False),
     "glass_a": dict(seed=7, tiers=[(-27.5, -5.0, -13.5, 13.5, 0.0, 150.0)], crown=_crown_screen,
                     podium=dict(seed=17, style="glass", L=36.0, D=30.0, g=5.5, floors=3, top="parapet", parapet=1.2, base=(0.5, 0.5, 0.52), plant=False)),
-    "glass_b": dict(seed=8, tiers=[(-26.5, -4.0, -18.0, 18.0, 0.0, 68.0), (-22.5, -6.0, -14.25, 14.25, 0.0, 92.0), (-18.0, -6.0, -9.75, 9.75, 0.0, 112.0)],
-                    crown=_crown_band, tint=(1.0, 0.86, 0.62),
+    "glass_b": dict(seed=8, tiers=[(-26.0, -4.0, -18.0, 18.0, 0.0, 68.0), (-22.0, -6.0, -14.0, 14.0, 0.0, 92.0), (-18.0, -6.0, -10.0, 10.0, 0.0, 112.0)],
+                    crown=_crown_band, tint=(1.0, 0.95, 0.86), style="fins",
                     podium=dict(seed=18, style="glass", L=39.0, D=31.5, g=6.0, floors=3, top="parapet", parapet=1.2, base=(0.62, 0.58, 0.5), plant=False,
-                                glass_tint=(1.0, 0.88, 0.7))),
+                                glass_tint=(1.0, 0.9, 0.76))),
     "glass_c": dict(seed=9, tiers=[(-30.0, -4.0, -13.0, 13.0, 6.0, 172.0)], crown=_crown_spire, fins=True, tint=(0.8, 0.95, 0.95),
                     podium=dict(seed=19, style="stone", L=35.2, D=32.0, g=5.0, floors=2, top="parapet", parapet=1.0, base=(0.7, 0.68, 0.64), plant=False)),
 }
