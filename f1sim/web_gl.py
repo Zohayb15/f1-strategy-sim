@@ -271,12 +271,17 @@ void main() {
         shine += crown * smoothstep(slab - 9.0, slab - 4.0, Q.y) * (1.0 - smoothstep(slab - 0.8, slab, Q.y)) * 1.1;
       }
       if (cell.w > 1.5) {                           // a hotel's towers (cell.w 2): most rooms lit, warm, bright enough to read from far off
-        // from far off, whole blocks of rooms (4 across, 3 floors) lit or dark, so that they still read as windows
-        float most = 0.5 + 0.25 * dice(vec2(7.0), B); vec2 wb = floor(w / vec2(4.0, 3.0));
-        float blocks = smoothstep(0.6, 2.0, length(fwidth(w / vec2(4.0, 3.0)))), hb = dice(wb + 0.5, k + 21.0);
-        vec3 one = mix(vec3(1.0, 0.6, 0.28), vec3(1.0, 0.76, 0.48), step(0.5, hue)) * (0.6 + 0.8 * dice(w + 0.25, k + 9.0)) * step(r, most);
-        vec3 block = mix(vec3(1.0, 0.6, 0.28), vec3(1.0, 0.76, 0.48), step(0.5, hb)) * (0.5 + 0.9 * dice(wb + 0.25, k + 29.0)) * step(dice(wb, k + 17.0), most);
-        shine = mix(mix(one, block, even), vec3(1.0, 0.68, 0.38) * most, blocks) * pane * 1.6; b *= 1.0 - 0.6 * pane; coat *= 0.4;
+        // rooms two windows wide and a floor high, lit or dark; where they would be finer than some 2.5 pixels,
+        // rooms of twice the size, and so on, each size faded into the next (no shimmer, no jump while moving)
+        float most = 0.66 + 0.14 * dice(vec2(7.0), B);
+        vec2 L = log2(max(vec2(2.0, 1.0), fwidth(w) * vec2(2.5, 2.0))), L0 = floor(L), f = L - L0; vec3 lit = vec3(0.0);
+        for (int i = 0; i < 4; i++) {
+          vec2 e = vec2(float(i & 1), float(i >> 1)), s = exp2(L0 + e), c = floor(w / s);
+          float d = dice(c, k + s * 3.0);                // lit, a few behind curtains, the rest dark
+          lit += (mix(1.0 - f.x, f.x, e.x) * mix(1.0 - f.y, f.y, e.y)) * mix(vec3(1.0, 0.55, 0.22), vec3(1.0, 0.74, 0.42), step(0.5, dice(c + 0.5, k + s * 5.0)))
+               * (0.6 + 0.8 * dice(c + 0.25, k + s * 9.0)) * (d < most ? 1.0 : d < most + 0.1 ? 0.25 : 0.04);
+        }
+        shine = mix(lit, vec3(1.0, 0.64, 0.32) * most, smoothstep(3.0, 5.0, max(L.x - 1.0, L.y))) * pane * 2.0; b *= 1.0 - 0.6 * pane; coat *= 0.4;
       }
       else if (cell.w > 0.5) {                      // LEDs over the whole skin (cell.w 1): flames rising up it, the page's clock moving them
         float h = clamp(Q.y / max(slab, 1.0), 0.0, 1.0), a = atan(Q.z, Q.x) / 6.2832;
