@@ -895,6 +895,10 @@ _TRACK_JS = r"""
     var TYRES = {SOFT: [0.9, 0.16, 0.18], MEDIUM: [0.97, 0.8, 0.12], HARD: [0.95, 0.95, 0.95], INTERMEDIATE: [0.2, 0.68, 0.33], WET: [0.16, 0.42, 0.85]};
 
     var T = 0, end = 1, playing = false, last = 0, run = null, queued = false, seen = true, mini = false;
+    // the scene's own clock (cam.t, seconds) for what moves by itself (water, the sphere, flames): it runs on in
+    // real seconds while playing, whatever the speed, stands still while paused, and a jump sets it to the race
+    // time, so a still taken at a time is always the same
+    var scene = 0;
 
     // where a run's car is at clock time t, with how hard it speeds up or brakes (m.a)
     function move(r, t) {
@@ -1103,7 +1107,7 @@ _TRACK_JS = r"""
         for (var k = 1; k < 6; k++) lamps["start_" + k] = T > 0 ? 0.03 : 1;       // five red lights until the race is on
         var half = Math.floor(size.w / 2), panes = follow === "both" ? [[A, 0, half], [R, half, size.w - half]] : [[follow === "real" ? R : A, 0, size.w]];
         panes.forEach(function (q) {
-          var cam = tkCamera(q[0], view, q[2] > 1.3 * size.h, cams, paint.eye), r = [q[1], 0, q[2], size.h]; cam.still = view === "tv"; cam.lamps = lamps; cam.props = props;
+          var cam = tkCamera(q[0], view, q[2] > 1.3 * size.h, cams, paint.eye), r = [q[1], 0, q[2], size.h]; cam.still = view === "tv"; cam.lamps = lamps; cam.props = props; cam.t = scene;
           var m = paint(r, cam, cars, q[0], playing, window.performance.now());
           tags(m, r, cars.filter(function (c) { return c !== q[0] || (view !== "chase" && view !== "onboard"); }), cam, s);
         });
@@ -1127,7 +1131,8 @@ _TRACK_JS = r"""
     function tick(now) {
       ticking = 0;
       if (!playing) return;
-      T = Math.min(end, T + Math.max(0, Math.min(0.1, (now - last) / 1000)) * Number($("tk-speed").value)); last = now;
+      var dt = Math.max(0, Math.min(0.1, (now - last) / 1000));
+      T = Math.min(end, T + dt * Number($("tk-speed").value)); scene += dt; last = now;
       draw();
       if (T >= end) setPlaying(false); else if (playing && !ticking) ticking = window.requestAnimationFrame(tick);
     }
@@ -1135,7 +1140,7 @@ _TRACK_JS = r"""
       if (on === playing) return;
       playing = on; play.textContent = on ? "Pause" : "Play";
       dock();
-      if (on) { if (T >= end) T = 0; last = window.performance.now(); if (!ticking) ticking = window.requestAnimationFrame(tick); }
+      if (on) { if (T >= end) scene = T = 0; last = window.performance.now(); if (!ticking) ticking = window.requestAnimationFrame(tick); }
     }
     // Playing but scrolled away: keep it in the corner, so a change above is seen on the cars.
     function dock() {
@@ -1150,7 +1155,7 @@ _TRACK_JS = r"""
       var row = $("tk-jumps"); clear(row); row.appendChild(el("b", null, "Jump to"));
       function add(text, t) {
         var b = el("button", null, text); b.type = "button";
-        b.addEventListener("click", function () { T = Math.max(0, Math.min(end, t)); ask(); setPlaying(true); });
+        b.addEventListener("click", function () { scene = T = Math.max(0, Math.min(end, t)); ask(); setPlaying(true); });
         row.appendChild(b);
       }
       function stops(r, name) {          // a few seconds before the car turns into the pit lane
@@ -1163,7 +1168,7 @@ _TRACK_JS = r"""
     }
     play.addEventListener("click", function () { setPlaying(!playing); });
     $("tk-back").addEventListener("click", function () { setPlaying(false); });
-    bar.addEventListener("input", function () { T = Number(bar.value); ask(); });
+    bar.addEventListener("input", function () { scene = T = Number(bar.value); ask(); });
     ["tk-view", "tk-follow", "tk-field"].forEach(function (id) { $(id).addEventListener("change", ask); });
     window.addEventListener("resize", ask);
     tk = {
@@ -1172,17 +1177,17 @@ _TRACK_JS = r"""
         run = {drv: r.drv, mine: tkRun(r.mine), real: tkRun(r.real)};
         run.bays = bays(); run.others = others(); run.pit = teamParts();
         end = Math.max(run.mine.total, run.real.total) + 2; bar.max = String(end);
-        if (!old || old.drv !== r.drv) { T = 0; setPlaying(false); }
-        else if (w.i < run.mine.rows.length) T = Math.min(end, tkWhen(run.mine, w.i, w.f));     // your car stays where it was
+        if (!old || old.drv !== r.drv) { scene = T = 0; setPlaying(false); }
+        else if (w.i < run.mine.rows.length) scene = T = Math.min(end, tkWhen(run.mine, w.i, w.f));     // your car stays where it was
         $("tk").hidden = false; jumps(); ask();
       },
       hide: function () { setPlaying(false); },
       lap: function () { if (!run) return null; var w = tkWhere(run.mine, T); return w.row.lap - 1 + (w.done ? 1 : w.f); },      // laps done, with the part of this one
       goTo: function (lap) {
         var i = Math.max(0, Math.min(run.mine.rows.length - 1, Math.floor(lap - run.mine.rows[0].lap + 1)));
-        T = Math.min(end, tkWhen(run.mine, i, Math.max(0, Math.min(1, lap - run.mine.rows[i].lap + 1)))); ask();
+        scene = T = Math.min(end, tkWhen(run.mine, i, Math.max(0, Math.min(1, lap - run.mine.rows[i].lap + 1)))); ask();
       },
-      at: function (t) { setPlaying(false); T = Math.max(0, Math.min(end, t)); draw(); }
+      at: function (t) { setPlaying(false); scene = T = Math.max(0, Math.min(end, t)); draw(); }
     };
   }
   function tkChanged() { if (tk && lastRun) { tk.show(lastRun); drawStrip(); } }
