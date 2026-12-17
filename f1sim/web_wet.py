@@ -769,7 +769,8 @@ WET_JS = r"""
           " then, and " + D.minCars + " are needed" + (others.length ? " (" + others.join(", ") + ")" : "")};
     }).filter(function (x) { return x; });
   }
-  function wtRefused(bad, error) {
+  // hopeless: why the same strategy is refused with filled laps allowed too (null when the box would run it)
+  function wtRefused(bad, error, hopeless) {
     var inv = $("invalid"), msg = bad.length ? bad.join(" ") : error.message, brief = error && error.notMeasured ? wtBrief(error) : null;
     clear(inv);
     inv.appendChild(el("p", null, bad.length ? "No result: fix the problem below first." : brief ?
@@ -780,8 +781,9 @@ WET_JS = r"""
       ": " + b.why + "."; }) : [wtSays(error.message)]).forEach(function (b) { ul.appendChild(el("li", null, b)); });
     inv.appendChild(ul);
     if (brief) {
-      inv.appendChild(el("p", "note", "Tick \"Allow filled laps\" to run it anyway: those laps are then filled " +
-        "from nearby laps or from the slick time, with a warning."));
+      inv.appendChild(el("p", "note", hopeless ? "\"Allow filled laps\" would not help here: " +
+        hopeless.replace(D.race + ": ", "") + "." : "Tick \"Allow filled laps\" to run it anyway: those laps are " +
+        "then filled from nearby laps or from the slick time, with a warning."));
       var more = el("details", "quiet");
       more.appendChild(el("summary", null, "As python -m f1sim.wet says it"));
       more.appendChild(el("p", null, wtSays(error.message)));
@@ -805,7 +807,12 @@ WET_JS = r"""
       catch (e) { error = e; }
     }
     if (bad.length || error) {
-      wtRefused(bad, error);
+      var hopeless = null;
+      if (error && error.notMeasured) {
+        try { wtWhatIf(drv, function () { return {comps: comps, pits: pits}; }, false); }
+        catch (e) { hopeless = e.message; }
+      }
+      wtRefused(bad, error, hopeless);
       $("wt-more").hidden = true;
       $("verdict").textContent = bad.length ? "No result." : "Refused.";
       $("verdict").className = "verdict";

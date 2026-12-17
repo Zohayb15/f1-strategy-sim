@@ -408,6 +408,27 @@ class WetPageScript(unittest.TestCase):
                     self.assertIn(f"lap {lap} is outside the race", got["refusal-line"])
                     self.assertEqual(got["verdict"], "No result.")
 
+    def test_a_refusal_offers_filled_laps_only_when_they_would_run(self):
+        """"Tick Allow filled laps to run it anyway" must be true: where the command refuses
+        --allow-filled too, the page says so and gives that reason."""
+        said = set()
+        for strategy in ("I 10 M 20 H", "M 10 M 20 H", "M 12 I 22 H", "M 10 I 25 H", "M 20 H"):
+            with self.subTest(strategy=strategy):
+                code, _ = self.cli(["D01", "--strategy", strategy])
+                got = self.run_page(self.page, "#driver=D01&s=" + strategy.replace(" ", "-"))
+                if code == 0:
+                    self.assertEqual(got["invalid"], "")
+                    continue
+                filled, text = self.cli(["D01", "--strategy", strategy, "--allow-filled"])
+                said.add(filled)
+                if filled == 0:
+                    self.assertIn('Tick "Allow filled laps" to run it anyway', got["invalid"])
+                else:
+                    self.assertNotIn("to run it anyway", got["invalid"])
+                    self.assertIn('"Allow filled laps" would not help here: ' +
+                                  text.strip().replace("Testland 2024: ", ""), got["invalid"])
+        self.assertEqual(said, {0, 1})     # both kinds were tried
+
     def test_laps_for_the_track_view_add_up(self):
         """wtShape hands the track view the wet simulator's own laps: the same total, and each
         lap's time is its base plus its losses; no wear."""
