@@ -292,6 +292,26 @@ function chase(w, setting) {
   }
   return out;
 }
+// The TV cameras in a tunnel: inside it, against its closed wall (right; its columns are on the left), and
+// the line to each car it films stays inside the tunnel
+function tunnelTV(w, setting) {
+  var line = w.line, cams = tkCams(line, tkBend(line), setting), out = [];
+  tkMarks(line, setting).tunnels.forEach(function (t) {
+    for (var s = t[0]; s < t[1] - 20; s += 2) {
+      var i = tkIndex(line, s), p = tkPose(w, {s: s, v: line.v[i] / TK.seconds, lane: false}, 1.7, 0, null), e = tkCamera(p, "tv", true, cams).eye;
+      function side(x, z) {          // metres right of the line, by the stretch round s
+        var q = null;
+        for (var a = s - 120; a < s + 120; a += 1) { var r = tkIndex(line, a), f = tkFar(x - line.x[r], z - line.z[r]); if (!q || f < q.d) q = {d: f, side: -(x - line.x[r]) * line.hz[r] + (z - line.z[r]) * line.hx[r]}; }
+        return q.side;
+      }
+      var inside = e[1] - p.y < 5.5 && Math.abs(side(e[0], e[2])) < 6.5;
+      if (!inside) continue;
+      if (side(e[0], e[2]) < 4) out.push("lens by the columns " + s);
+      for (var u = 0.05; u < 1; u += 0.05) if (Math.abs(side(e[0] + (p.x - e[0]) * u, e[2] + (p.z - e[2]) * u)) > 6.6) { out.push("car hidden " + s); break; }
+    }
+  });
+  return out;
+}
 var res = {};
 __CASES__
 console.log(JSON.stringify(res));
@@ -435,6 +455,7 @@ D.track = TK = __TRACK__;
   BOUNDS = __BOUNDS__;
   res.real = run(w.line, lanes, plan, __SETTING__);
   res.real.chase = chase(w, __SETTING__);
+  res.real.tunnelTV = tunnelTV(w, __SETTING__);
 })();
 """
 
@@ -465,6 +486,7 @@ class Real(unittest.TestCase):
                     self.assertGreaterEqual(seconds, 3, (mark, o["sights"]))
                 if any(m.get("mesh") == "tunnel" for m in setting["marks"]):
                     self.assertGreater(o["tunnelWall"], 6.5 + 0.1)      # the tunnel's walls clear of the road
+                    self.assertEqual(o["tunnelTV"], [])      # its TV cameras inside, clear of its columns, cars in sight
                 if setting["around"] == "country":
                     continue
                 self.assertEqual((o["onRoad"], o["onLane"], o["inPit"], o["touching"]), (0, 0, 0, 0), o)
