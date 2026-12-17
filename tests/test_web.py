@@ -23,8 +23,10 @@ from f1sim.sim import Simulator, Strategy, real_strategy
 from f1sim.tyres import fit_tyre_model
 from f1sim.web import (CHECK_TOLERANCE, build_page_data, embed_json, main, render_page,
                        sample_strategies, write_page)
+from f1sim.web_wet import build_wet_page_data
 from tests.test_compare import named
 from tests.test_tyres import make_race, standard_plans
+from tests.test_wet import wet_race
 
 HOSTILE = '</script><img src=x onerror=alert(1)><!--    & "q" \'s'
 
@@ -348,6 +350,25 @@ class CommandLine(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("No driver can be simulated", text)
         self.assertFalse(Path("unused.html").exists())
+
+    def test_a_wet_race_gets_the_wet_page(self):
+        """One wet race, as in the season page: the wet-race model runs it."""
+        with tempfile.TemporaryDirectory() as tmp:
+            path = str(Path(tmp) / "wet.html")
+            code, text = self.run_main(["2024", "Testland", "--html", path], race=wet_race())
+            self.assertEqual(code, 0, text)
+            self.assertIn("Wet race page", text)
+            page = Path(path).read_text(encoding="utf-8")
+        data = json.loads(re.search(r'id="f1-data">(.*?)</script>', page, re.S).group(1))
+        self.assertEqual(data["kind"], "wet")
+
+    def test_only_a_wet_race_has_a_grey_sky(self):
+        """The grey of a circuit's wet 2024 race is not its dry races' sky."""
+        dry, wet = test_race(), wet_race()
+        for race in (dry, wet):
+            race.session["circuit_short_name"] = "Silverstone"
+        self.assertEqual(build_page_data(dry, fit_tyre_model(dry))["setting"]["overcast"], 0)
+        self.assertGreater(build_wet_page_data(wet)["setting"]["overcast"], 0.5)
 
 
 if __name__ == "__main__":

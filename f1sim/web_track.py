@@ -84,8 +84,8 @@ def track_section(data: dict) -> str:
         alone = ("Nobody is held up here. Safety car and VSC laps take the field's median lap time, so "
                  "the cars drive them slowly. " + (f"During the red flag, {_laps_text(held)} holds the "
                  "stoppage: the cars drive it at about a safety car's pace, then stand in a queue at the "
-                 "line until the restart (in reality they waited in the pit lane); the times are the "
-                 "race's. " if held else "") + "The rain and the wet road are an illustration from "
+                 "line until the restart (in reality they waited in the pit lane); the lap "
+                 "times are unchanged. " if held else "") + "The rain and the wet road are an illustration from "
                  "OpenF1's rain readings and the share of cars on inters or wets, not measured. ")
     else:
         how = ("both simulated. They move "

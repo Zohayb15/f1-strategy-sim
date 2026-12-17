@@ -46,7 +46,8 @@ from f1sim.web_livery import LOGO_FOLDER, livery_data
 from f1sim.web_setting import setting_for
 from f1sim.web_track import TRACK_CSS, TRACK_JS, track_section
 from f1sim.web_traffic import TRAFFIC_JS, build_traffic_data, traffic_section
-from f1sim.web_wet import WET_CSS, WET_JS
+from f1sim.web_wet import WET_CSS, WET_JS, build_wet_page_data, wet_summary
+from f1sim.wet import WET_COMPOUNDS
 from f1sim.weather import (MEASURED_WEAR_PCT, MEASURED_WEAR_RACES, MEASURED_WEAR_STDERR,
                            MEASURED_WEAR_YEARS, TEMP_DELTA_LIMIT, WEAR_PCT_LIMIT, Z95, summarize)
 
@@ -223,7 +224,8 @@ def build_page_data(race: Race, model: TyreModel, sim: Simulator | None = None,
         # the traffic view (f1sim.web_traffic): None, with the reason, if it cannot be built
         "traffic": traffic, "trafficNote": traffic_note,
         "track": track, "trackNote": track_note,
-        "setting": setting_for(str(race.session.get("circuit_short_name") or "")),
+        # a race the dry model runs keeps a dry sky; only f1sim.web_wet's pages use "overcast"
+        "setting": dict(setting_for(str(race.session.get("circuit_short_name") or "")), overcast=0),
         # the cars' numbers, teams and logos in the track view (f1sim.web_livery)
         "livery": livery_data(race, logos if track else None),
     }
@@ -400,8 +402,8 @@ _JS_BASE = r"""
   function problems(drv, comps, pits) {
     var out = [], laps = drv.laps;
     for (var c = 0; c < comps.length; c++) {
-      if (!fitted(comps[c])) out.push("Stint " + (c + 1) + ": " + comps[c] +
-        " was not fitted for this race, so it cannot be simulated.");
+      if (!fitted(comps[c])) out.push("Stint " + (c + 1) + ": " + (D.kind === "wet" ? "the wet model has no " +
+        comps[c] + " tyres for this race." : comps[c] + " was not fitted for this race, so it cannot be simulated."));
     }
     if (comps.length !== pits.length + 1) out.push("Each stop needs a tyre after it.");
     for (var k = 0; k < pits.length; k++) {
@@ -562,7 +564,8 @@ _JS_BASE = r"""
     });
     if (wantCompound) throw new Error("it ends with pit lap " + pits[pits.length - 1] + ": add the tyre fitted at that stop.");
     comps.forEach(function (c) {
-      if (!fitted(c)) throw new Error("the tyre model did not fit " + c + " for this race; fitted: " + D.compounds.join(", ") + ".");
+      if (!fitted(c)) throw new Error((D.kind === "wet" ? "the wet model has no " + c + " tyres for this race; it has: " :
+        "the tyre model did not fit " + c + " for this race; fitted: ") + D.compounds.join(", ") + ".");
     });
     if (pits.length > maxStops(drv)) throw new Error("it has " + pits.length + " stops; this page allows up to " + maxStops(drv) + ".");
     return {comps: comps, pits: pits};
@@ -1345,16 +1348,36 @@ def main(argv: list[str] | None = None) -> int:
         if args.place.strip().lower() == "all":
             return _season(args, client)
         race = load_race(args.year, args.place, client)
-        model = fit_tyre_model(race)
+        wet = any(s.get("compound") in WET_COMPOUNDS for s in race.stints)
+        data, model, why = None, None, None
+        try:
+            model = fit_tyre_model(race)
+        except ValueError as error:
+            why = error
+        if why and not wet:
+            raise why
         track, track_note = None, "left out with --no-track"
         if not args.no_track:
             try:
                 track, track_note = build_track(race, client), ""
             except (ValueError, OpenF1Error) as error:
                 track_note = str(error)
-        data = build_page_data(race, model, track=track, track_note=track_note,
-                               logos=LOGO_FOLDER)
-        print(summary(data))
+        try:
+            if model:
+                data = build_page_data(race, model, track=track, track_note=track_note,
+                                       logos=LOGO_FOLDER)
+        except ValueError as error:
+            why = error
+        if wet and not (data and data["drivers"]):     # the dry model cannot run it: try the wet one
+            try:
+                data = build_wet_page_data(race, track=track, track_note=track_note,
+                                           logos=LOGO_FOLDER)
+                why = None
+            except ValueError:
+                pass                                   # say what the dry model said
+        if why:
+            raise why
+        print(wet_summary(data) if data.get("kind") == "wet" else summary(data))
         if not data["drivers"]:
             print("No driver can be simulated, so there is no page to write.")
             return 1
