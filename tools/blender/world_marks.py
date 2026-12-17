@@ -136,7 +136,7 @@ def lattice_tower(lod):
     ys = np.linspace(57.5, 140.0, n2 + 1)
     C = np.stack([0 * ys, ys, 0 * ys], 1)
     column(k, "lattice", C, 2.0 + 7.6 * ((140 - ys) / 82.5) ** 1.6)
-    for y, h, t in ((28.0, 17.2, 3.0), (57.0, 10.4, 2.4), (138.0, 3.0, 4.0)):
+    for y, h, t in ((28.5, 17.2, 2.0), (57.5, 10.4, 1.6), (138.0, 3.0, 4.0)):
         k.box("prop", (-h, y, -h), (h, y + t, h), R["metal"], BRONZE)
     if lod < 2:
         for s in range(4):                                              # the arches between the legs
