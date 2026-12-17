@@ -302,7 +302,9 @@ void main() {
     float paved = grass * (1.0 - smoothstep(look.y > 1.5 ? 7.0 : 8.0, look.y > 1.5 ? 8.0 : 11.0 + 4.0 * mid.r, off));
     if (look.y < 1.5) { tar += paved; dust = grass - paved; }
     else {                                          // pavement along the road, then streets and squares
-      float park = smoothstep(0.74, 0.8, big.g) * smoothstep(30.0, 50.0, off);
+      // the little green there is: lawns in straight-edged beds, on some squares of a 34 m grid
+      vec2 bed = P / 34.0, inner = abs(fract(bed) - 0.5); float soft = 0.004 + length(fwidth(bed));
+      float park = step(0.7, textureLod(noise, (floor(bed) + 0.5) / 19.0, 0.0).g) * (1.0 - smoothstep(0.3, 0.3 + soft, inner.x)) * (1.0 - smoothstep(0.22, 0.22 + soft, inner.y)) * smoothstep(30.0, 31.0, off);
       green = (grass - paved) * park; stone += paved; tar += grass - paved - green;
     }
     grass = look.y < 1.5 ? 0.0 : green;
