@@ -185,7 +185,7 @@ python -m f1sim.web 2024 Monza --html monza.html
 python -m f1sim.web 2024 all --html 2024.html
 ```
 
-For 2024 that is 21 of the 24 races in under 6 MB. Montréal, Silverstone and São Paulo were wet and this page simulates dry tyres only, so they are greyed out in the menu, with the reason under "About this page" (`f1sim.wet` has its own page for a wet race). Choosing a race loads the page again on it, which takes a few seconds, and keeps the view you had; a link such as `2024.html#race=suzuka` opens on that race. The first run downloads the races that are not cached yet, so give it some minutes; after that it takes about two.
+For 2024 that is 21 of the 24 races in under 7 MB. Montréal, Silverstone and São Paulo were wet and this page simulates dry tyres only, so they are greyed out in the menu, with the reason under "About this page" (`f1sim.wet` has its own page for a wet race). Choosing a race loads the page again on it, which takes a few seconds, and keeps the view you had; a link such as `2024.html#race=suzuka` opens on that race. The first run downloads the races that are not cached yet, so give it some minutes; after that it takes about two.
 
 **Run the tests** (593, offline; the ones that run the pages' JavaScript are skipped without `node`):
 
