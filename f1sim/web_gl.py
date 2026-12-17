@@ -445,7 +445,7 @@ void main() {
     }
     grass = look.y < 1.5 ? 0.0 : green;
   }
-  float macro = 0.72 + 0.56 * big.r, wear = clamp(1.0 - ap / 3.4, 0.0, 1.0);
+  float macro = 0.72 + 0.56 * big.r, wear = clamp(1.0 - ap / 3.4, 0.0, 1.0), driven = 0.0;
   layer(0.0, tiles[0], road, vec3(0.60, 0.645, 0.71), 0.82, 0.5);
   layer(1.0, tiles[1], lane, vec3(0.8, 0.845, 0.91), 0.84, 0.5);
   layer(0.0, tiles[0], tar, vec3(0.84, 0.89, 0.97), 0.88, 0.5);
@@ -469,7 +469,7 @@ void main() {
     // rubber: a dark, slightly polished band where the cars drive, more in corners and braking zones
     float drift = (texture(noise, vec2(v / 420.0, 0.31)).r - 0.5) * 1.6, w = (u - drift) / 2.5, line = exp(-w * w), busy = 0.5 + 0.5 * texture(noise, vec2(v / 160.0, u / 40.0)).g;
     float streak = texture(noise, vec2(v / 45.0, u * 0.9)).r * 0.6 + texture(noise, vec2(v / 13.0, u * 2.3)).g * 0.4;
-    float rubber = line * (0.85 + 0.35 * X.x) * busy + line * 0.5 * (streak - 0.5);
+    float rubber = line * (0.85 + 0.35 * X.x) * busy + line * 0.5 * (streak - 0.5); driven = line * road;
     // two black lines where somebody locked up
     float marks = 0.0;
     for (int i = 0; i < 3; i++) {
@@ -510,12 +510,25 @@ void main() {
   bump *= 1.0 - smoothstep(25.0, 120.0, far);
   n = normalize(n + vec3(bump.x, 0.0, bump.z) * 0.8);
   rough = clamp(rough + 0.1 * fade, 0.3, 1.0);
+  // a wet road (rain.y): darker, and smooth enough to mirror; water standing at the edges and in low places,
+  // the line the cars drive drying first as the road dries; grass and gravel only darker. mirror: how much of
+  // what stands above the last step mirrors on it (the scene's alpha carries it there)
+  float mirror = 0.0;
+  if (rain.y > 0.0 && K.z < 1.5) {
+    float paved = clamp(road + lane + tar + stone + kerb, 0.0, 1.0), w = rain.y * (1.0 - 0.85 * driven * smoothstep(0.9, 0.35, rain.y));
+    float pool = smoothstep(0.6, 0.85, big.g * 0.5 + mid.b * 0.3 + fine.g * 0.08 + 0.4 * smoothstep(4.6, 6.4, au) * road + 0.25 * lane) * smoothstep(0.4, 0.85, rain.y) * paved;
+    a *= mix(1.0, 0.52, w * paved) * mix(1.0, 0.8, w * (1.0 - paved));
+    rough = mix(rough, 0.16 - 0.1 * pool, w * paved); rough = mix(rough, rough * 0.8, w * (1.0 - paved));
+    n = normalize(mix(n, normalize(N), (0.6 + 0.4 * pool) * w * paved));
+    mirror = w * paved * (0.55 + 0.45 * pool);
+  }
   // after dark: the pools under the lamps stronger on the ground, and the light all round from the lamps too
   float s = sunlit(W, normalize(N)), fl = flood(W); fl *= sqrt(fl); float ao = lamp.w > 0.5 ? 0.3 + 0.7 * min(fl, 1.0) : 1.0;
   under(W);
   vec3 c = lit(a, 0.0, rough, 0.0, n, n, E, ao, s * fl, 0.0, fl);
   if (K.z > 1.5) c = water(E, far, s);      // (sunlit() a second time makes the shader too big for some cards)
-  color = vec4(film(hazed(c, W)), still);
+  float NV = clamp(dot(normalize(N), E), 0.0, 1.0);
+  color = vec4(film(hazed(c, W)), still - (mirror > 0.0 ? 0.45 * clamp(mirror * (0.08 + 0.92 * pow(1.0 - NV, 4.0)) * (1.0 - smoothstep(150.0, 400.0, far)), 0.0, 1.0) : 0.0));
 }
 """
 
@@ -731,6 +744,26 @@ void main() {
 # the last step: blur of what rushes past, glow, and the small faults of a camera
 _LAST_FS = """#version 300 es
 precision highp float; in vec2 at; out vec4 color; uniform sampler2D scene, depth, glow, noise; uniform mat4 then; uniform vec4 part; uniform vec2 pixel; uniform float rush, grain, bloom;
+// a wet road (wetE.w 1; wetE.xyz the eye): where the scene's alpha says it mirrors (1 - 0.45 of it), what stands
+// above it, found along the mirrored ray in the picture (seen: the view, unseen: back from it)
+uniform mat4 seen, unseen; uniform vec4 wetE;
+vec4 mirrored(vec2 at, float z, float j) {
+  vec4 p = unseen * vec4(at, z * 2.0 - 1.0, 1.0); vec3 P = p.xyz / p.w, V = normalize(P - wetE.xyz), R = vec3(V.x, -V.y, V.z);
+  float t = 0.35 * (1.0 + j);
+  for (int i = 0; i < 18; i++) {
+    t *= 1.32; vec4 c = seen * vec4(P + R * t, 1.0); vec3 q = c.xyz / c.w;
+    if (c.w <= 0.0 || abs(q.x) > 1.0 || abs(q.y) > 1.0) break;
+    vec2 uv = (q.xy * 0.5 + 0.5) * part.xy; float d = texture(depth, uv).r * 2.0 - 1.0;
+    if (q.z > d) {                                  // the ray has gone behind something: it if near enough in front
+      vec4 s = unseen * vec4(q.xy, d, 1.0); float gap = distance(P + R * t, wetE.xyz) - distance(s.xyz / s.w, wetE.xyz);
+      if (gap > 0.6 * t + 1.0) break;
+      vec2 e = abs(q.xy); float keep = (1.0 - smoothstep(0.8, 1.0, max(e.x, e.y))) * (1.0 - float(i) / 18.0);
+      vec3 m = texture(scene, uv).rgb * 0.5 + (texture(scene, uv + vec2(0.0, pixel.y * 2.0)).rgb + texture(scene, uv - vec2(0.0, pixel.y * 2.0)).rgb) * 0.25;
+      return vec4(m, keep);
+    }
+  }
+  return vec4(0.0);
+}
 void main() {
   vec2 lim = part.xy - pixel * 0.5, uv = min((at * 0.5 + 0.5) * part.xy, lim); vec4 c = texture(scene, uv); vec3 s = c.rgb;
   if (rush > 0.0 && c.a > 0.02) {
@@ -744,6 +777,10 @@ void main() {
   } else {
     vec3 a = texture(scene, uv + vec2(pixel.x, 0.0)).rgb + texture(scene, uv - vec2(pixel.x, 0.0)).rgb + texture(scene, uv + vec2(0.0, pixel.y)).rgb + texture(scene, uv - vec2(0.0, pixel.y)).rgb;
     s += clamp(s - a * 0.25, -0.06, 0.06) * 0.45;
+  }
+  if (wetE.w > 0.5 && c.a > 0.5 && c.a < 0.995) {
+    vec4 m = mirrored(at, texture(depth, uv).r, fract(sin(dot(gl_FragCoord.xy, vec2(41.3, 289.1))) * 9631.7));
+    s = mix(s, m.rgb * 0.92, m.a * (1.0 - c.a) / 0.45);
   }
   s += texture(glow, uv).rgb * bloom;
   s *= 1.0 - 0.13 * dot(at, at) * 0.5;
@@ -1652,6 +1689,7 @@ _GL_JS = r"""
       gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(box[0], box[1], box[2], box[3]); gl.useProgram(G.last.p);
       bind(UNITS.scene, gl.TEXTURE_2D, T.scene); bind(UNITS.depth, gl.TEXTURE_2D, T.depth); bind(UNITS.glow, gl.TEXTURE_2D, q[3] ? T.glow[0].t : black);
       gl.uniformMatrix4fv(G.last.U.then, false, new Float32Array(then)); gl.uniform4f(G.last.U.part, pw, 1, 0, 0); gl.uniform2f(G.last.U.pixel, 1 / T.w, 1 / T.h); gl.uniform1f(G.last.U.rush, go); gl.uniform1f(G.last.U.bloom, hour.light ? 0.7 : 0.35); gl.uniform1f(G.last.U.grain, (focus ? Math.abs(focus.x * 7.13 + focus.z * 3.7) : 0) % 1);
+      gl.uniformMatrix4fv(G.last.U.seen, false, new Float32Array(view)); gl.uniformMatrix4fv(G.last.U.unseen, false, new Float32Array(undo)); gl.uniform4f(G.last.U.wetE, eye[0], eye[1], eye[2], wetW > 0 ? 1 : 0);
       whole();
       return view;
     }
