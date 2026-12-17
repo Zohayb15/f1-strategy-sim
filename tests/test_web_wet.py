@@ -1,12 +1,14 @@
-"""Offline tests for f1sim.web_wet (the wet race page), on the synthetic wet race
-of tests.test_wet: no network, no data/, no browser.
+"""Offline tests for f1sim.web_wet (a wet race in the strategy page), on the synthetic
+wet race of tests.test_wet: no network, no data/, no browser.
 
 Python-side tests check the embedded data (every self-check outcome is the
-command line's what-if path), the escaping, the Content-Security-Policy and
+command line's what-if path), the escaping, the Content-Security-Policy, the
+track view's data (the other cars, the rain picture) and
 ``python -m f1sim.wet ... --html``. With node installed, the page's own
 JavaScript runs in a tiny DOM stand-in: its self-check must pass, a tampered
 outcome must fail it, and the what-ifs it shows for a link must read exactly
-as the command line prints them, refusals included.
+as the command line prints them, the model's refusals included; the laps it
+hands the track view must add up to the wet simulator's totals.
 """
 
 import base64
@@ -24,7 +26,9 @@ from pathlib import Path
 from unittest import mock
 
 from f1sim.sim import Strategy, real_strategy
-from f1sim.web_wet import CHECK_TEXTS, build_wet_page_data, render_wet_page, what_if
+from f1sim.web import _JS
+from f1sim.web_wet import (CHECK_TEXTS, WET_JS, build_wet_page_data, little_changes,
+                           render_wet_page, stoppage, what_if)
 from f1sim.wet import (WetSimulator, fit_wet_model, main, shift_switches)
 from tests.test_redflag import mislabelled_race
 from tests.test_tyres import make_race
@@ -115,6 +119,48 @@ class WetPageData(unittest.TestCase):
             self.assertEqual(len(d["realTimes"]), d["laps"])
             self.assertAlmostEqual(d["realTotal"], sum(d["realTimes"]), delta=1e-6)
 
+    def test_what_the_track_view_reads(self):
+        d = self.data
+        self.assertEqual(d["kind"], "wet")
+        self.assertIsNone(d["track"])                     # none given: no track view, and no cars for it
+        self.assertEqual(d["ghosts"], [])
+        self.assertNotIn("traffic", d)                    # the traffic view stays off
+        self.assertEqual((d["start"], d["caps"], d["minStint"], d["maxStops"]), (0, {}, 0, 3))
+        self.assertIn("livery", d)
+        self.assertIn("setting", d)
+
+    def test_wet_picture(self):
+        """D.wet: one number 0 to 1 per race lap, rain and road; the road follows the field onto inters."""
+        wet = self.data["wet"]
+        self.assertEqual(set(wet), {"rain", "wet"})
+        for key in ("rain", "wet"):
+            self.assertEqual(len(wet[key]), self.data["raceLaps"])
+            self.assertTrue(all(0 <= v <= 1 for v in wet[key]), key)
+        road = wet["wet"]
+        self.assertLess(road[0], 0.05)                    # all on slicks, no rain readings
+        self.assertGreater(max(road), 0.5)                # most of the field on inters
+        self.assertLess(road[-1], max(road))              # back on slicks: it dries
+
+    def test_other_cars(self):
+        race = test_race()
+        track = {"seconds": 80.0, "length": 4000, "driver": "D01", "lapNumber": 5, "pit": None}
+        d = build_wet_page_data(race, track=track)
+        self.assertEqual(len(d["ghosts"]), 18)
+        g = d["ghosts"][0]
+        self.assertEqual(set(g), {"n", "code", "cross", "ins"})           # only what the view reads
+        self.assertIsNone(g["cross"][0])
+        self.assertTrue(all(b > a for a, b in zip(g["cross"][1:], g["cross"][2:])))
+        self.assertEqual(stoppage(d), ([], []))
+
+    def test_red_flag_and_little_changes(self):
+        d = dict(self.data, red=[12, 13], neutral={12: 160.0, 13: 1500.0},
+                 track={"seconds": 80.0})
+        self.assertEqual(stoppage(d), ([12, 13], [13]))                  # only the long lap is a stoppage
+        self.assertEqual(little_changes(d), "")                          # two tyre types measured
+        one = dict(d, groups=["INTERMEDIATE"])
+        self.assertIn("Changing a stop changes little here", little_changes(one))
+        self.assertIn("nothing in the red flag", little_changes(one))
+
     def test_dry_race_refused(self):
         dry = make_race({1: (80.0, [("MEDIUM", 20, 0), ("HARD", 20, 0)])})
         with self.assertRaises(ValueError) as caught:
@@ -129,15 +175,22 @@ class WetPage(unittest.TestCase):
         cls.page = render_wet_page(cls.data)
 
     def test_parts(self):
-        for part in ('<label for="driver">', '<label for="inters">', '<label for="slicks">',
-                     '<label for="strategy">', '<label for="allow-filled">',
-                     'type="checkbox" id="allow-filled"', 'id="verdict"', 'id="laps"',
+        """The dry page's layout, with the wet model's controls; what it lacks is left out."""
+        for part in ('<label for="driver">', '<label for="stops">', 'id="stints"', 'id="reset"',
+                     '<label for="allow-filled">', 'type="checkbox" id="allow-filled"',
+                     'id="verdict"', 'id="laps"', 'id="strip"', 'id="strip-msg"',
                      'id="chart"', 'id="switch-tables"', 'id="selfcheck"', "Self-check: not run",
                      "strict mode, the default", "--allow-filled", "What this is",
                      "Track condition lap by lap", "inters faster", "Drivers left out",
                      "D18: did not finish", "CC BY-NC-SA 4.0", 'name="viewport"',
-                     "prefers-color-scheme: dark", "max-width: 600px"):
+                     "prefers-color-scheme: dark", "max-width: 600px",
+                     "Track view.</b> Not available for this race", "an illustration, not measured",
+                     "Not for a wet race: the traffic model"):
             self.assertIn(part, self.page)
+        markup = re.sub(r"<script.*?</script>", "", self.page, flags=re.S)
+        for gone in ('id="best"', 'id="temp"', 'id="wear"', 'id="trafficcheck"', 'id="tr-out"',
+                     "Model's best", "Weather what-if"):
+            self.assertNotIn(gone, markup)
 
     def test_nothing_external_and_csp(self):
         low = self.page.lower()
@@ -178,6 +231,7 @@ class WetPageCommandLine(unittest.TestCase):
     def run_main(self, argv):
         out, err = io.StringIO(), io.StringIO()
         with mock.patch("f1sim.wet.load_race", return_value=self.race), \
+                mock.patch("f1sim.track.build_track", side_effect=ValueError("no car positions")), \
                 redirect_stdout(out), redirect_stderr(err):
             code = main(argv)
         return code, out.getvalue() + err.getvalue()
@@ -188,6 +242,7 @@ class WetPageCommandLine(unittest.TestCase):
             code, text = self.run_main(["2024", "Testland", "--html", str(path)])
             self.assertEqual(code, 0, text)
             self.assertIn("self-check what-ifs", text)
+            self.assertIn("track view: not available (no car positions)", text)
             self.assertIn("do not commit it", text)
             page = path.read_text(encoding="utf-8")
             self.assertTrue(page.startswith("<!DOCTYPE html>"))
@@ -224,21 +279,23 @@ for (const m of html.matchAll(/<input[^>]*id="([\w-]+)"[^>]*value="([^"]*)"/g)) 
 function node(id) {
   return {id, textContent: id === "f1-data" ? data : "", className: "", value: valueOf[id] || "",
     hidden: false, disabled: false, checked: false, style: {}, children: [], firstChild: null,
-    namespaceURI: "svg",
+    namespaceURI: "svg", options: [],
     appendChild(c) { this.children.push(c); this.firstChild = this.children[0]; return c; },
     removeChild(c) { this.children = this.children.filter(x => x !== c);
       this.firstChild = this.children[0] || null; },
-    setAttribute() {}, addEventListener() {}};
+    setAttribute() {}, getAttribute() { return null; }, addEventListener() {}};
 }
 const byId = {};
 global.document = {getElementById: id => (byId[id] = byId[id] || node(id)),
   createElement: t => node(t), createElementNS: (ns, t) => node(t), createTextNode: () => node("")};
 global.window = {addEventListener() {}, matchMedia: () => ({matches: false, addEventListener() {}}),
   location: {hash: process.argv[3] || "", replace() {}}, history: {replaceState() {}}};
+const text = n => (n.textContent || "") + n.children.map(text).join(" ");
 for (const s of scripts) eval(s);
 const out = {check: byId.selfcheck.className};
-for (const id of ["selfcheck", "yours", "verdict", "filled-warning", "scale", "refusal-line",
-                  "real-sim"]) out[id] = document.getElementById(id).textContent;
+for (const id of ["selfcheck", "yours", "verdict", "verdict-sub", "filled-warning", "scale",
+                  "refusal-line", "vs-real", "link-msg"]) out[id] = document.getElementById(id).textContent;
+out.invalid = text(document.getElementById("invalid")); out.numbers = text(document.getElementById("numbers"));
 console.log(JSON.stringify(out));
 """
 
@@ -309,9 +366,12 @@ class WetPageScript(unittest.TestCase):
                 code, text = self.cli(argv)
                 self.assertEqual(code, 0, text)
                 lines = text.splitlines()
-                self.assertIn(got["real-sim"].rstrip("."), lines)
-                for key in ("yours", "verdict", "scale"):
+                self.assertIn(got["vs-real"].rstrip("."), lines)
+                for key in ("yours", "verdict-sub", "scale"):
                     self.assertIn(got[key], lines)
+                total = re.search(r"simulated ([0-9.]+) s", got["yours"]).group(1)
+                self.assertIn("Your strategy, simulated", got["numbers"])
+                self.assertIn(total, got["numbers"])
                 if "--allow-filled" in argv:
                     self.assertIn(got["filled-warning"], lines)
                     self.assertTrue(got["filled-warning"].startswith("WARNING: this result "
@@ -320,15 +380,70 @@ class WetPageScript(unittest.TestCase):
                     self.assertEqual(got["filled-warning"], "")
 
     def test_refusals_read_as_the_command_line_prints_them(self):
-        for link, argv in (("#driver=D01&inters=0&slicks=5", ["D01", "--slicks", "+5"]),
-                           ("#driver=D01&inters=6&slicks=0", ["D01", "--inters", "+6"]),
+        """The model's refusals are the command line's, word for word; the page says which laps
+        and why in a few words first. A strategy that is not a strategy for this race (a stop
+        outside it) is caught by the page's editor, in its own words, before the model."""
+        link, argv = "#driver=D01&inters=0&slicks=5", ["D01", "--slicks", "+5"]
+        got = self.run_page(self.page, link)
+        code, text = self.cli(argv)
+        self.assertEqual(code, 1)
+        self.assertEqual(got["refusal-line"], text.strip())
+        self.assertEqual(got["verdict"], "Refused.")
+        self.assertIn("Refused (strict mode, the default)", got["invalid"])
+        self.assertIn("Inters on laps 24-25: 0 cars ran a clean lap on inters then", got["invalid"])
+        self.assertIn("are needed", got["invalid"])
+        self.assertIn("As python -m f1sim.wet says it", got["invalid"])
+        for link, argv in (("#driver=D01&inters=6&slicks=0", ["D01", "--inters", "+6"]),
                            ("#driver=D01&s=M-30-H", ["D01", "--strategy", "M 30 H"]),
                            ("#driver=D16&inters=0&slicks=9", ["D16", "--slicks", "+9"])):
             with self.subTest(link=link):
                 got = self.run_page(self.page, link)
                 code, text = self.cli(argv)
                 self.assertEqual(code, 1)
-                self.assertEqual(got["refusal-line"], text.strip())
+                if text.startswith("Testland 2024:"):             # the model's own refusal
+                    self.assertEqual(got["refusal-line"], text.strip())
+                    self.assertEqual(got["verdict"], "Refused.")
+                else:                                             # the editor's
+                    lap = re.search(r"pit lap (\d+)", text).group(1)
+                    self.assertIn(f"lap {lap} is outside the race", got["refusal-line"])
+                    self.assertEqual(got["verdict"], "No result.")
+
+    def test_laps_for_the_track_view_add_up(self):
+        """wtShape hands the track view the wet simulator's own laps: the same total, and each
+        lap's time is its base plus its losses; no wear."""
+        data = json.loads(data_block(self.page))
+        script = ("var D = %s;\nvar NAMES = {S: 'SOFT', M: 'MEDIUM', H: 'HARD', I: 'INTERMEDIATE', "
+                  "W: 'WET'};\n%s\nwtInit();\nvar out = [];\nD.drivers.forEach(function (drv) {\n"
+                  "  [[drv.real[0], drv.real[1]], [['MEDIUM', 'INTERMEDIATE', 'HARD'], [10, 20]]].forEach(function (s) {\n"
+                  "    var res; try { res = wtSimulate(drv, s[0], s[1], drv.laps, []); } catch (e) { return; }\n"
+                  "    var shaped = wtShape(drv, s[0], s[1], [0, 0, 0], res), sum = 0, worst = 0;\n"
+                  "    shaped.laps.forEach(function (r) { sum += r.time; worst = Math.max(worst, Math.abs(r.base + r.inLoss + r.outLoss + r.start - r.time)); });\n"
+                  "    out.push([drv.n, s[0], s[1], res.total, shaped.total, sum, worst, shaped.laps.some(function (r) { return 'worn' in r; })]);\n"
+                  "  });\n});\nconsole.log(JSON.stringify(out));\n") % (json.dumps(data), WET_JS)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "shape.js")
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write(script)
+            out = json.loads(subprocess.run(["node", path], capture_output=True, text=True,
+                                            timeout=60, check=True).stdout)
+        self.assertGreater(len(out), 17)
+        for n, comps, pits, total, shaped, added, worst, worn in out:
+            want = WetSimulator(self.race, fit_wet_model(self.race)).simulate(
+                n, Strategy(comps, pits), laps=next(d["laps"] for d in data["drivers"] if d["n"] == n)).total_time
+            self.assertAlmostEqual(total, want, delta=1e-6)
+            self.assertEqual(shaped, total)
+            self.assertAlmostEqual(added, total, delta=1e-6)
+            self.assertLess(worst, 1e-9)
+            self.assertFalse(worn)
+
+
+class OneScript(unittest.TestCase):
+    def test_no_function_is_named_twice(self):
+        """Dry and wet races share the page's one script and its one scope."""
+        names = re.findall(r"^  (?:async )?function (\w+)\(", _JS, re.M)
+        self.assertGreater(len(names), 150)
+        self.assertEqual([n for n in set(names) if names.count(n) > 1], [])
+        self.assertEqual(_JS.count(WET_JS.strip()[:60]), 1)
 
 
 if __name__ == "__main__":

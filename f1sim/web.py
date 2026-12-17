@@ -46,6 +46,7 @@ from f1sim.web_livery import LOGO_FOLDER, livery_data
 from f1sim.web_setting import setting_for
 from f1sim.web_track import TRACK_CSS, TRACK_JS, track_section
 from f1sim.web_traffic import TRAFFIC_JS, build_traffic_data, traffic_section
+from f1sim.web_wet import WET_CSS, WET_JS
 from f1sim.weather import (MEASURED_WEAR_PCT, MEASURED_WEAR_RACES, MEASURED_WEAR_STDERR,
                            MEASURED_WEAR_YEARS, TEMP_DELTA_LIMIT, WEAR_PCT_LIMIT, Z95, summarize)
 
@@ -330,7 +331,7 @@ main.desk { max-width: 1560px; padding: 18px 24px; }
 @media (max-width: 1000px) { #app { display: block; } main.desk { padding: 12px; }
   #app > .panel { position: static; max-height: none; margin-bottom: 18px; } .desk #verdict { font-size: 1.9rem; } }
 @media (prefers-reduced-motion: no-preference) { .grip::before { transition: width 0.12s, left 0.12s; } }
-""" + TRACK_CSS
+""" + WET_CSS + TRACK_CSS
 
 # The simulator below mirrors f1sim.sim.Simulator.simulate (no safety-car
 # hooks) operation for operation, so the totals match the Python ones.
@@ -345,14 +346,15 @@ _JS_BASE = r"""
       "numbers on this page.";
   });
   var D = JSON.parse($("f1-data").textContent);
+  var WETRACE = D.kind === "wet";            // a wet race: the wet-race model runs it (f1sim.web_wet)
   var svg = $("chart");
   var SVG_NS = svg.namespaceURI;
   var NAMES = {S: "SOFT", SOFT: "SOFT", M: "MEDIUM", MEDIUM: "MEDIUM", H: "HARD", HARD: "HARD",
     I: "INTERMEDIATE", INTER: "INTERMEDIATE", INTERMEDIATE: "INTERMEDIATE", W: "WET", WET: "WET"};
   var SHORT = {SOFT: "S", MEDIUM: "M", HARD: "H", INTERMEDIATE: "I", WET: "W"};
   var narrowQuery = window.matchMedia("(max-width: 600px)");
-  var WEAR_DEFAULT = D.weather.wearDefault;   // measured across races (f1sim.weather)
-  var state = {drv: null, comps: [], pits: [], temp: 0, wear: WEAR_DEFAULT};
+  var WEAR_DEFAULT = WETRACE ? 0 : D.weather.wearDefault;   // measured across races (f1sim.weather)
+  var state = {drv: null, comps: [], pits: [], temp: 0, wear: WEAR_DEFAULT, allowFilled: false};
   var inputs = {comp: [], num: [], range: [], legend: []};
   var lastHash = null;
   var lastRun = null;
@@ -388,6 +390,8 @@ _JS_BASE = r"""
     for (var i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
     return true;
   }
+  // a tyre this page can run: fitted by the tyre model, or offered by the wet model
+  function fitted(c) { return WETRACE ? D.compounds.indexOf(c) >= 0 : has(D.model, c); }
   function maxStops(drv) {
     return Math.max(D.maxStops, drv.real[1].length, drv.best ? drv.best[1].length : 0);
   }
@@ -396,7 +400,7 @@ _JS_BASE = r"""
   function problems(drv, comps, pits) {
     var out = [], laps = drv.laps;
     for (var c = 0; c < comps.length; c++) {
-      if (!has(D.model, comps[c])) out.push("Stint " + (c + 1) + ": " + comps[c] +
+      if (!fitted(comps[c])) out.push("Stint " + (c + 1) + ": " + comps[c] +
         " was not fitted for this race, so it cannot be simulated.");
     }
     if (comps.length !== pits.length + 1) out.push("Each stop needs a tyre after it.");
@@ -558,7 +562,7 @@ _JS_BASE = r"""
     });
     if (wantCompound) throw new Error("it ends with pit lap " + pits[pits.length - 1] + ": add the tyre fitted at that stop.");
     comps.forEach(function (c) {
-      if (!has(D.model, c)) throw new Error("the tyre model did not fit " + c + " for this race; fitted: " + D.compounds.join(", ") + ".");
+      if (!fitted(c)) throw new Error("the tyre model did not fit " + c + " for this race; fitted: " + D.compounds.join(", ") + ".");
     });
     if (pits.length > maxStops(drv)) throw new Error("it has " + pits.length + " stops; this page allows up to " + maxStops(drv) + ".");
     return {comps: comps, pits: pits};
@@ -612,7 +616,21 @@ _JS_BASE = r"""
       try { parsed = parseStrategy(h.s, drv); }
       catch (e) { linkMessage("The strategy in the link could not be read: " + e.message + " Showing the real strategy."); }
     }
-    setWeather(has(h, "t") ? Number(h.t) : 0, has(h, "w") ? Number(h.w) : WEAR_DEFAULT);
+    if (WETRACE) {
+      state.allowFilled = h.filled === "1";
+      $("allow-filled").checked = state.allowFilled;
+      // the wet page's older links: each switch moved by so many laps (f1sim.wet --inters, --slicks)
+      if (!parsed && !has(h, "s") && (has(h, "inters") || has(h, "slicks"))) {
+        var by = function (k) { var t = String(h[k] || "0").trim().replace(/^\+/, ""); return /^-?[0-9]+$/.test(t) ? parseInt(t, 10) : NaN; };
+        try {
+          if (isNaN(by("inters")) || isNaN(by("slicks"))) throw new Error("a switch move must be a whole number of laps");
+          parsed = wtShift(wtReal(drv), by("inters"), by("slicks"));
+        } catch (e) {
+          linkMessage("The switch move in the link cannot be made: " + wtSays(e.message) + ". Showing the real strategy.");
+          $("refusal-line").textContent = e.message;
+        }
+      }
+    } else setWeather(has(h, "t") ? Number(h.t) : 0, has(h, "w") ? Number(h.w) : WEAR_DEFAULT);
     loadDriver(drv, parsed);
     return true;
   }
@@ -626,6 +644,7 @@ _JS_BASE = r"""
     var h = "#" + (D.key ? "race=" + D.key + "&" : "") + "driver=" + encodeURIComponent(state.drv.code) + "&s=" +
       encodeURIComponent(shortText(state.comps, state.pits));
     if (state.temp !== 0 || state.wear !== WEAR_DEFAULT) h += "&t=" + state.temp + "&w=" + state.wear;
+    if (state.allowFilled) h += "&filled=1";
     if (h === window.location.hash) return;
     lastHash = h;
     try { window.history.replaceState(null, "", h); }
@@ -637,12 +656,16 @@ _JS_BASE = r"""
     state.drv = drv;
     $("driver").value = String(drv.n);
     $("real-line").textContent = "Real strategy: " + label(drv.real[0], drv.real[1]) + " (" +
-      plural(drv.real[1].length, "stop") + "), " + drv.laps + " laps.";
-    $("best").disabled = !drv.best;
-    $("best-line").textContent = drv.best ? "Model's best: " + label(drv.best[0], drv.best[1]) +
-      " (from the optimizer: 1 to " + D.bestMaxStops + " stops, two dry compounds, stints of " +
-      D.minStint + " laps up to each compound's cap)." :
-      "Model's best: no strategy fits the optimizer's limits for " + drv.laps + " laps.";
+      plural(drv.real[1].length, "stop") + "), " + drv.laps + " laps." + (WETRACE ? " Switches: " +
+      (wtSwitches(drv.real[0], drv.real[1]).map(function (f) { return f[1] + " on lap " + drv.real[1][f[0]]; }).join("; ") ||
+      "none between slicks and inters/wets") + "." : "");
+    if (!WETRACE) {         // a wet race has no model's best: the wet model has no optimizer
+      $("best").disabled = !drv.best;
+      $("best-line").textContent = drv.best ? "Model's best: " + label(drv.best[0], drv.best[1]) +
+        " (from the optimizer: 1 to " + D.bestMaxStops + " stops, two dry compounds, stints of " +
+        D.minStint + " laps up to each compound's cap)." :
+        "Model's best: no strategy fits the optimizer's limits for " + drv.laps + " laps.";
+    }
     var s = strategy || {comps: drv.real[0], pits: drv.real[1]};
     setStrategy(s.comps, s.pits);
   }
@@ -653,6 +676,10 @@ _JS_BASE = r"""
     update();
   }
   function otherCompound(c) {
+    if (WETRACE) {            // in the wet: the other tyre type, inters for slicks and medium for wetter ones
+      var want = wtGroup(c) === "SLICK" ? "INTERMEDIATE" : "MEDIUM";
+      if (D.compounds.indexOf(want) >= 0) return want;
+    }
     for (var i = 0; i < D.compounds.length; i++) if (D.compounds[i] !== c) return D.compounds[i];
     return c;
   }
@@ -803,6 +830,7 @@ _JS_BASE = r"""
     return out;
   }
   function update() {
+    if (WETRACE) { wtUpdate(); return; }
     var drv = state.drv, comps = state.comps.slice(), pits = state.pits.slice();
     inputs.legend.forEach(function (span, k) { span.textContent = stintLaps(k); });
     $("weather-line").textContent = weatherText();
@@ -978,7 +1006,7 @@ _JS_BASE = r"""
     var gaps = [], gap = 0.0;
     for (var i = 0; i < run.mine.laps.length; i++) {
       gap += run.mine.laps[i].time - run.real.laps[i].time;
-      gaps.push([run.mine.laps[i].lap, gap]);
+      gaps.push([run.mine.laps[i].lap, gap, run.mine.laps[i].filled]);
     }
     svg.setAttribute("aria-label", "Running gap by lap, your strategy minus the real one, " +
       "both simulated. After lap " + run.drv.laps + ": " + signed(gap, 2) + " s.");
@@ -1018,17 +1046,19 @@ _JS_BASE = r"""
     });
     var pts = gaps.map(function (g) { return x(g[0]).toFixed(1) + "," + y(g[1]).toFixed(1); });
     svgEl("polyline", {"class": "line gapline", points: pts.join(" ")}, svg);
-    gaps.forEach(function (g) {
-      var dot = svgEl("circle", {"class": "hit", cx: x(g[0]).toFixed(1), cy: y(g[1]).toFixed(1), r: 4}, svg);
-      svgEl("title", {}, dot, "Lap " + g[0] + ": " + signed(g[1], 2) + " s");
+    gaps.forEach(function (g) {          // a ring: your lap is filled, not measured (a wet race)
+      var dot = svgEl("circle", {"class": g[2] ? "ring" : "hit", cx: x(g[0]).toFixed(1), cy: y(g[1]).toFixed(1), r: g[2] ? 4.5 : 4}, svg);
+      svgEl("title", {}, dot, "Lap " + g[0] + ": " + signed(g[1], 2) + " s" + (g[2] ? "; your lap is filled, not measured" : ""));
     });
   }
 
+/*WET*/
 /*TRAFFIC*/
 /*TRACK*/
   // ---- start
-  selfCheck();
-  trStart();
+  var allGood = true;
+  if (WETRACE) { wtInit(); allGood = wtSelfCheck(); }
+  else { selfCheck(); trStart(); }
   var pick = $("driver");
   D.drivers.forEach(function (d) {
     var o = el("option", null, d.code + " " + d.name + (d.pos ? " (P" + d.pos + ")" : ""));
@@ -1042,16 +1072,20 @@ _JS_BASE = r"""
     }
   });
   $("stops").addEventListener("change", function () { setStops(parseInt($("stops").value, 10)); });
-  $("temp").addEventListener("input", function () { state.temp = readNumber("temp"); update(); });
-  $("wear").addEventListener("input", function () { state.wear = readNumber("wear"); update(); });
   $("reset").addEventListener("click", function () {
     linkMessage("");
     setStrategy(state.drv.real[0], state.drv.real[1]);
   });
-  $("best").addEventListener("click", function () {
-    linkMessage("");
-    if (state.drv.best) setStrategy(state.drv.best[0], state.drv.best[1]);
-  });
+  if (WETRACE) {
+    $("allow-filled").addEventListener("change", function () { state.allowFilled = !!$("allow-filled").checked; update(); });
+  } else {
+    $("temp").addEventListener("input", function () { state.temp = readNumber("temp"); update(); });
+    $("wear").addEventListener("input", function () { state.wear = readNumber("wear"); update(); });
+    $("best").addEventListener("click", function () {
+      linkMessage("");
+      if (state.drv.best) setStrategy(state.drv.best[0], state.drv.best[1]);
+    });
+  }
   window.addEventListener("hashchange", function () {
     if (window.location.hash === lastHash) return;
     var h = readHash();
@@ -1069,11 +1103,13 @@ _JS_BASE = r"""
     return;
   }
   if (!applyHash()) loadDriver(D.drivers[0], null);
+  if (WETRACE) window.f1Ready = allGood;
 })();
 """
 
-_JS = _JS_BASE.replace("/*TRAFFIC*/\n", TRAFFIC_JS).replace("/*TRACK*/\n", TRACK_JS)
-assert "/*TRAFFIC*/" not in _JS and "/*TRACK*/" not in _JS
+_JS = (_JS_BASE.replace("/*WET*/\n", WET_JS.lstrip("\n")).replace("/*TRAFFIC*/\n", TRAFFIC_JS)
+       .replace("/*TRACK*/\n", TRACK_JS))
+assert "/*TRAFFIC*/" not in _JS and "/*TRACK*/" not in _JS and "/*WET*/" not in _JS
 
 
 def _csp_hash(text: str) -> str:
@@ -1108,7 +1144,11 @@ def render_page(data: dict) -> str:
 
 def main_html(data: dict, menu: str = "", about: str = "") -> str:
     """What is inside the page's <main>. ``menu`` goes beside the title and ``about`` into the
-    last part: the season page's race menu and the races it leaves out (``f1sim.web_season``)."""
+    last part: the season page's race menu and the races it leaves out (``f1sim.web_season``).
+    A wet race's data (``f1sim.web_wet``) gets the wet race's layout."""
+    if data.get("kind") == "wet":
+        from f1sim.web_wet import wet_main_html
+        return wet_main_html(data, menu, about)
     race = data["race"]
     pit = data["pit"]
     caps = ", ".join(f"{c} {n} laps" for c, n in data["caps"].items())

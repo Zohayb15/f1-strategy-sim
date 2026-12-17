@@ -6,8 +6,9 @@ its own text and data. A small script at the start unpacks the race that the add
 names (#race=monza) and starts the page on it. Choosing another race in the menu loads
 the page again on that race, so nothing of the last one is left behind.
 
-A race that the dry model cannot simulate (a wet one) stays in the menu, greyed out, and
-the page says why.
+A wet race, which the dry model cannot simulate, is run by the wet-race model instead
+(``f1sim.web_wet``): the same page and the same script, with the wet model's data. A race
+that neither can simulate stays in the menu, greyed out, and the page says why.
 
     python -m f1sim.web 2024 all --html 2024.html
 """
@@ -26,6 +27,7 @@ from f1sim.compare import _esc
 from f1sim.data import OpenF1Client, OpenF1Error, _fold, load_race
 from f1sim.track import build_track
 from f1sim.tyres import fit_tyre_model
+from f1sim.web_wet import build_wet_page_data
 
 WET = ("INTERMEDIATE", "WET")
 
@@ -43,7 +45,8 @@ def race_label(session: dict) -> str:
 def build_season(year: int, client: OpenF1Client | None = None, track: bool = True,
                  logos: Path | None = None, say: Callable[[str], None] = lambda text: None) -> list[dict]:
     """Every race of ``year`` in calendar order: {key, label, data, why}. ``data`` is
-    ``build_page_data``'s, or None with the reason in ``why``."""
+    ``build_page_data``'s, or for a wet race that the dry model cannot simulate
+    ``build_wet_page_data``'s, or None with the reason in ``why``."""
     from f1sim.web import build_page_data
     client = client or OpenF1Client()
     sessions = [s for s in client.get("sessions", year=year, session_name="Race")
@@ -54,16 +57,15 @@ def build_season(year: int, client: OpenF1Client | None = None, track: bool = Tr
     for session in sorted(sessions, key=lambda s: str(s.get("date_start") or "")):
         item = {"key": race_key(session["location"]), "label": race_label(session), "data": None, "why": ""}
         out.append(item)
-        race = None
+        race, circuit, note = None, None, "left out with --no-track"
         try:
             race = load_race(year, session["location"], client)
-            model = fit_tyre_model(race)
-            circuit, note = None, "left out with --no-track"
             if track:
                 try:
                     circuit, note = build_track(race, client), ""
                 except (ValueError, OpenF1Error) as error:
                     note = str(error)
+            model = fit_tyre_model(race)
             data = build_page_data(race, model, track=circuit, track_note=note, logos=logos)
             if data["drivers"]:
                 item["data"] = data
@@ -72,8 +74,16 @@ def build_season(year: int, client: OpenF1Client | None = None, track: bool = Tr
         except (LookupError, OpenF1Error, ValueError) as error:
             item["why"] = str(error)
         if not item["data"] and race and any(s.get("compound") in WET for s in race.stints):
-            item["why"] = "a wet race, and this page simulates dry tyres only"
-        say(f"{item['label']}: " + (f"{len(item['data']['drivers'])} drivers, "
+            try:          # a wet race: the wet-race model runs it
+                data = build_wet_page_data(race, track=circuit, track_note=note, logos=logos)
+                if data["drivers"]:
+                    item["data"], item["why"] = data, ""
+                else:
+                    item["why"] = "a wet race, and the wet-race model can simulate no driver of it"
+            except (LookupError, OpenF1Error, ValueError) as error:
+                item["why"] = f"a wet race, and the wet-race model cannot simulate it ({error})"
+        say(f"{item['label']}: " + (f"{len(item['data']['drivers'])} drivers"
+            + (" (wet)" if item["data"].get("kind") == "wet" else "") + ", "
             + ("track view" if item["data"]["track"] else f"no track view ({item['data']['trackNote']})")
             if item["data"] else f"left out ({item['why']})"))
     return out
@@ -82,7 +92,8 @@ def build_season(year: int, client: OpenF1Client | None = None, track: bool = Tr
 def _menu(races: list[dict], key: str) -> str:
     options = "".join(
         f"<option value=\"{r['key']}\"{' selected' if r['key'] == key else ''}{'' if r['data'] else ' disabled'}>"
-        f"{_esc(r['label'])}{'' if r['data'] else ' (not here)'}</option>" for r in races)
+        f"{_esc(r['label'])}{'' if r['data'] else ' (not here)'}"
+        f"{' (wet)' if r['data'] and r['data'].get('kind') == 'wet' else ''}</option>" for r in races)
     return f"<label class=\"race\">Race <select id=\"race\">{options}</select></label>"
 
 

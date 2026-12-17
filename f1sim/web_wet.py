@@ -1,20 +1,22 @@
-"""Write one static web page to try switch laps for a wet race in the browser.
+"""A wet race in the strategy page: the page of ``f1sim.web``, run by the wet-race model.
 
-The wet sibling of ``f1sim.web``: plain HTML with inline CSS and JavaScript,
-no frameworks, no external files and no network requests (a
-Content-Security-Policy in the page blocks them). It embeds what
-``f1sim.wet.WetSimulator`` needs, as JSON: the measured track condition per
-lap and tyre type (and how many cars it came from), the fill relations, the
-safety car / VSC / red flag lap times, the pit loss, and per driver the pace,
-neutral laps, real strategy and real lap times. The JavaScript recomputes
-``WetSimulator.simulate`` with the same fill rules and the same strict mode
-as ``python -m f1sim.wet`` (it refuses with the same reasons; a checkbox does
-what ``--allow-filled`` does), and on load checks itself against outcomes
-from Python: totals and filled-lap counts within ``CHECK_TOLERANCE``, and the
-exact text of every refusal.
+The page looks and works like a dry race's (driver, stops on the lap strip, tyres, the 3D
+track view), but the laps come from ``f1sim.wet.WetSimulator`` instead of the tyre model.
+It embeds, as JSON, what the wet simulator needs: the measured track condition per lap and
+tyre type (and how many cars it came from), the fill relations, the safety car / VSC / red
+flag lap times, the pit loss, and per driver the pace, neutral laps, real strategy and real
+lap times. The JavaScript (``WET_JS``, part of the page's one script) recomputes
+``WetSimulator.simulate`` with the same fill rules and the same strict mode as
+``python -m f1sim.wet`` (it refuses with the same reasons; a checkbox does what
+``--allow-filled`` does), and on load checks itself against outcomes from Python: totals
+and filled-lap counts within ``CHECK_TOLERANCE``, and the exact text of every refusal.
 
-The page is made on your machine from the local race cache and is not meant
-to be committed: OpenF1 data is CC BY-NC-SA (non-commercial).
+What the wet model does not have is left out of the page, not faked: the model's best,
+the weather what-if, tyre wear figures and the traffic view. The track view gets the other
+cars' real line crossings (``ghosts_data``) and a picture of the rain (``wet_picture``).
+
+The page is made on your machine from the local race cache and is not meant to be
+committed: OpenF1 data is CC BY-NC-SA (non-commercial).
 
 Usage:
     from f1sim.web_wet import build_wet_page_data, render_wet_page
@@ -22,7 +24,7 @@ Usage:
 
     write_page(render_wet_page(build_wet_page_data(race)), "silverstone.html")
 
-Command line (in ``f1sim.wet``):
+Command line (in ``f1sim.wet``; ``f1sim.web 2024 all`` puts wet races in the season page):
     python -m f1sim.wet 2024 Silverstone --html silverstone.html
 """
 
@@ -32,11 +34,10 @@ import random
 from pathlib import Path
 
 from f1sim.compare import _esc
-from f1sim.data import Race
+from f1sim.data import OpenF1Client, OpenF1Error, Race
 from f1sim.sim import (Strategy, _ascii, _by_position, _not_classified, _who, completed_laps,
                        real_strategy, span_lap_times)
 from f1sim.tyres import DRY_COMPOUNDS, MIN_DRIVER_LAPS
-from f1sim.web import _PAGE_CSS, _csp_hash, embed_json, write_page
 from f1sim.wet import (GROUPS, INTER, MAX_GAP, MIN_CARS, SHIFT_RANGE, SLICK, TO_SLICKS, TO_WET,
                        WET, WET_COMPOUNDS, WetSimulator, _prepare, _require_wet, filled_on,
                        fit_wet_model, group_of, holdout_stats, lazy_borrow, neutral_stop_text,
@@ -50,6 +51,14 @@ COMBOS = 3                # self-check shifts that move both switch kinds at onc
 # for the first driver; "{real}" is that driver's real strategy.
 CHECK_TEXTS = ("", "M 20", "20 M", "M 20 30 H", "M H", "M 2.5 H", "X 20 H", "M 30 H 20 S",
                "M 0 H", "M 999 H", "{real}", "W", "I")
+# The track view draws a lap this many times the reference lap as a stoppage: driven at
+# TRACK_SLOW times the reference lap, then standing (f1sim.web_track, tkHoldOf).
+TRACK_HOLD = 3.0
+TRACK_SLOW = 1.6
+# The road's look: how much of a whole field on inters makes it wet (wets count 1), and how
+# fast the look follows (it gets wet quicker than it dries).
+INTER_WET = 0.7
+WETTING, DRYING = 0.6, 0.3
 
 # --------------------------------------------------------------------------
 # Data
@@ -106,8 +115,76 @@ def sample_wet_strategies(rng: random.Random, real: Strategy, laps: int, first: 
     return out
 
 
-def build_wet_page_data(race: Race, borrow=None, seed: int = 1,
-                        samples: int = SAMPLES) -> dict:
+def ghosts_data(race: Race) -> list[dict]:
+    """The other cars of the track view: what of the dry page's ``traffic.ghosts`` the view
+    reads, and nothing more. Per car: number, code, the real time it crossed the line to end
+    each lap (a list by lap, None where it did not) and its real in-laps."""
+    from f1sim.traffic import lap_crossings, pit_laps_of
+    out = []
+    for d, ends in sorted(lap_crossings(race).items()):
+        if not ends:
+            continue
+        cross: list = [None] * (max(ends) + 1)
+        for n, t in ends.items():
+            cross[n] = round(t, 3)
+        out.append({"n": d, "code": _who(race, d), "cross": cross,
+                    "ins": sorted(pit_laps_of(race, d)[0])})
+    return out
+
+
+def _share(values: list[bool]) -> float:
+    return sum(values) / len(values) if values else 0.0
+
+
+def wet_picture(race: Race, ghosts: list[dict]) -> dict:
+    """``D.wet``: for the picture only, one number 0 to 1 per race lap (index 0 = lap 1).
+
+    ``rain``: the share of OpenF1's rain readings (only yes or no) taken in that lap, from the
+    moment the first car began it to the moment the first car ended it; a lap with no reading
+    takes the nearest one. ``wet``: how wet the road looks: the rain, or the share of the cars
+    running that lap on inters (x ``INTER_WET``) or wets (x 1), whichever is more, followed
+    lap by lap, faster when it gets wetter than when it dries."""
+    from f1sim.tyres import _parse_time
+    from f1sim.weather import _readings
+    laps = race.total_laps
+    readings = [(t, bool(row.get("rainfall"))) for t, row in _readings(race)]
+    ends: dict[int, float] = {}
+    for g in ghosts:
+        for n, t in enumerate(g["cross"]):
+            if t is not None:
+                ends[n] = min(ends.get(n, t), t)
+    firsts = [_parse_time(lap.get("date_start")) for lap in race.laps if lap.get("lap_number") == 1]
+    firsts = [t for t in firsts if t is not None]
+    if firsts:
+        ends[0] = min(firsts)
+    tyre: dict[int, dict[int, str]] = {}
+    for s in race_stints(race):
+        d, a, b = s.get("driver_number"), s.get("lap_start"), s.get("lap_end")
+        if d is None or a is None:
+            continue
+        for n in range(a, (b or laps) + 1):
+            tyre.setdefault(d, {})[n] = group_of(s.get("compound"))
+    rain, wet, look = [], [], None
+    for n in range(1, laps + 1):
+        a, b = ends.get(n - 1), ends.get(n)
+        inside = [r for t, r in readings if a is not None and b is not None and a <= t < b]
+        if not inside and readings:
+            mid = (a + b) / 2 if a is not None and b is not None else (a if a is not None else b)
+            inside = [min(readings, key=lambda x: abs(x[0] - mid))[1]] if mid is not None else []
+        r = _share(inside)
+        running = [g["n"] for g in ghosts if n < len(g["cross"]) and g["cross"][n] is not None]
+        groups = [tyre.get(d, {}).get(n) for d in running]
+        cars = INTER_WET * _share([x == INTER for x in groups]) + _share([x == WET for x in groups])
+        target = min(1.0, max(r, cars))
+        look = target if look is None else look + (target - look) * (WETTING if target > look else DRYING)
+        rain.append(round(r, 3))
+        wet.append(round(min(1.0, max(0.0, look)), 3))
+    return {"rain": rain, "wet": wet}
+
+
+def build_wet_page_data(race: Race, borrow=None, seed: int = 1, samples: int = SAMPLES,
+                        track: dict | None = None, track_note: str = "",
+                        logos: Path | None = None) -> dict:
     """Everything the page embeds, as plain JSON-ready values.
 
     Drivers: classified finishers with a fitted pace whose real strategy can
@@ -118,8 +195,12 @@ def build_wet_page_data(race: Race, borrow=None, seed: int = 1,
     switch shifts, and ["p", text, strict, outcome] for strategy texts; an
     outcome is [total, filled laps] or the refusal's index in ``messages``.
     ``borrow``: as for ``f1sim.wet.estimate_wet_pit_loss`` (default
-    ``lazy_borrow``, as on the command line). Raises ValueError for a race
-    with no wet-tyre laps or nothing to fit."""
+    ``lazy_borrow``, as on the command line). ``track``: the circuit from
+    ``f1sim.track.build_track`` for the track view, or None with the reason in
+    ``track_note``; ``logos`` as for ``f1sim.web.build_page_data``. Raises ValueError
+    for a race with no wet-tyre laps or nothing to fit."""
+    from f1sim.web_livery import livery_data
+    from f1sim.web_setting import setting_for
     _require_wet(race)
     borrow = borrow or lazy_borrow(race)
     rows = _prepare(race)
@@ -212,7 +293,10 @@ def build_wet_page_data(race: Race, borrow=None, seed: int = 1,
                     messages.append(c[-1])
                 c[-1] = index[c[-1]]
     pl = sim.pit_loss
+    ghosts = ghosts_data(race)
     return {
+        # a wet race: f1sim.web's page runs WET_JS instead of the tyre model
+        "kind": "wet",
         # refusal texts; a check's outcome is [total, filled laps] or an index here
         "messages": messages,
         "race": model.race_name, "raceLaps": race.total_laps, "startLap": first,
@@ -241,6 +325,15 @@ def build_wet_page_data(race: Race, borrow=None, seed: int = 1,
         "conditionRows": _condition_rows(model, race),
         "tolerance": CHECK_TOLERANCE, "drivers": drivers, "skipped": skipped,
         "warnings": list(model.warnings),
+        # what the dry page's editor reads: up to 3 stops, no caps or shortest stint, no start loss
+        "maxStops": 3, "caps": {}, "minStint": 0, "start": 0,
+        # the track view (f1sim.web_track): the circuit, the other cars, the place, the rain
+        "track": track, "trackNote": track_note,
+        "ghosts": ghosts if track else [],
+        "setting": setting_for(str(race.session.get("circuit_short_name") or "")),
+        "livery": livery_data(race, logos if track else None),
+        "wet": wet_picture(race, ghosts),
+        "hold": [TRACK_HOLD, TRACK_SLOW],
     }
 
 
@@ -280,325 +373,320 @@ def _condition_rows(model, race: Race) -> list:
     return out
 
 
+def _neutral(data: dict, lap: int) -> float:
+    """The field's median time of a neutral lap (keys are numbers, or text once through JSON)."""
+    n = data["neutral"]
+    return n[lap] if lap in n else n[str(lap)]
+
+
+def stoppage(data: dict) -> tuple[list[int], list[int]]:
+    """(red flag laps, the laps of them the track view draws as a stoppage)."""
+    t = data.get("track")
+    long = [] if not t else [int(n) for n, s in data["neutral"].items()
+                            if int(n) in data["red"] and s > TRACK_HOLD * t["seconds"]]
+    return data["red"], sorted(long)
+
+
+def _laps_text(laps: list[int]) -> str:
+    if not laps:
+        return ""
+    if laps == list(range(laps[0], laps[-1] + 1)) and len(laps) > 1:
+        return f"laps {laps[0]}-{laps[-1]}"
+    return ("lap " if len(laps) == 1 else "laps ") + ", ".join(str(n) for n in laps)
+
+
+def little_changes(data: dict) -> str:
+    """Why changing a stop changes little, where it does: only one tyre type was measured."""
+    if len(data["groups"]) != 1:
+        return ""
+    name = {INTER: "inters", WET: "wets", SLICK: "slicks"}[data["groups"][0]]
+    return ("Changing a stop changes little here. Only " + name + " were measured at this "
+            "race, so other tyres are refused, and the wet model has no tyre wear, so new tyres "
+            "are no faster. Moving a stop only changes what it costs: a full stop under green "
+            "flags, less under a safety car or VSC" + (", nothing in the red flag" if data["red"]
+                                                       else "") + ".")
+
+
 # --------------------------------------------------------------------------
 # Page
 # --------------------------------------------------------------------------
 
-_WET_CSS = _PAGE_CSS + """
-.refusal { border: 2px solid var(--bad); border-radius: 8px; padding: 6px 12px; }
-.refusal p { margin: 0.3em 0; }
+# For the page's stylesheet (f1sim.web): what only a wet race uses.
+WET_CSS = """
 .warnbox { color: var(--warn); font-weight: 600; }
-fieldset.shift { border: 1px solid var(--grid); border-radius: 8px; margin: 8px 0;
-  padding: 4px 12px 10px; }
-input[type=text] { flex: 1 1 220px; min-width: 0; }
-input[type=checkbox] { width: 22px; height: 22px; min-height: 0; margin: 0; accent-color: var(--s2); }
 .check-row { display: flex; align-items: center; gap: 10px; margin: 0.6em 0; }
 .check-row label { font-weight: 600; }
+.check-row input[type=checkbox] { width: 22px; height: 22px; min-height: 0; margin: 0; accent-color: var(--s2); }
 tr.filled td { color: var(--warn); }
 tr.changed td.lap::after { content: " *"; }
 td.f { color: var(--warn); }
 td.x { color: var(--muted); }
-details { margin: 0.8em 0; }
-summary { cursor: pointer; font-weight: 600; min-height: 32px; }
 button.try { min-height: 32px; padding: 2px 10px; }
 svg .ring { fill: var(--bg); stroke: var(--s2); stroke-width: 2; }
 .key.ring { width: 10px; height: 10px; border: 2px solid var(--s2); border-radius: 50%; }
+.plain { border-left: 3px solid var(--warn); padding-left: 10px; }
 """
 
-# The simulator below mirrors f1sim.wet.WetSimulator.simulate, the fill rules
-# of WetModel.value, strict mode, shift_switches, compare.parse_strategy and the
-# command line's what-if text, operation for operation and message for message.
-_WET_JS = r"""
-(function () {
-  "use strict";
-  var $ = function (id) { return document.getElementById(id); };
-  var checkLine = $("selfcheck");
-  window.addEventListener("error", function (e) {
-    checkLine.className = "check bad";
-    checkLine.textContent = "The page script failed (" + e.message + "). Do not trust the " +
-      "numbers on this page.";
-  });
-  var D = JSON.parse($("f1-data").textContent);
-  var svg = $("chart");
-  var SVG_NS = svg.namespaceURI;
-  var SLICK = "SLICK", INTER = "INTERMEDIATE", WET = "WET", GROUPS = [SLICK, INTER, WET];
-  var PLURAL = {SLICK: "slicks", INTERMEDIATE: "inters", WET: "wets"};
-  var DRY = {SOFT: 1, MEDIUM: 1, HARD: 1};
-  var NAMES = {S: "SOFT", SOFT: "SOFT", M: "MEDIUM", MEDIUM: "MEDIUM", H: "HARD", HARD: "HARD",
-    I: "INTERMEDIATE", INTER: "INTERMEDIATE", INTERMEDIATE: "INTERMEDIATE", W: "WET", WET: "WET"};
-  var SHORT = {SOFT: "S", MEDIUM: "M", HARD: "H", INTERMEDIATE: "I", WET: "W"};
-  var EXAMPLE = "e.g. 'M 20 H' or 'MEDIUM 15 HARD 35 MEDIUM'";
-  var MEASURED = "measured", ESTIMATED = "estimated", INTERPOLATED = "interpolated",
-    NEUTRAL = "neutral", START = "start";
-  var TO_WET = "to wet tyres", TO_SLICKS = "to slicks";
-  var narrowQuery = window.matchMedia("(max-width: 600px)");
-  var state = {drv: null, mode: "shift", toWet: 0, toSlicks: 0, text: "", allowFilled: false};
-  var lastHash = null, lastRun = null, realRun = null;
+# The wet simulator, inside the page's one script (f1sim.web): it mirrors
+# f1sim.wet.WetSimulator.simulate, the fill rules of WetModel.value, strict mode,
+# shift_switches, compare.parse_strategy and the command line's what-if text, operation for
+# operation and message for message. Every name starts with "wt": the page is one scope.
+WET_JS = r"""
+  // ---- a wet race (f1sim.web_wet): the wet-race model in place of the tyre model
+  var WT_SLICK = "SLICK", WT_INTER = "INTERMEDIATE", WT_WET = "WET", WT_GROUPS = [WT_SLICK, WT_INTER, WT_WET];
+  var WT_PLURAL = {SLICK: "slicks", INTERMEDIATE: "inters", WET: "wets"};
+  var WT_DRY = {SOFT: 1, MEDIUM: 1, HARD: 1};
+  var WT_EXAMPLE = "e.g. 'M 20 H' or 'MEDIUM 15 HARD 35 MEDIUM'";
+  var WT_MEASURED = "measured", WT_ESTIMATED = "estimated", WT_INTERPOLATED = "interpolated",
+    WT_NEUTRAL = "neutral", WT_START = "start";
+  var WT_TO_WET = "to wet tyres", WT_TO_SLICKS = "to slicks";
+  var WT_RED = {}, WT_LAPS = {};
 
-  // ---- small helpers
-  function el(tag, cls, text) {
-    var e = document.createElement(tag);
-    if (cls) e.className = cls;
-    if (text !== undefined && text !== null) e.textContent = text;
-    return e;
-  }
-  function clear(node) { while (node.firstChild) node.removeChild(node.firstChild); }
-  function has(obj, key) { return obj !== undefined && obj !== null && Object.prototype.hasOwnProperty.call(obj, key); }
-  function toSet(list) { var s = {}; (list || []).forEach(function (n) { s[n] = true; }); return s; }
-  function plural(n, word) { return n + " " + word + (n === 1 ? "" : "s"); }
-  function f2(v) { return v.toFixed(2); }
-  function signed(v, d) { return (v >= 0 ? "+" : "") + v.toFixed(d); }
-  function isWhole(v) { return typeof v === "number" && isFinite(v) && Math.floor(v) === v; }
-  function groupOf(c) { return has(DRY, c) ? SLICK : (c === INTER || c === WET ? c : null); }
-  function label(comps, pits) {
-    var parts = [comps[0]];
-    for (var k = 0; k < pits.length; k++) parts.push(String(pits[k]), comps[k + 1]);
-    return parts.join(" ");
-  }
-  function shortText(comps, pits) {
-    var parts = [SHORT[comps[0]]];
-    for (var k = 0; k < pits.length; k++) parts.push(String(pits[k]), SHORT[comps[k + 1]]);
-    return parts.join("-");
-  }
-  function refusal(message, extra) {
+  function wtHas(obj, key) { return obj !== undefined && obj !== null && Object.prototype.hasOwnProperty.call(obj, key); }
+  function wtSet(list) { var s = {}; (list || []).forEach(function (n) { s[n] = true; }); return s; }
+  function wtF2(v) { return v.toFixed(2); }
+  function wtSigned(v, d) { return (v >= 0 ? "+" : "") + v.toFixed(d); }
+  function wtGroup(c) { return wtHas(WT_DRY, c) ? WT_SLICK : (c === WT_INTER || c === WT_WET ? c : null); }
+  function wtRefusal(message, extra) {
     var e = new Error(message);
     Object.keys(extra || {}).forEach(function (k) { e[k] = extra[k]; });
     return e;
   }
+  function wtInit() {
+    WT_RED = wtSet(D.red);
+    WT_GROUPS.forEach(function (g) {
+      WT_LAPS[g] = Object.keys(D.cond).map(Number).filter(function (n) {
+        return wtHas(D.cond[n], g); }).sort(function (a, b) { return a - b; });
+    });
+    D.drivers.forEach(function (drv) { drv.nearSet = wtSet(drv.near); });
+  }
 
-  // ---- the model: WetModel.value (fill rules)
-  var RED = toSet(D.red);
-  var MEASURED_LAPS = {};
-  GROUPS.forEach(function (g) {
-    MEASURED_LAPS[g] = Object.keys(D.cond).map(Number).filter(function (n) {
-      return has(D.cond[n], g); }).sort(function (a, b) { return a - b; });
-  });
-  D.drivers.forEach(function (drv) { drv.nearSet = toSet(drv.near); });
-
-  function value(lap, group) {
+  // WetModel.value (fill rules)
+  function wtValue(lap, group) {
     var here = D.cond[lap] || {};
-    if (has(here, group)) return [here[group], MEASURED];
-    var laps = MEASURED_LAPS[group] || [];
+    if (wtHas(here, group)) return [here[group], WT_MEASURED];
+    var laps = WT_LAPS[group] || [];
     var before = laps.filter(function (n) { return lap - D.maxGap <= n && n < lap; });
     var after = laps.filter(function (n) { return lap < n && n <= lap + D.maxGap; });
     if (before.length && after.length) {
       var n0 = before[before.length - 1], n1 = after[0];
       var v0 = D.cond[n0][group], v1 = D.cond[n1][group];
-      return [v0 + (v1 - v0) * (lap - n0) / (n1 - n0), INTERPOLATED];
+      return [v0 + (v1 - v0) * (lap - n0) / (n1 - n0), WT_INTERPOLATED];
     }
     if (before.length || after.length) {
-      return [D.cond[before.length ? before[before.length - 1] : after[0]][group], INTERPOLATED];
+      return [D.cond[before.length ? before[before.length - 1] : after[0]][group], WT_INTERPOLATED];
     }
-    var rel = has(D.relations, group) ? D.relations[group] : null;
-    if (group !== SLICK && has(here, SLICK) && rel) return [rel[0] + rel[1] * here[SLICK], ESTIMATED];
+    var rel = wtHas(D.relations, group) ? D.relations[group] : null;
+    if (group !== WT_SLICK && wtHas(here, WT_SLICK) && rel) return [rel[0] + rel[1] * here[WT_SLICK], WT_ESTIMATED];
     var why;
     if (!laps.length) why = "no lap with " + group + " tyres was measured in the race";
-    else if (group === SLICK) why = "too few cars ran slicks on or near this lap, and slick " +
+    else if (group === WT_SLICK) why = "too few cars ran slicks on or near this lap, and slick " +
       "times are never guessed from wetter tyres";
     else if (!rel) why = "no lap had both " + group + " and slicks measured, to link them";
     else why = "too few cars ran slicks on this lap to estimate it from";
-    throw refusal(D.race + ": cannot simulate " + group + " on lap " + lap + ": " + why +
+    throw wtRefusal(D.race + ": cannot simulate " + group + " on lap " + lap + ": " + why +
       " (measured = " + D.minCars + "+ cars on a clean lap)", {cannot: true});
   }
-  function carsOn(n, g) { return has(D.cars[n], g) ? D.cars[n][g] : 0; }
+  function wtCars(n, g) { return wtHas(D.cars[n], g) ? D.cars[n][g] : 0; }
 
-  // ---- Strategy.check_laps / stints, tyre_laps, tyre_changes
-  function checkLaps(pits, laps, first) {
-    if (laps < 1) throw refusal("a race needs at least 1 lap, got " + laps);
-    if (laps < first) throw refusal("a race simulated from lap " + first + " needs at least " +
+  // Strategy.check_laps / stints, tyre_laps, tyre_changes
+  function wtCheckLaps(pits, laps, first) {
+    if (laps < 1) throw wtRefusal("a race needs at least 1 lap, got " + laps);
+    if (laps < first) throw wtRefusal("a race simulated from lap " + first + " needs at least " +
       first + " laps, got " + laps);
     pits.forEach(function (lap) {
-      if (lap < first) throw refusal("pit lap " + lap + " is before lap " + first + ", where the " +
+      if (lap < first) throw wtRefusal("pit lap " + lap + " is before lap " + first + ", where the " +
         "simulation starts (the restart); pit laps must be " + first + " to " + (laps - 1));
-      if (lap >= laps) throw refusal("pit lap " + lap + " is not inside a " + laps + "-lap race " +
+      if (lap >= laps) throw wtRefusal("pit lap " + lap + " is not inside a " + laps + "-lap race " +
         "(pit laps must be " + first + " to " + (laps - 1) + ")");
     });
   }
-  function stints(comps, pits, laps, first) {
-    checkLaps(pits, laps, first);
+  function wtStints(comps, pits, laps, first) {
+    wtCheckLaps(pits, laps, first);
     var starts = [first].concat(pits.map(function (p) { return p + 1; }));
     var ends = pits.concat([laps]);
     return comps.map(function (c, i) { return [c, starts[i], ends[i]]; });
   }
-  function tyreLaps(comps, pits, laps, first) {
+  function wtTyreLaps(comps, pits, laps, first) {
     var out = {};
-    stints(comps, pits, laps, first).forEach(function (s) {
-      for (var n = s[1]; n <= s[2]; n++) out[n] = groupOf(s[0]);
+    wtStints(comps, pits, laps, first).forEach(function (s) {
+      for (var n = s[1]; n <= s[2]; n++) out[n] = wtGroup(s[0]);
     });
     return out;
   }
-  function tyreChanges(real, mine, laps, first) {
-    var a = tyreLaps(real.comps, real.pits, laps, first), b = tyreLaps(mine.comps, mine.pits, laps, first);
+  function wtTyreChanges(real, mine, laps, first) {
+    var a = wtTyreLaps(real.comps, real.pits, laps, first), b = wtTyreLaps(mine.comps, mine.pits, laps, first);
     return Object.keys(b).map(Number).filter(function (n) { return a[n] !== b[n]; })
       .sort(function (x, y) { return x - y; });
   }
 
-  // ---- WetSimulator.simulate
-  function stopKind(lap, near) {
-    if (RED[lap] || RED[lap + 1]) return "red";
+  // WetSimulator.simulate
+  function wtStopKind(lap, near) {
+    if (WT_RED[lap] || WT_RED[lap + 1]) return "red";
     if (near[lap] || near[lap + 1]) return "neutral";
     return "green";
   }
-  function notMeasured(missing) {
+  function wtNotMeasured(missing) {
     var shortParts = [], parts = [];
-    GROUPS.forEach(function (group) {
+    WT_GROUPS.forEach(function (group) {
       var laps = missing.filter(function (m) { return m[1] === group; }).map(function (m) { return m[0]; });
       if (!laps.length) return;
-      shortParts.push(PLURAL[group] + " on lap(s) " + laps.join(", "));
+      shortParts.push(WT_PLURAL[group] + " on lap(s) " + laps.join(", "));
       var cars = laps.map(function (n) {
-        return "lap " + n + ": " + GROUPS.filter(function (g) { return g === group || carsOn(n, g); })
-          .map(function (g) { return PLURAL[g] + " " + carsOn(n, g); }).join(", ");
+        return "lap " + n + ": " + WT_GROUPS.filter(function (g) { return g === group || wtCars(n, g); })
+          .map(function (g) { return WT_PLURAL[g] + " " + wtCars(n, g); }).join(", ");
       }).join("; ");
-      parts.push(PLURAL[group] + " on lap(s) " + laps.join(", ") + " are not measured (cars on a " +
+      parts.push(WT_PLURAL[group] + " on lap(s) " + laps.join(", ") + " are not measured (cars on a " +
         "clean lap, " + cars + "; " + D.minCars + " needed)");
     });
-    return refusal(D.race + ": " + parts.join("; ") + ". The tyre there differs from the real " +
+    return wtRefusal(D.race + ": " + parts.join("; ") + ". The tyre there differs from the real " +
       "race, so a filled value would decide the answer; it is refused (--allow-filled permits " +
       "it, with a warning)", {notMeasured: true, short: "refused, not measured: " + shortParts.join("; "),
       laps: missing});
   }
-  function simulate(drv, comps, pits, laps, strictLaps) {
+  function wtSimulate(drv, comps, pits, laps, strictLaps) {
     var first = D.startLap, near = drv.nearSet, pl = D.pit, pace = drv.pace;
-    var all = stints(comps, pits, laps, first);
+    var all = wtStints(comps, pits, laps, first);
     var shareIn = pl.total ? pl.inLap / pl.total : 0.5;
     var inLoss = {}, outLoss = {};
     pits.forEach(function (pit) {
-      var kind = stopKind(pit, near);
+      var kind = wtStopKind(pit, near);
       var total = kind === "green" ? pl.total : (kind === "neutral" ? pl.neutralTotal : 0.0);
       if (kind === "green") { inLoss[pit] = pl.inLap; outLoss[pit + 1] = pl.outLap; }
       else { inLoss[pit] = total * shareIn; outLoss[pit + 1] = total * (1 - shareIn); }
     });
-    var strict = toSet(strictLaps), missing = [], rows = [], total = 0.0;
+    var strict = wtSet(strictLaps), missing = [], rows = [], total = 0.0;
     for (var s = 0; s < all.length; s++) {
-      var compound = all[s][0], group = groupOf(compound);
+      var compound = all[s][0], group = wtGroup(compound);
       for (var n = all[s][1]; n <= all[s][2]; n++) {
         var kinds = [], t, source;
         if (n === first && D.startValue !== null) {
-          t = pace + D.startValue; source = START; kinds.push(first === 1 ? "start" : "restart");
-        } else if (near[n] && has(D.neutral, n)) {
-          t = D.neutral[n]; source = NEUTRAL;
-        } else if (strict[n] && !has(D.cond[n], group)) {
+          t = pace + D.startValue; source = WT_START; kinds.push(first === 1 ? "start" : "restart");
+        } else if (near[n] && wtHas(D.neutral, n)) {
+          t = D.neutral[n]; source = WT_NEUTRAL;
+        } else if (strict[n] && !wtHas(D.cond[n], group)) {
           missing.push([n, group]);
           continue;
         } else {
-          var v = value(n, group);
+          var v = wtValue(n, group);
           t = pace + v[0]; source = v[1];
         }
-        if (has(outLoss, n)) { t += outLoss[n]; kinds.push("out"); }
-        if (has(inLoss, n)) { t += inLoss[n]; kinds.push("in"); }
+        if (wtHas(outLoss, n)) { t += outLoss[n]; kinds.push("out"); }
+        if (wtHas(inLoss, n)) { t += inLoss[n]; kinds.push("in"); }
         total += t;
         rows.push({lap: n, compound: compound, group: group, time: t,
-          kind: kinds.join("+") || "normal", source: source});
+          kind: kinds.join("+") || "normal", source: source,
+          inLoss: wtHas(inLoss, n) ? inLoss[n] : 0, outLoss: wtHas(outLoss, n) ? outLoss[n] : 0});
       }
     }
-    if (missing.length) throw notMeasured(missing);
+    if (missing.length) throw wtNotMeasured(missing);
     return {total: total, laps: rows};
   }
-  function isFilled(source) { return source === ESTIMATED || source === INTERPOLATED; }
-  function filledOn(result, laps) {
-    var s = toSet(laps);
-    return result.laps.filter(function (r) { return s[r.lap] && isFilled(r.source); }).length;
+  function wtFilled(source) { return source === WT_ESTIMATED || source === WT_INTERPOLATED; }
+  function wtFilledOn(result, laps) {
+    var s = wtSet(laps);
+    return result.laps.filter(function (r) { return s[r.lap] && wtFilled(r.source); }).length;
   }
 
-  // ---- switches and shift_switches
-  function switchesOf(comps, pits) {
+  // switches and shift_switches
+  function wtSwitches(comps, pits) {
     var out = [];
     for (var k = 0; k < pits.length; k++) {
-      var a = groupOf(comps[k]), b = groupOf(comps[k + 1]);
-      if (a === SLICK && (b === INTER || b === WET)) out.push([k, TO_WET]);
-      else if ((a === INTER || a === WET) && b === SLICK) out.push([k, TO_SLICKS]);
+      var a = wtGroup(comps[k]), b = wtGroup(comps[k + 1]);
+      if (a === WT_SLICK && (b === WT_INTER || b === WT_WET)) out.push([k, WT_TO_WET]);
+      else if ((a === WT_INTER || a === WT_WET) && b === WT_SLICK) out.push([k, WT_TO_SLICKS]);
     }
     return out;
   }
-  function shiftSwitches(real, toWet, toSlicks) {
-    var found = switchesOf(real.comps, real.pits);
+  function wtShift(real, toWet, toSlicks) {
+    var found = wtSwitches(real.comps, real.pits);
     var kinds = found.map(function (f) { return f[1]; });
-    if (toWet && kinds.indexOf(TO_WET) < 0) throw refusal("this driver never switched from " +
+    if (toWet && kinds.indexOf(WT_TO_WET) < 0) throw wtRefusal("this driver never switched from " +
       "slicks to inters or wets; use --strategy to give a whole strategy");
-    if (toSlicks && kinds.indexOf(TO_SLICKS) < 0) throw refusal("this driver never switched " +
+    if (toSlicks && kinds.indexOf(WT_TO_SLICKS) < 0) throw wtRefusal("this driver never switched " +
       "from inters or wets back to slicks; use --strategy to give a whole strategy");
     var pits = real.pits.slice();
-    found.forEach(function (f) { pits[f[0]] += f[1] === TO_WET ? toWet : toSlicks; });
+    found.forEach(function (f) { pits[f[0]] += f[1] === WT_TO_WET ? toWet : toSlicks; });
     for (var i = 1; i < pits.length; i++) {
-      if (pits[i] <= pits[i - 1]) throw refusal("the shift puts two stops out of order (" +
+      if (pits[i] <= pits[i - 1]) throw wtRefusal("the shift puts two stops out of order (" +
         pits[i - 1] + " then " + pits[i] + "); use --strategy to give a whole strategy");
     }
-    if (pits.length && pits[0] < 1) throw refusal("the shift moves a stop to lap " + pits[0] +
+    if (pits.length && pits[0] < 1) throw wtRefusal("the shift moves a stop to lap " + pits[0] +
       ", before lap 1");
     return {comps: real.comps.slice(), pits: pits};
   }
 
-  // ---- compare.parse_strategy (with the driver's laps and the start lap)
-  function asciiText(s) { return String(s).replace(/[^\x00-\x7f]/g, "?"); }
-  function parseStrategy(text, laps, first) {
+  // compare.parse_strategy (with the driver's laps and the start lap), for the self-check
+  function wtAscii(s) { return String(s).replace(/[^\x00-\x7f]/g, "?"); }
+  function wtParse(text, laps, first) {
     var tokens = String(text).trim().split(/[\s,>\-]+/).filter(function (t) { return t; });
-    if (!tokens.length) throw refusal("empty strategy: give compounds and pit laps, " + EXAMPLE);
+    if (!tokens.length) throw wtRefusal("empty strategy: give compounds and pit laps, " + WT_EXAMPLE);
     var comps = [], pits = [], wantCompound = true;
     tokens.forEach(function (token) {
       var word = token.toUpperCase();
       if (/^[0-9]+$/.test(token)) {
-        if (!comps.length) throw refusal("the strategy must start with a compound, not pit lap " +
-          token + "; " + EXAMPLE);
-        if (wantCompound) throw refusal("two pit laps in a row (" + pits[pits.length - 1] +
+        if (!comps.length) throw wtRefusal("the strategy must start with a compound, not pit lap " +
+          token + "; " + WT_EXAMPLE);
+        if (wantCompound) throw wtRefusal("two pit laps in a row (" + pits[pits.length - 1] +
           " then " + token + "): put the compound fitted at lap " + pits[pits.length - 1] +
           " between them");
         pits.push(parseInt(token, 10));
         wantCompound = true;
-      } else if (has(NAMES, word)) {
-        if (!wantCompound) throw refusal("two compounds in a row (" + comps[comps.length - 1] +
+      } else if (wtHas(NAMES, word)) {
+        if (!wantCompound) throw wtRefusal("two compounds in a row (" + comps[comps.length - 1] +
           " then " + NAMES[word] + "): put the pit lap between them, e.g. '" +
           comps[comps.length - 1] + " 20 " + NAMES[word] + "'");
         comps.push(NAMES[word]);
         wantCompound = false;
       } else if (/^[0-9]*\.[0-9]+$/.test(token)) {
-        throw refusal("pit lap " + token + " is not a whole lap number");
+        throw wtRefusal("pit lap " + token + " is not a whole lap number");
       } else {
-        throw refusal("unknown compound '" + asciiText(token) + "': use SOFT, MEDIUM or HARD " +
+        throw wtRefusal("unknown compound '" + wtAscii(token) + "': use SOFT, MEDIUM or HARD " +
           "(or S, M, H)");
       }
     });
-    if (wantCompound) throw refusal("the strategy ends with pit lap " + pits[pits.length - 1] +
-      ": add the compound fitted at that stop, " + EXAMPLE);
+    if (wantCompound) throw wtRefusal("the strategy ends with pit lap " + pits[pits.length - 1] +
+      ": add the compound fitted at that stop, " + WT_EXAMPLE);
     for (var i = 1; i < pits.length; i++) {
-      if (pits[i] <= pits[i - 1]) throw refusal("pit laps must go up: " + pits[i - 1] + " then " + pits[i]);
+      if (pits[i] <= pits[i - 1]) throw wtRefusal("pit laps must go up: " + pits[i - 1] + " then " + pits[i]);
     }
     pits.forEach(function (lap) {
-      if (lap < 1) throw refusal("pit lap " + lap + " is before lap 1");
-      if (lap < first) throw refusal("pit lap " + lap + " is before the restart on lap " + first +
+      if (lap < 1) throw wtRefusal("pit lap " + lap + " is before lap 1");
+      if (lap < first) throw wtRefusal("pit lap " + lap + " is before the restart on lap " + first +
         ": lap 1 was neutralised, so the race is simulated from lap " + first + " and the first " +
         "compound is the tyre at the restart");
-      if (lap >= laps) throw refusal("pit lap " + lap + " is out of range: the driver completed " +
+      if (lap >= laps) throw wtRefusal("pit lap " + lap + " is out of range: the driver completed " +
         laps + " laps, so pit laps (in-laps) must be " + first + " to " + (laps - 1));
     });
     return {comps: comps, pits: pits};
   }
 
-  // ---- the command line's what-if path (driver_report)
-  function realOf(drv) { return {comps: drv.real[0], pits: drv.real[1]}; }
-  function whatIf(drv, make, strict) {
-    var laps = drv.laps, first = D.startLap, real = realOf(drv);
+  // the command line's what-if path (driver_report)
+  function wtReal(drv) { return {comps: drv.real[0], pits: drv.real[1]}; }
+  function wtWhatIf(drv, make, strict) {
+    var laps = drv.laps, first = D.startLap, real = wtReal(drv);
     var mine = make(real);
-    checkLaps(mine.pits, laps, first);
-    var newTyre = tyreChanges(real, mine, laps, first);
-    var result = simulate(drv, mine.comps, mine.pits, laps, strict ? newTyre : []);
-    return {mine: mine, result: result, newTyre: newTyre, filled: filledOn(result, newTyre)};
+    wtCheckLaps(mine.pits, laps, first);
+    var newTyre = wtTyreChanges(real, mine, laps, first);
+    var result = wtSimulate(drv, mine.comps, mine.pits, laps, strict ? newTyre : []);
+    return {mine: mine, result: result, newTyre: newTyre, filled: wtFilledOn(result, newTyre)};
   }
-  function caseMaker(c) {
+  function wtCase(c) {
     if (c[0] === "s") return function () { return {comps: c[1], pits: c[2]}; };
-    if (c[0] === "w") return function (real) { return shiftSwitches(real, c[1], c[2]); };
-    return function (real, drv) { return parseStrategy(c[1], drv.laps, D.startLap); };
+    if (c[0] === "w") return function (real) { return wtShift(real, c[1], c[2]); };
+    return function (real, drv) { return wtParse(c[1], drv.laps, D.startLap); };
   }
 
-  // ---- self-check against the Python outcomes embedded in the page
-  function selfCheck() {
+  // the self-check against the Python outcomes embedded in the page
+  function wtSelfCheck() {
     var n = 0, ok = 0, worst = null;
     D.drivers.forEach(function (drv) {
       drv.checks.forEach(function (c) {
         n += 1;
-        var strict = c[c.length - 2], want = c[c.length - 1], make = caseMaker(c), got, good;
+        var strict = c[c.length - 2], want = c[c.length - 1], make = wtCase(c), got, good;
         if (typeof want === "number") want = D.messages[want];
         try {
-          var w = whatIf(drv, function (real) { return make(real, drv); }, strict);
+          var w = wtWhatIf(drv, function (real) { return make(real, drv); }, strict);
           got = [w.result.total, w.filled];
         } catch (e) { got = String(e.message); }
         if (typeof want === "string") good = got === want;
@@ -623,192 +711,138 @@ _WET_JS = r"""
     return ok === n;
   }
 
-  // ---- the link (#driver=LEC&inters=3&slicks=0 or #driver=LEC&s=M-22-I-37-S, &filled=1)
-  function readHash() {
-    var h = window.location.hash.replace(/^#/, "");
-    if (!h) return null;
-    var out = {};
-    h.split("&").forEach(function (part) {
-      var i = part.indexOf("=");
-      if (i < 0) return;
-      var v;
-      try { v = decodeURIComponent(part.slice(i + 1).replace(/\+/g, " ")); } catch (e) { v = ""; }
-      out[part.slice(0, i)] = v;
+  // ---- a wet race on the page: the wet simulator's own laps, in the shape the chart, the strip
+  // and the track view read (no wear: the cards leave it out)
+  function wtShape(drv, comps, pits, ages, res) {
+    var firsts = [D.startLap].concat(pits.map(function (p) { return p + 1; })), k = 0;
+    var rows = res.laps.map(function (r) {
+      while (k + 1 < firsts.length && r.lap >= firsts[k + 1]) k++;
+      return {lap: r.lap, compound: r.compound, group: r.group, age: (ages[k] || 0) + r.lap - firsts[k],
+        time: r.time, kind: r.kind, source: r.source, filled: wtFilled(r.source), start: 0,
+        inLoss: r.inLoss, outLoss: r.outLoss, base: r.time - r.inLoss - r.outLoss};
     });
-    return out;
-  }
-  function findDriver(text) {
-    var want = String(text).trim().toUpperCase();
-    for (var i = 0; i < D.drivers.length; i++) {
-      var d = D.drivers[i];
-      if (d.code.toUpperCase() === want || String(d.n) === want) return d;
-    }
-    return null;
-  }
-  function linkMessage(text) {
-    var m = $("link-msg");
-    m.textContent = text || "";
-    m.hidden = !text;
-  }
-  function shiftValue(text) {
-    var t = String(text).trim().replace(/^\+/, "");
-    return /^-?[0-9]+$/.test(t) ? parseInt(t, 10) : NaN;
-  }
-  function applyHash() {
-    var h = readHash();
-    linkMessage("");
-    if (!h || !has(h, "driver")) return false;
-    var drv = findDriver(h.driver);
-    if (!drv) {
-      linkMessage("The link names driver '" + h.driver + "', who is not on this page (see " +
-        "\"Drivers left out\"). Showing " + D.drivers[0].code + " instead.");
-      loadDriver(D.drivers[0]);
-      return true;
-    }
-    state.allowFilled = h.filled === "1";
-    $("allow-filled").checked = state.allowFilled;
-    loadDriver(drv, true);
-    if (has(h, "s")) {
-      state.mode = "text";
-      state.text = h.s.replace(/-/g, " ");
-    } else {
-      state.mode = "shift";
-      state.toWet = has(h, "inters") ? shiftValue(h.inters) : 0;
-      state.toSlicks = has(h, "slicks") ? shiftValue(h.slicks) : 0;
-    }
-    syncInputs();
-    update();
-    return true;
-  }
-  function writeHash() {
-    var h = "#driver=" + encodeURIComponent(state.drv.code);
-    if (state.mode === "text") h += "&s=" + encodeURIComponent(String(state.text).trim().split(/[\s,>\-]+/).join("-"));
-    else h += "&inters=" + state.toWet + "&slicks=" + state.toSlicks;
-    if (state.allowFilled) h += "&filled=1";
-    if (h === window.location.hash) return;
-    lastHash = h;
-    try { window.history.replaceState(null, "", h); } catch (e) { window.location.replace(h); }
-  }
-
-  // ---- the controls
-  function loadDriver(drv, keepState) {
-    state.drv = drv;
-    $("driver").value = String(drv.n);
-    var real = realOf(drv);
-    realRun = simulate(drv, real.comps, real.pits, drv.laps, []);
-    var found = switchesOf(real.comps, real.pits);
-    var sw = found.length ? found.map(function (f) { return f[1] + " on lap " + real.pits[f[0]]; }).join("; ") :
-      "none between slicks and inters/wets";
-    $("real-line").textContent = "Real strategy: " + label(real.comps, real.pits) + " (" +
-      plural(real.pits.length, "stop") + "), " + drv.laps + " laps. Switches: " + sw + ".";
-    var hasWet = found.some(function (f) { return f[1] === TO_WET; });
-    var hasSlicks = found.some(function (f) { return f[1] === TO_SLICKS; });
-    ["inters", "slicks"].forEach(function (id) {
-      var on = id === "inters" ? hasWet : hasSlicks;
-      $(id).disabled = !on; $(id + "-range").disabled = !on;
-      $(id + "-none").hidden = on;
+    var stints = comps.map(function (c, s) {
+      var last = s < pits.length ? pits[s] : drv.laps, time = 0;
+      rows.forEach(function (r) { if (r.lap >= firsts[s] && r.lap <= last) time += r.time; });
+      return {compound: c, first: firsts[s], last: last, age0: ages[s] || 0, time: time};
     });
-    var missing = drv.missing.length ? " (no real time for lap(s) [" + drv.missing.join(", ") + "])" : "";
-    $("real-sim").textContent = "Real strategy: real " + f2(drv.realTotal) + " s, simulated " +
-      f2(realRun.total) + " s, error " + signed(realRun.total - drv.realTotal, 2) + " s" + missing + ".";
-    var notes = $("driver-notes");
-    clear(notes);
-    drv.notes.forEach(function (n) { notes.appendChild(el("li", null, n)); });
-    notes.hidden = !drv.notes.length;
-    if (!keepState) {
-      state.mode = "shift"; state.toWet = 0; state.toSlicks = 0;
-      syncInputs();
-      update();
-    }
+    return {total: res.total, laps: rows, stints: stints};
   }
-  function syncInputs() {
-    $("inters").value = isWhole(state.toWet) ? String(state.toWet) : $("inters").value;
-    $("slicks").value = isWhole(state.toSlicks) ? String(state.toSlicks) : $("slicks").value;
-    if (isWhole(state.toWet)) $("inters-range").value = String(state.toWet);
-    if (isWhole(state.toSlicks)) $("slicks-range").value = String(state.toSlicks);
-    $("strategy").value = state.mode === "text" ? state.text : "";
-    $("mode-line").textContent = state.mode === "text" ?
-      "Using the strategy typed below; the switch moves are off. Move a switch to go back." :
-      "Using the switch moves; type a whole strategy below to try anything else.";
+  function wtRealRun(drv) {
+    if (!drv.wtReal) drv.wtReal = wtShape(drv, drv.real[0], drv.real[1], drv.real[2],
+      wtSimulate(drv, drv.real[0], drv.real[1], drv.laps, []));
+    return drv.wtReal;
   }
-  function current() {
-    var drv = state.drv;
-    if (state.mode === "text") {
-      return function (real) { return parseStrategy(state.text, drv.laps, D.startLap); };
-    }
-    return function (real) { return shiftSwitches(real, state.toWet, state.toSlicks); };
+  // the command line's refusal, with its flag named as this page's box
+  function wtSays(text) {
+    return String(text).replace("(--allow-filled permits it, with a warning)",
+      "(\"Allow filled laps\" permits it, with a warning)").replace(/; use --strategy to give a whole strategy$/, "");
   }
-
-  // ---- output
-  function cell(row, text, cls) { var c = el("td", cls, text); row.appendChild(c); return c; }
-  function headRow(table, names, numeric) {
-    var tr = el("tr");
-    names.forEach(function (name, i) { tr.appendChild(el("th", numeric[i] ? "n" : null, name)); });
-    table.appendChild(tr);
-  }
-  function sourceText(row) {
-    if (row.source === START) return D.startLap === 1 ? "start lap" : "restart lap";
-    if (row.source === NEUTRAL) return "safety car / VSC / red flag: field's time";
-    if (row.source === MEASURED) return "measured";
+  function wtSourceText(row) {
+    if (row.source === WT_START) return D.startLap === 1 ? "start lap" : "restart lap";
+    if (row.source === WT_NEUTRAL) return "safety car / VSC / red flag: field's time";
+    if (row.source === WT_MEASURED) return "measured";
     return "FILLED (" + row.source + ")";
   }
-  function validShift() {
-    var bad = [];
-    if (state.mode === "shift") {
-      if (!isWhole(state.toWet)) bad.push("Switch to inters/wets: enter a whole number of laps (- earlier, + later).");
-      if (!isWhole(state.toSlicks)) bad.push("Back to slicks: enter a whole number of laps (- earlier, + later).");
-    }
-    return bad;
+  // laps as runs: [36, 37, 38, 44, 45] -> "36-38 and 44-45"
+  function wtRuns(laps) {
+    var out = [], a = null, b = null;
+    laps.concat([null]).forEach(function (n) {
+      if (a !== null && n === b + 1) { b = n; return; }
+      if (a !== null) out.push(a === b ? String(a) : a + "-" + b);
+      a = b = n;
+    });
+    return out.length > 1 ? out.slice(0, -1).join(", ") + " and " + out[out.length - 1] : out[0];
   }
-  function update() {
-    var drv = state.drv, laps = drv.laps;
-    var refused = $("refused"), out = $("output");
-    writeHashSafe();
-    var bad = validShift();
-    var run = null, error = null;
-    if (!bad.length) {
-      try { run = whatIf(drv, current(), !state.allowFilled); } catch (e) { error = e; }
+  function wtSpan(c) { var lo = Math.min.apply(null, c), hi = Math.max.apply(null, c); return lo === hi ? String(lo) : lo + " to " + hi; }
+  // a strict-mode refusal in a few words: which laps, and how many cars ran each tyre then
+  function wtBrief(error) {
+    return WT_GROUPS.map(function (g) {
+      var laps = error.laps.filter(function (m) { return m[1] === g; }).map(function (m) { return m[0]; }), others = [];
+      if (!laps.length) return null;
+      WT_GROUPS.forEach(function (o) {
+        var c = laps.map(function (n) { return wtCars(n, o); });
+        if (o !== g && Math.max.apply(null, c) > 0) others.push(wtSpan(c) + " on " + WT_PLURAL[o]);
+      });
+      return {laps: WT_PLURAL[g] + " on lap" + (laps.length > 1 ? "s " : " ") + wtRuns(laps),
+        why: wtSpan(laps.map(function (n) { return wtCars(n, g); })) + " cars ran a clean lap on " + WT_PLURAL[g] +
+          " then, and " + D.minCars + " are needed" + (others.length ? " (" + others.join(", ") + ")" : "")};
+    }).filter(function (x) { return x; });
+  }
+  function wtRefused(bad, error) {
+    var inv = $("invalid"), msg = bad.length ? bad.join(" ") : error.message, brief = error && error.notMeasured ? wtBrief(error) : null;
+    clear(inv);
+    inv.appendChild(el("p", null, bad.length ? "No result: fix the problem below first." : brief ?
+      "Refused (strict mode, the default): your tyre differs from the real race on laps that are not measured." :
+      "Refused: the wet model cannot run this strategy."));
+    var ul = el("ul");
+    (bad.length ? bad : brief ? brief.map(function (b) { return b.laps.charAt(0).toUpperCase() + b.laps.slice(1) +
+      ": " + b.why + "."; }) : [wtSays(error.message)]).forEach(function (b) { ul.appendChild(el("li", null, b)); });
+    inv.appendChild(ul);
+    if (brief) {
+      inv.appendChild(el("p", "note", "Tick \"Allow filled laps\" to run it anyway: those laps are then filled " +
+        "from nearby laps or from the slick time, with a warning."));
+      var more = el("details", "quiet");
+      more.appendChild(el("summary", null, "As python -m f1sim.wet says it"));
+      more.appendChild(el("p", null, wtSays(error.message)));
+      inv.appendChild(more);
     }
-    switchTable();
+    inv.hidden = false;
+    $("refusal-line").textContent = msg;
+    var at = $("strip-msg");
+    if (at) {
+      at.textContent = "Refused: " + (brief ? brief.map(function (b) { return b.laps; }).join("; ") + " not measured" :
+        wtSays(msg).replace(D.race + ": ", "")) + ". The cars show the last strategy that ran.";
+      at.hidden = false;
+    }
+  }
+  function wtUpdate() {
+    var drv = state.drv, comps = state.comps.slice(), pits = state.pits.slice();
+    inputs.legend.forEach(function (span, k) { span.textContent = stintLaps(k); });
+    var bad = problems(drv, comps, pits), run = null, error = null;
+    if (!bad.length) {
+      try { run = wtWhatIf(drv, function () { return {comps: comps, pits: pits}; }, !state.allowFilled); }
+      catch (e) { error = e; }
+    }
     if (bad.length || error) {
-      clear(refused);
-      var head = bad.length ? "No result: fix this first." : (error.notMeasured ?
-        "Refused (strict mode, the default):" : "Refused:");
-      refused.appendChild(el("p", null, head));
-      var msg = el("p", null, bad.length ? bad.join(" ") : error.message);
-      msg.id = "refusal-text";
-      refused.appendChild(msg);
-      if (error && error.notMeasured) refused.appendChild(el("p", "note", "On this page, " +
-        "--allow-filled is the \"Allow filled laps\" box above. Tick it to run this what-if " +
-        "anyway, with a warning naming the filled laps."));
-      $("refusal-line").textContent = bad.length ? bad.join(" ") : error.message;
-      refused.hidden = false;
-      out.hidden = true;
-      lastRun = null;
-      drawChart();
+      wtRefused(bad, error);
+      $("wt-more").hidden = true;
+      $("verdict").textContent = bad.length ? "No result." : "Refused.";
+      $("verdict").className = "verdict";
+      $("verdict-sub").textContent = bad.length ? "Fix the strategy first (see above)." : "The wet model will not " +
+        "run this strategy: see why above.";
+      $("filled-warning").hidden = true; $("scale").textContent = "";
+      tkHide();
+      drawStrip();
       return;
     }
-    $("refusal-line").textContent = "";
-    refused.hidden = true;
-    out.hidden = false;
-
-    var real = realRun, mine = run.result, gain = real.total - mine.total;
+    $("invalid").hidden = true; $("refusal-line").textContent = "";
+    if ($("strip-msg")) $("strip-msg").hidden = true;
+    $("output").hidden = false; $("wt-more").hidden = false;
+    writeHash();
+    var ages = yourAges(drv, comps);
+    var real = wtRealRun(drv), mine = wtShape(drv, comps, pits, ages, run.result);
+    var delta = mine.total - real.total, gain = -delta;
+    var same = sameList(comps, drv.real[0]) && sameList(pits, drv.real[1]);
     var changed = [];
     for (var i = 0; i < real.laps.length; i++) {
       if (Math.abs(real.laps[i].time - mine.laps[i].time) > 1e-9) changed.push(real.laps[i].lap);
     }
-    var newSet = toSet(run.newTyre);
-    var filled = mine.laps.filter(function (r) { return newSet[r.lap] && isFilled(r.source); })
-      .map(function (r) { return r.lap; });
-    var filledSet = toSet(filled);
+    var newSet = wtSet(run.newTyre);
+    var filled = mine.laps.filter(function (r) { return newSet[r.lap] && r.filled; }).map(function (r) { return r.lap; });
+    var filledSet = wtSet(filled);
     var measuredChanged = changed.filter(function (n) { return !filledSet[n]; });
-    var same = label(run.mine.comps, run.mine.pits) === label(drv.real[0], drv.real[1]);
-    $("yours").textContent = "Yours: " + label(run.mine.comps, run.mine.pits) + ", simulated " +
-      f2(mine.total) + " s" + (same ? " (the real strategy)" : "");
-    $("verdict").textContent = same ? "This is the real strategy. Move a switch or type a " +
-      "strategy to compare." : "Your strategy is " + f2(Math.abs(gain)) + " s " +
-      (gain >= 0 ? "faster" : "slower") + " than the real one, both simulated (" + changed.length +
-      " laps differ; " + run.newTyre.length + " on a different tyre type).";
+    var verdict;
+    if (same) verdict = "This is the real strategy.";
+    else if (Math.abs(delta) < 0.05) verdict = "The same time as the real strategy (within 0.05 s).";
+    else verdict = Math.abs(delta).toFixed(1) + " s " + (delta > 0 ? "slower" : "faster") + " than the real strategy.";
+    $("verdict").textContent = verdict;
+    $("verdict").className = "verdict" + (same || Math.abs(delta) < 0.05 ? "" : delta > 0 ? " slow" : " fast");
+    $("verdict-sub").textContent = same ? "Both simulated by the wet-race model for " + drv.code + " over " +
+      drv.laps + " laps. Drag a stop on the strip under the track, or change a tyre, to compare." :
+      "Your strategy is " + wtF2(Math.abs(gain)) + " s " + (gain >= 0 ? "faster" : "slower") +
+      " than the real one, both simulated (" + changed.length + " laps differ; " + run.newTyre.length +
+      " on a different tyre type).";
     var warn = $("filled-warning");
     warn.textContent = filled.length ? "WARNING: this result rests on " + filled.length +
       " filled lap(s) (not measured: " + filled.join(", ") + ") where your tyre differs from " +
@@ -820,66 +854,80 @@ _WET_JS = r"""
     else if (D.perLap !== null) {
       var s = D.perLap * measuredChanged.length;
       var text = "Rough scale, measured laps only: the holdout misses this race by " +
-        f2(D.perLap) + " s per lap (mean abs); over " + measuredChanged.length + " changed " +
+        wtF2(D.perLap) + " s per lap (mean abs); over " + measuredChanged.length + " changed " +
         "measured laps that is about " + s.toFixed(1) + " s";
       if (filled.length) text += "; the " + filled.length + " filled lap(s) have no error figure.";
       else text += Math.abs(gain) < s ? ", more than the difference: too close to call." : ".";
       scale.textContent = text;
     } else scale.textContent = "No rough scale: the holdout could not test any driver at this race.";
+    $("yours").textContent = "Yours: " + label(comps, pits) + ", simulated " + wtF2(mine.total) + " s" +
+      (same ? " (the real strategy)" : "");
 
     var nums = $("numbers");
     clear(nums);
-    headRow(nums, ["", "Strategy", "Total, s"], [false, false, true]);
-    [["Your strategy, simulated", label(run.mine.comps, run.mine.pits), f2(mine.total), ""],
-     ["Real strategy, simulated", label(drv.real[0], drv.real[1]), f2(real.total), ""],
-     ["Difference, yours minus real", "", signed(mine.total - real.total, 2), "diff"],
-     ["Real race (sum of real lap times)", label(drv.real[0], drv.real[1]), f2(drv.realTotal), ""]
+    headRow(nums, ["", "Strategy", "Stops", "Total, s"], [false, false, true, true]);
+    [["Your strategy, simulated", label(comps, pits), pits.length, wtF2(mine.total), ""],
+     ["Real strategy, simulated", label(drv.real[0], drv.real[1]), drv.real[1].length, wtF2(real.total), ""],
+     ["Difference, yours minus real", "", "", wtSigned(delta, 2), "diff"],
+     ["Real race (sum of real lap times)", label(drv.real[0], drv.real[1]), drv.real[1].length, wtF2(drv.realTotal), ""]
     ].forEach(function (r) {
-      var tr = el("tr", r[3] || null);
-      cell(tr, r[0], "wrap"); cell(tr, r[1], "wrap"); cell(tr, r[2], "n");
+      var tr = el("tr", r[4] || null);
+      cell(tr, r[0], "wrap"); cell(tr, r[1], "wrap"); cell(tr, String(r[2]), "n"); cell(tr, r[3], "n");
       nums.appendChild(tr);
     });
+    var missing = drv.missing.length ? " (no real time for lap(s) [" + drv.missing.join(", ") + "])" : "";
+    $("vs-real").textContent = "Real strategy: real " + wtF2(drv.realTotal) + " s, simulated " +
+      wtF2(real.total) + " s, error " + wtSigned(real.total - drv.realTotal, 2) + " s" + missing + ".";
+    var notes = $("driver-notes");
+    clear(notes);
+    drv.notes.forEach(function (n) { notes.appendChild(el("li", null, n)); });
+    notes.hidden = !drv.notes.length;
 
     var counts = {}, filledAll = [];
     mine.laps.forEach(function (r) {
       counts[r.source] = (counts[r.source] || 0) + 1;
-      if (isFilled(r.source)) filledAll.push(r.lap);
+      if (r.filled) filledAll.push(r.lap);
     });
-    $("sources").textContent = "Your laps: " + (counts[MEASURED] || 0) + " measured, " +
+    $("sources").textContent = "Your laps: " + (counts[WT_MEASURED] || 0) + " measured, " +
       filledAll.length + " filled" + (filledAll.length ? " (lap " + filledAll.join(", ") + ")" : "") +
-      ", " + (counts[NEUTRAL] || 0) + " safety car / VSC / red flag, " + (counts[START] || 0) +
+      ", " + (counts[WT_NEUTRAL] || 0) + " safety car / VSC / red flag, " + (counts[WT_START] || 0) +
       " start. Measured = " + D.minCars + "+ cars ran a clean lap on that tyre type that lap.";
-
     var table = $("laps");
     clear(table);
     headRow(table, ["Lap", "Real tyre", "Yours", "Real s", "Sim real", "Sim yours", "Source (yours)"],
       [true, false, false, true, true, true, false]);
-    var changedSet = toSet(changed);
+    var changedSet = wtSet(changed);
     for (var j = 0; j < mine.laps.length; j++) {
       var a = real.laps[j], b = mine.laps[j], t = drv.realTimes[a.lap - D.startLap];
-      var cls = (isFilled(b.source) ? "filled" : "") + (changedSet[b.lap] ? " changed" : "");
+      var cls = (b.filled ? "filled" : "") + (changedSet[b.lap] ? " changed" : "");
       var tr = el("tr", cls.trim() || null);
       cell(tr, String(a.lap), "n lap");
       cell(tr, a.compound); cell(tr, b.compound);
-      cell(tr, t === null || t === undefined ? "-" : f2(t), "n");
-      cell(tr, f2(a.time), "n"); cell(tr, f2(b.time), "n");
-      cell(tr, sourceText(b) + (b.kind !== "normal" ? ", " + b.kind + "-lap" : ""));
+      cell(tr, t === null || t === undefined ? "-" : wtF2(t), "n");
+      cell(tr, wtF2(a.time), "n"); cell(tr, wtF2(b.time), "n");
+      cell(tr, wtSourceText(b) + (b.kind !== "normal" ? ", " + b.kind + "-lap" : ""));
       table.appendChild(tr);
     }
-    lastRun = {drv: drv, mine: mine, real: real, pits: run.mine.pits};
+    var tables = $("stint-tables");
+    clear(tables);
+    tables.appendChild(stintTable("Your strategy, simulated", comps, pits, mine));
+    tables.appendChild(stintTable("Real strategy, simulated", drv.real[0], drv.real[1], real));
+    wtSwitchTable();
+    lastRun = {drv: drv, mine: mine, real: real, pits: pits, delta: delta};
     drawChart();
+    drawStrip();
+    tkChanged();
   }
-  function writeHashSafe() { try { writeHash(); } catch (e) { /* a link is a nicety */ } }
 
   // the command line's switch table: each real switch moved alone, -5 to +5 laps
-  function switchTable() {
-    var drv = state.drv, laps = drv.laps, first = D.startLap, real = realOf(drv);
+  function wtSwitchTable() {
+    var drv = state.drv, laps = drv.laps, first = D.startLap, real = wtReal(drv), realRun = wtRealRun(drv);
     var box = $("switch-tables");
     clear(box);
-    var found = switchesOf(real.comps, real.pits);
+    var found = wtSwitches(real.comps, real.pits);
     if (!found.length) {
-      box.appendChild(el("p", "note", "No switch between slicks and inters/wets in this " +
-        "strategy; type a whole strategy above to try one."));
+      box.appendChild(el("p", "note", "No switch between slicks and inters/wets in " + drv.code +
+        "'s real strategy; change a tyre above to try one."));
       return;
     }
     found.forEach(function (f) {
@@ -896,30 +944,27 @@ _WET_JS = r"""
         if (broken || pits[k] < Math.max(first, 1) || pits[k] >= laps) continue;
         var other = {comps: real.comps, pits: pits}, text = null, res = null;
         try {
-          var strict = state.allowFilled ? [] : tyreChanges(real, other, laps, first);
-          res = simulate(drv, other.comps, other.pits, laps, strict);
+          var strict = state.allowFilled ? [] : wtTyreChanges(real, other, laps, first);
+          res = wtSimulate(drv, other.comps, other.pits, laps, strict);
         } catch (e) {
           text = e.notMeasured ? e.short : String(e.message).split(": ").slice(1).join(": ") || e.message;
         }
         var tr = el("tr", shift === 0 ? "diff" : null);
         cell(tr, String(pits[k]), "n");
-        cell(tr, signed(shift, 0), "n");
+        cell(tr, wtSigned(shift, 0), "n");
         if (text !== null) {
           var c = cell(tr, text, "wrap x");
           c.colSpan = 3;
           cell(tr, "");
         } else {
-          cell(tr, f2(res.total), "n");
-          cell(tr, signed(realRun.total - res.total, 2), "n");
-          cell(tr, String(filledOn(res, tyreChanges(real, other, laps, first))), "n");
-          var td = el("td");
-          if (found.filter(function (g) { return g[1] === kind; }).length === 1) {
-            var b = el("button", "try", "Try " + signed(shift, 0));
-            b.type = "button";
-            b.setAttribute("aria-label", "Try switch " + kind + " on lap " + pits[k]);
-            b.addEventListener("click", tryShift(kind, shift));
-            td.appendChild(b);
-          }
+          cell(tr, wtF2(res.total), "n");
+          cell(tr, wtSigned(realRun.total - res.total, 2), "n");
+          cell(tr, String(wtFilledOn(res, wtTyreChanges(real, other, laps, first))), "n");
+          var td = el("td"), b = el("button", "try", "Try " + wtSigned(shift, 0));
+          b.type = "button";
+          b.setAttribute("aria-label", "Try switch " + kind + " on lap " + pits[k]);
+          b.addEventListener("click", wtTry(pits));
+          td.appendChild(b);
           tr.appendChild(td);
         }
         table.appendChild(tr);
@@ -928,154 +973,7 @@ _WET_JS = r"""
       box.appendChild(scroll);
     });
   }
-  function tryShift(kind, shift) {
-    return function () {
-      state.mode = "shift";
-      if (kind === TO_WET) state.toWet = shift; else state.toSlicks = shift;
-      syncInputs();
-      update();
-    };
-  }
-
-  // ---- the running-gap chart (as the dry page's)
-  function niceStep(span, count) {
-    var raw = span / Math.max(count, 1);
-    if (raw <= 0) return 1;
-    var power = Math.pow(10, Math.floor(Math.log(raw) / Math.LN10));
-    var ms = [1, 2, 2.5, 5, 10];
-    for (var i = 0; i < ms.length; i++) if (ms[i] * power >= raw) return ms[i] * power;
-    return 10 * power;
-  }
-  function ticks(lo, hi, count) {
-    var step = niceStep(hi - lo, count), out = [];
-    var v = Math.ceil(lo / step - 1e-9) * step;
-    while (v <= hi + 1e-9) { out.push(Math.round(v * 1e6) / 1e6); v += step; }
-    return out;
-  }
-  function tickText(v) { return Math.abs(v - Math.round(v)) < 1e-6 ? String(Math.round(v)) : String(v); }
-  function svgEl(tag, attrs, parent, text) {
-    var e = document.createElementNS(SVG_NS, tag);
-    Object.keys(attrs).forEach(function (k) { e.setAttribute(k, String(attrs[k])); });
-    if (text !== undefined) e.textContent = text;
-    parent.appendChild(e);
-    return e;
-  }
-  function drawChart() {
-    clear(svg);
-    if (!lastRun) return;
-    var run = lastRun, narrow = narrowQuery.matches;
-    var w = narrow ? 420 : 800, h = narrow ? 320 : 340;
-    svg.setAttribute("viewBox", "0 0 " + w + " " + h);
-    svg.setAttribute("class", "chart " + (narrow ? "narrow" : "wide"));
-    var gaps = [], gap = 0.0;
-    for (var i = 0; i < run.mine.laps.length; i++) {
-      gap += run.mine.laps[i].time - run.real.laps[i].time;
-      gaps.push([run.mine.laps[i].lap, gap, run.mine.laps[i].source]);
-    }
-    svg.setAttribute("aria-label", "Running gap by lap, your strategy minus the real one, " +
-      "both simulated. After lap " + run.drv.laps + ": " + signed(gap, 2) + " s.");
-    var values = gaps.map(function (g) { return g[1]; }).concat([0]);
-    var lo = Math.min.apply(null, values), hi = Math.max.apply(null, values);
-    var pad = Math.max((hi - lo) * 0.08, 0.5);
-    var ts = ticks(lo - pad, hi + pad, narrow ? 4 : 6);
-    lo = Math.min(ts[0], lo - pad); hi = Math.max(ts[ts.length - 1], hi + pad);
-    var left = narrow ? 60 : 64, right = w - 14, top = 14, bottom = h - 46;
-    var firstLap = D.startLap, laps = run.drv.laps;
-    function x(lap) { return left + (lap - firstLap) / Math.max(laps - firstLap, 1) * (right - left); }
-    function y(v) { return bottom - (v - lo) / (hi - lo) * (bottom - top); }
-    ts.forEach(function (t) {
-      svgEl("line", {"class": "grid", x1: left, x2: right, y1: y(t).toFixed(1), y2: y(t).toFixed(1)}, svg);
-      svgEl("text", {"class": "tick", x: left - 6, y: (y(t) + 4).toFixed(1), "text-anchor": "end"}, svg, tickText(t));
-    });
-    var step = narrow || laps > 40 ? 10 : 5, lapTicks = [firstLap];
-    for (var l = step; l <= laps; l += step) if (l > firstLap) lapTicks.push(l);
-    if (laps - lapTicks[lapTicks.length - 1] >= step / 2) lapTicks.push(laps);
-    lapTicks.forEach(function (lap) {
-      svgEl("line", {"class": "axis", x1: x(lap).toFixed(1), x2: x(lap).toFixed(1), y1: bottom, y2: bottom + 5}, svg);
-      svgEl("text", {"class": "tick", x: x(lap).toFixed(1), y: bottom + 18, "text-anchor": "middle"}, svg, String(lap));
-    });
-    svgEl("line", {"class": "axis", x1: left, x2: right, y1: bottom, y2: bottom}, svg);
-    svgEl("text", {"class": "label", x: ((left + right) / 2).toFixed(1), y: h - 8, "text-anchor": "middle"}, svg, "Lap");
-    var cy = ((top + bottom) / 2).toFixed(1);
-    svgEl("text", {"class": "label", x: 14, y: cy, "text-anchor": "middle", transform: "rotate(-90 14 " + cy + ")"}, svg, "Gap, s (+ = yours behind)");
-    svgEl("line", {"class": "zero", x1: left, x2: right, y1: y(0).toFixed(1), y2: y(0).toFixed(1)}, svg);
-    [[run.drv.real[1], "s1", "Real strategy"], [run.pits, "s2", "Your strategy"]].forEach(function (set) {
-      set[0].forEach(function (pit) {
-        var px = x(pit);
-        svgEl("line", {"class": "pit " + set[1], x1: px.toFixed(1), x2: px.toFixed(1), y1: top, y2: bottom}, svg);
-        var yb = set[1] === "s1" ? bottom - 2 : top + 2, tip = set[1] === "s1" ? yb - 8 : yb + 8;
-        var tri = svgEl("polygon", {"class": "fill-" + set[1], points: (px - 5).toFixed(1) + "," + yb.toFixed(1) + " " +
-          (px + 5).toFixed(1) + "," + yb.toFixed(1) + " " + px.toFixed(1) + "," + tip.toFixed(1)}, svg);
-        svgEl("title", {}, tri, set[2] + ": pit on lap " + pit);
-      });
-    });
-    var pts = gaps.map(function (g) { return x(g[0]).toFixed(1) + "," + y(g[1]).toFixed(1); });
-    svgEl("polyline", {"class": "line gapline", points: pts.join(" ")}, svg);
-    gaps.forEach(function (g) {
-      var filled = isFilled(g[2]);
-      var dot = svgEl("circle", {"class": filled ? "ring" : "hit", cx: x(g[0]).toFixed(1), cy: y(g[1]).toFixed(1), r: filled ? 4.5 : 4}, svg);
-      svgEl("title", {}, dot, "Lap " + g[0] + ": " + signed(g[1], 2) + " s" + (filled ? "; your lap is filled (" + g[2] + "), not measured" : ""));
-    });
-  }
-
-  // ---- start
-  var allGood = selfCheck();
-  var pick = $("driver");
-  D.drivers.forEach(function (d) {
-    var o = el("option", null, d.code + " " + d.name + (d.pos ? " (P" + d.pos + ")" : ""));
-    o.value = String(d.n);
-    pick.appendChild(o);
-  });
-  pick.addEventListener("change", function () {
-    linkMessage("");
-    for (var i = 0; i < D.drivers.length; i++) {
-      if (String(D.drivers[i].n) === pick.value) { loadDriver(D.drivers[i]); return; }
-    }
-  });
-  ["inters", "slicks"].forEach(function (id) {
-    var num = $(id), range = $(id + "-range");
-    function set(v) {
-      state.mode = "shift";
-      if (id === "inters") state.toWet = v; else state.toSlicks = v;
-      $("strategy").value = "";
-      syncInputs();
-      update();
-    }
-    num.addEventListener("input", function () { set(shiftValue(num.value)); });
-    range.addEventListener("input", function () { num.value = range.value; set(Number(range.value)); });
-  });
-  $("strategy").addEventListener("input", function () {
-    var text = $("strategy").value;
-    if (!String(text).trim()) { state.mode = "shift"; syncInputs(); update(); return; }
-    state.mode = "text";
-    state.text = text;
-    $("mode-line").textContent = "Using the strategy typed below; the switch moves are off. " +
-      "Move a switch to go back.";
-    update();
-  });
-  $("allow-filled").addEventListener("change", function () {
-    state.allowFilled = !!$("allow-filled").checked;
-    update();
-  });
-  $("reset").addEventListener("click", function () {
-    linkMessage("");
-    state.mode = "shift"; state.toWet = 0; state.toSlicks = 0;
-    syncInputs();
-    update();
-  });
-  window.addEventListener("hashchange", function () {
-    if (window.location.hash === lastHash) return;
-    applyHash();
-  });
-  var onWidth = function () { drawChart(); };
-  if (narrowQuery.addEventListener) narrowQuery.addEventListener("change", onWidth);
-  else if (narrowQuery.addListener) narrowQuery.addListener(onWidth);
-  $("app").hidden = false;
-  $("noscript-msg").hidden = true;
-  if (!D.drivers.length) { $("app").hidden = true; return; }
-  if (!applyHash()) loadDriver(D.drivers[0]);
-  window.f1Ready = allGood;
-})();
+  function wtTry(pits) { return function () { linkMessage(""); setStrategy(state.drv.real[0], pits); }; }
 """
 
 
@@ -1099,7 +997,7 @@ def _condition_html(data: dict) -> str:
         gap_text = "-" if gap is None else f"{gap:+.2f}"
         body.append(f"<tr><td class=\"n\">{n}</td>{''.join(tds)}<td class=\"n\">{gap_text}</td>"
                     f"<td>{_esc(note)}</td></tr>\n")
-    return ("<details>\n<summary>Track condition lap by lap</summary>\n"
+    return ("<details class=\"more\"><summary><h2>Track condition lap by lap</h2></summary>\n"
             "<p class=\"note\">A typical driver's lap time on each tyre type, from 3 laps "
             "before the first wet-tyre lap to 3 after the last. Cars = clean laps it was "
             f"measured from ({data['minCars']} needed); ~ = filled, not measured; - = cannot "
@@ -1107,40 +1005,51 @@ def _condition_html(data: dict) -> str:
             "</table></div>\n</details>\n")
 
 
-def _shift_field(name: str, legend: str, what: str, span: int) -> str:
-    return (f"<fieldset class=\"shift\"><legend>{_esc(legend)}</legend>\n"
-            f"<div class=\"field\"><label for=\"{name}\">Laps later (+) or earlier (-)</label>"
-            f"<input type=\"number\" id=\"{name}\" value=\"0\" step=\"1\" inputmode=\"numeric\">"
-            f"<input type=\"range\" id=\"{name}-range\" min=\"{-2 * span}\" max=\"{2 * span}\" "
-            f"step=\"1\" value=\"0\" aria-label=\"{_esc(legend)}, laps later or earlier, "
-            "slider\"></div>\n"
-            f"<p id=\"{name}-none\" class=\"note\" hidden>This driver never switched {what}.</p>"
-            "\n</fieldset>\n")
-
-
-def render_wet_page(data: dict) -> str:
-    """One self-contained HTML page from ``build_wet_page_data``. Text from the
-    data is escaped here or set with textContent by the script; the data
-    itself is embedded with ``embed_json``."""
+def wet_main_html(data: dict, menu: str = "", about: str = "") -> str:
+    """What is inside the page's <main> for a wet race: the dry page's layout
+    (``f1sim.web.main_html``) with the wet model's controls and texts."""
+    from f1sim.web_track import track_section
     race = data["race"]
-    css, js = _WET_CSS, _WET_JS
-    csp = (f"default-src 'none'; script-src {_csp_hash(js)}; style-src {_csp_hash(css)}; "
-           "img-src 'none'; base-uri 'none'; form-action 'none'")
-    assert not set(csp) & set('"<>&')
     acc = data["accuracy"]
     pit = data["pit"]
+    red, held = stoppage(data)
+    little = little_changes(data)
     p = []
-    p.append("<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n"
-             f"<meta http-equiv=\"Content-Security-Policy\" content=\"{csp}\">\n"
-             "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n"
-             f"<title>Wet race: {_esc(race)}</title>\n<style>{css}</style>\n</head>\n"
-             "<body>\n<main>\n")
-    p.append(f"<h1>Wet race: {_esc(race)}</h1>\n")
-    cross = "; ".join(f"inters {'faster' if way == 'faster' else 'slower again'} from lap {n}"
-                      for n, way in data["crossovers"]) or "none measured"
-    p.append(f"<p class=\"muted\">{data['raceLaps']} laps, simulated "
-             f"{_esc(data['startText'])}. {data['wetLaps']} laps on inters or wets. "
-             f"Crossover (inters vs slicks, measured laps): {_esc(cross)}.</p>\n")
+    p.append(f"<header class=\"top\"><h1>Try a strategy: {_esc(race)}</h1>{menu}\n"
+             "<p class=\"muted\">A wet race: change the stops or the tyres, then watch both "
+             "strategies race.</p></header>\n")
+    p.append("<p id=\"noscript-msg\" class=\"error\">This page needs JavaScript to run the "
+             "simulator.</p>\n")
+    p.append("<div id=\"app\" hidden>\n<section class=\"panel\" aria-labelledby=\"h-edit\">\n"
+             "<h2 id=\"h-edit\">Your strategy</h2>\n"
+             "<div class=\"field\"><label for=\"driver\">Driver</label>"
+             "<select id=\"driver\"></select></div>\n"
+             "<div class=\"field\"><button type=\"button\" id=\"reset\">Reset to real</button></div>\n"
+             "<details class=\"quiet\"><summary>The real strategy</summary>"
+             "<p id=\"real-line\"></p></details>\n"
+             "<p id=\"link-msg\" class=\"error\" role=\"alert\" hidden></p>\n"
+             + (f"<p class=\"note plain\">{_esc(little)}</p>\n" if little else "")
+             + "<div class=\"field\"><label for=\"stops\">Pit stops</label>"
+             "<select id=\"stops\"></select></div>\n"
+             "<div id=\"stints\"></div>\n"
+             "<div class=\"check-row\"><input type=\"checkbox\" id=\"allow-filled\" "
+             "aria-describedby=\"filled-help\"><label for=\"allow-filled\">Allow filled laps"
+             "</label></div>\n"
+             "<details class=\"quiet\"><summary>Strict mode and filled laps</summary>"
+             "<p id=\"filled-help\">Off (strict mode, the default): on every lap where your "
+             "tyre type differs from the real race, the track condition must be measured "
+             f"({data['minCars']}+ cars on a clean lap on that tyre type), or the page refuses "
+             "and names the laps. On: such laps are filled from nearby laps or from the slick "
+             "time, with a warning; a filled value can be many seconds off and then decides "
+             "the answer. It is <code>--allow-filled</code> of <code>python -m f1sim.wet</code>."
+             "</p></details>\n"
+             "<details class=\"quiet\"><summary>Limits on laps and tyres</summary><p>A pit lap "
+             "is the in-lap, the lap that ends in the pit lane. Up to 3 stops (more if the real "
+             "strategy had more). Soft, medium and hard are pooled as slicks: the same time. "
+             "There is no tyre wear in the wet model, so a stop that keeps the same tyre type "
+             "only costs its pit loss. Slicks on a lap when almost nobody ran them are always "
+             "refused.</p></details>\n"
+             "</section>\n")
     trust = []
     if acc["replay"] is not None:
         trust.append(f"the real strategies replayed miss the real race times by "
@@ -1151,88 +1060,61 @@ def render_wet_page(data: dict) -> str:
                      f"{acc['holdoutPerLap']:.2f} s per lap ({acc['holdoutN']} drivers)")
     else:
         trust.append("no driver could be held out to test it")
-    p.append("<div class=\"about\"><p><b>What this is.</b> The wet-race model of "
-             "<code>python -m f1sim.wet</code>, on this race: lap time = driver pace + track "
-             "condition for that lap and tyre type (slick, inter or wet), both measured from "
-             "the whole field. It is rougher than the dry model, and the numbers come from the "
-             f"race itself, in hindsight. Here, {_esc('; '.join(trust))}. No tyre wear, "
-             "no traffic, the slick compounds pooled.</p>"
-             "<p>Unofficial fan project, not associated with Formula 1, the FIA or any team. "
-             "Race data from OpenF1 (openf1.org), licensed CC BY-NC-SA 4.0: for non-commercial "
-             "use only. This page was made on your computer and loads nothing from the "
-             "internet.</p></div>\n")
-    p.append("<p id=\"noscript-msg\" class=\"error\">This page needs JavaScript to run the "
-             "simulator.</p>\n")
-    p.append("<div id=\"app\" hidden>\n<section class=\"panel\" aria-labelledby=\"h-edit\">\n"
-             "<h2 id=\"h-edit\">Your what-if</h2>\n"
-             "<div class=\"field\"><label for=\"driver\">Driver</label>"
-             "<select id=\"driver\"></select></div>\n"
-             "<p id=\"real-line\" class=\"muted\"></p>\n"
-             "<p id=\"link-msg\" class=\"error\" role=\"alert\" hidden></p>\n"
-             "<p id=\"mode-line\" class=\"note\"></p>\n"
-             + _shift_field("inters", "Switch to inters/wets", "from slicks to inters or wets",
-                            data["shiftRange"])
-             + _shift_field("slicks", "Back to slicks", "from inters or wets back to slicks",
-                            data["shiftRange"])
-             + "<div class=\"field\"><label for=\"strategy\">Or a whole strategy</label>"
-             "<input type=\"text\" id=\"strategy\" autocomplete=\"off\" spellcheck=\"false\" "
-             "placeholder=\"e.g. M 22 I 37 S\" aria-describedby=\"strategy-help\"></div>\n"
-             "<p id=\"strategy-help\" class=\"note\">Tyres S, M, H (slicks, pooled: the same "
-             "time), I (inters), W (wets), with the pit lap (the in-lap) between them, as "
-             "<code>--strategy</code>.</p>\n"
-             "<div class=\"field\"><button type=\"button\" id=\"reset\">Reset to real</button>"
-             "</div>\n"
-             "<div class=\"check-row\"><input type=\"checkbox\" id=\"allow-filled\" "
-             "aria-describedby=\"filled-help\"><label for=\"allow-filled\">Allow filled laps "
-             "(<code>--allow-filled</code>)</label></div>\n"
-             "<p id=\"filled-help\" class=\"note\">Off (strict mode, the default): on every lap "
-             "where your tyre type differs from the real race, the track condition must be "
-             f"measured ({data['minCars']}+ cars on a clean lap on that tyre type), or the page "
-             "refuses and names the laps. On: such laps are filled from nearby laps or from the "
-             "slick time, with a warning; a filled value can be many seconds off and then "
-             "decides the answer.</p>\n"
-             "</section>\n")
-    p.append("<section aria-labelledby=\"h-result\">\n<h2 id=\"h-result\">Result</h2>\n"
-             "<p id=\"real-sim\" class=\"muted\"></p>\n"
-             "<div id=\"refused\" class=\"refusal error\" role=\"alert\" hidden></div>\n"
+    p.append("<section class=\"result\" aria-label=\"Result\">\n"
+             "<div id=\"invalid\" class=\"error\" role=\"alert\" hidden></div>\n"
              "<p id=\"refusal-line\" hidden></p>\n"
              "<div id=\"output\" aria-live=\"polite\">\n"
-             "<p id=\"yours\"></p>\n"
              "<p id=\"verdict\" class=\"verdict\"></p>\n"
+             "<p id=\"verdict-sub\" class=\"muted\"></p>\n"
              "<p id=\"filled-warning\" class=\"warnbox\" role=\"alert\" hidden></p>\n"
              "<p id=\"scale\" class=\"note\"></p>\n"
+             f"{track_section(data)}"
+             "<ul id=\"warnings\" class=\"warnings\" hidden></ul>\n"
+             "<div id=\"wt-more\">\n"
+             "<details class=\"more\" open><summary><h2>Race totals</h2></summary>\n"
              "<div class=\"scroll\"><table id=\"numbers\"></table></div>\n"
-             "<ul id=\"driver-notes\" class=\"notes note\" hidden></ul>\n"
-             "<h2>Running gap</h2>\n<div class=\"legend\">"
+             "<p id=\"yours\" class=\"note\"></p>\n"
+             "<p id=\"vs-real\" class=\"note\"></p>\n"
+             "<ul id=\"driver-notes\" class=\"notes note\" hidden></ul></details>\n"
+             "<details class=\"more\" open><summary><h2>Running gap</h2></summary>\n<div class=\"legend\">"
              "<span><i class=\"key text\"></i>Gap</span>"
              "<span><i class=\"key ring\"></i>Your lap filled, not measured</span>"
-             "<span><i class=\"key s1 pit\"></i>Real pit stop (triangle at the bottom)</span>"
+             "<span><i class=\"key s1 pit\"></i>Real strategy pit stop (triangle at the "
+             "bottom)</span>"
              "<span><i class=\"key s2 pit\"></i>Your pit stop (triangle at the top)</span>"
              "</div>\n<figure><svg id=\"chart\" class=\"chart wide\" viewBox=\"0 0 800 340\" "
              "role=\"img\" aria-label=\"Running gap by lap\"></svg>"
              "<figcaption>Your strategy minus the real strategy, both simulated, added up lap "
              "by lap. Above zero: yours is behind. Hover or tap a point for its value."
-             "</figcaption></figure>\n"
-             "<h2>Lap by lap</h2>\n<p id=\"sources\" class=\"note\"></p>\n"
+             "</figcaption></figure></details>\n"
+             "<details class=\"more\"><summary><h2>Lap by lap</h2></summary>\n"
+             "<p id=\"sources\" class=\"note\"></p>\n"
              "<div class=\"scroll\"><table id=\"laps\"></table></div>\n"
              "<p class=\"note\">* = lap differs from the real strategy. Filled laps are in the "
-             "warning colour.</p>\n"
-             "</div>\n"
-             "<h2>Switch laps</h2>\n<p class=\"note\">Each real switch moved alone by "
+             "warning colour.</p></details>\n"
+             "<details class=\"more\"><summary><h2>Switch laps</h2></summary>\n"
+             "<p class=\"note\">Each real switch between slicks and inters or wets moved alone by "
              f"-{data['shiftRange']} to +{data['shiftRange']} laps, other stops kept (the "
              "command line's driver table). Gain = simulated real minus this; + is faster. "
              "It follows the Allow filled laps box.</p>\n"
-             "<div id=\"switch-tables\"></div>\n"
-             "</section>\n</div>\n")
-    p.append("<h2>Model notes</h2>\n<ul class=\"note\">\n"
+             "<div id=\"switch-tables\"></div></details>\n"
+             "<details class=\"more\"><summary><h2>Stints</h2></summary>\n<div id=\"stint-tables\"></div>\n"
+             "<p class=\"note\">Times include the pit loss on in- and out-laps. Tyre age is in "
+             "laps on that set (0 is a new set); the wet model has no tyre wear, so it does not "
+             "change the time.</p></details>\n"
+             "<details class=\"more\"><summary><h2>In traffic</h2></summary>\n<p class=\"note\">"
+             "Not for a wet race: the traffic model (dirty air, passing) was measured on dry "
+             "races only, so here each car runs alone.</p></details>\n"
+             "</div>\n</div>\n</section>\n</div>\n")
+    p.append("<details class=\"more\"><summary><h2>Model notes</h2></summary>\n<ul class=\"note\">\n"
              f"<li>{_esc(pit['greenText'])}.</li>\n<li>{_esc(pit['neutralText'])}.</li>\n")
     for text in data["relationText"]:
         p.append(f"<li>Filling inters or wets from slicks: {_esc(text)}.</li>\n")
     for w in data["warnings"]:
         p.append(f"<li>{_esc(w)}</li>\n")
-    p.append("</ul>\n")
+    p.append("</ul></details>\n")
     p.append(_condition_html(data))
-    p.append("<h2>Drivers left out</h2>\n")
+    p.append("<details class=\"more\"><summary><h2>Drivers left out</h2></summary>\n")
     if data["skipped"]:
         p.append("<ul class=\"note\">\n")
         for who, reason in data["skipped"]:
@@ -1240,40 +1122,95 @@ def render_wet_page(data: dict) -> str:
         p.append("</ul>\n")
     else:
         p.append("<p class=\"note\">None: every classified driver is here.</p>\n")
+    cross = "; ".join(f"inters {'faster' if way == 'faster' else 'slower again'} from lap {n}"
+                      for n, way in data["crossovers"]) or "none measured"
+    p.append("</details>\n<details class=\"more\" open><summary><h2>About this page</h2></summary>\n")
+    p.append(f"<p class=\"muted\">{data['raceLaps']} laps, simulated "
+             f"{_esc(data['startText'])}. {data['wetLaps']} laps on inters or wets. "
+             f"Crossover (inters vs slicks, measured laps): {_esc(cross)}. A green-flag stop "
+             f"costs {pit['total']:.2f} s.</p>\n")
+    if red:
+        stop = (f"The red flag ({_esc(_laps_text(red))}) is in the race time: those laps take "
+                "the field's median time, the stoppage included, and a stop then is free. ")
+        if held:
+            stop += (f"In the track view, {_esc(_laps_text(held))} holds the stoppage "
+                     f"({max(_neutral(data, n) for n in held):.0f} s in the field's median): "
+                     "the cars drive it at about a safety car's pace and then stand in a queue at "
+                     "the line for the rest of it, where in reality they waited in the pit lane. "
+                     "The lap times and totals are unchanged. ")
+    else:
+        stop = ""
+    p.append("<div class=\"about\"><p><b>What this is.</b> The wet-race model of "
+             "<code>python -m f1sim.wet</code>, on this race: lap time = driver pace + track "
+             "condition for that lap and tyre type (slick, inter or wet), both measured from "
+             "the whole field. It is rougher than the dry model, and the numbers come from the "
+             f"race itself, in hindsight. Here, {_esc('; '.join(trust))}. Not in it: tyre wear, "
+             "traffic, the slick compounds apart, and the dry page's model's best and weather "
+             "what-if. Safety car and VSC laps take the field's median lap time. "
+             f"{stop}</p>"
+             + (f"<p>{_esc(little)}</p>" if little else "")
+             + "<p>The rain and the wet road in the track view are an illustration, not "
+             "measured: they follow OpenF1's rain readings (only yes or no) and the share of "
+             "cars on inters or wets, lap by lap.</p>"
+             "<p>Unofficial fan project, not associated with Formula 1, the FIA or any team. "
+             "Race data from OpenF1 (openf1.org), licensed CC BY-NC-SA 4.0: for non-commercial "
+             "use only. This page was made on your computer and loads nothing from the "
+             f"internet.</p>{about}</div>\n")
+    p.append("</details>\n")
     p.append("<footer>\n<p id=\"selfcheck\" class=\"check bad\">Self-check: not run (JavaScript "
              "is off or failed), so the numbers cannot be trusted.</p>\n"
              "<p class=\"note\">The self-check reruns, on this page, what-ifs that the Python "
              "wet simulator worked out for each driver (the real strategy, every switch moved "
              "-5 to +5 laps, a random sample and some typed strategies, strict and with filled "
              "laps allowed): the totals, the filled-lap counts and the exact text of every "
-             "refusal must match. The address bar holds a link to the what-if on screen, e.g. "
-             "#driver=LEC&amp;inters=3&amp;slicks=0.</p>\n"
+             "refusal must match. The address bar holds a link to the strategy on screen, e.g. "
+             "#driver=LEC&amp;s=M-22-I-37-S.</p>\n"
              "<p class=\"note\">Unofficial fan project. Data: OpenF1, CC BY-NC-SA 4.0 "
-             "(non-commercial).</p>\n</footer>\n</main>\n")
-    p.append(f"<script type=\"application/json\" id=\"f1-data\">{embed_json(data)}</script>\n")
-    p.append(f"<script>{js}</script>\n</body>\n</html>\n")
+             "(non-commercial).</p>\n</footer>\n")
     return "".join(p)
+
+
+def render_wet_page(data: dict) -> str:
+    """One self-contained HTML page from ``build_wet_page_data``: the page of
+    ``f1sim.web.render_page``, which runs a wet race's data with the wet model."""
+    from f1sim.web import render_page
+    return render_page(data)
 
 
 def wet_summary(data: dict) -> str:
     """A few plain lines about what the page holds."""
     checks = sum(len(d["checks"]) for d in data["drivers"])
     refusals = sum(1 for d in data["drivers"] for c in d["checks"] if isinstance(c[-1], int))
+    t = data.get("track")
     lines = [f"Wet race page: {_ascii(data['race'])}, {data['raceLaps']} laps",
              f"{len(data['drivers'])} drivers: "
              + (", ".join(d["code"] for d in data["drivers"]) or "none"),
              f"{checks} self-check what-ifs from the Python wet simulator "
-             f"({checks - refusals} totals, {refusals} refusals)"]
+             f"({checks - refusals} totals, {refusals} refusals)",
+             (f"track view: {t['length']} m, from {_ascii(t['driver'])}'s lap {t['lapNumber']}, "
+              f"{'with' if t['pit'] else 'without'} a pit lane" if t else
+              f"track view: not available ({_ascii(data.get('trackNote') or 'left out')})")]
     if data["skipped"]:
         lines.append("Left out:")
         lines += [f"  {_ascii(who)}: {_ascii(reason)}" for who, reason in data["skipped"]]
     return "\n".join(lines)
 
 
-def write_wet_page(race: Race, path: str | Path, force: bool = False, borrow=None) -> int:
-    """The command line's ``--html``: build, print a summary, write. Returns
-    the exit code. Raises like ``build_wet_page_data``."""
-    data = build_wet_page_data(race, borrow=borrow)
+def write_wet_page(race: Race, path: str | Path, force: bool = False, borrow=None,
+                   client: OpenF1Client | None = None) -> int:
+    """The command line's ``--html``: build (with the track view, from the local cache or a
+    few small downloads the first time), print a summary, write. Returns the exit code.
+    Raises like ``build_wet_page_data``."""
+    from f1sim.track import build_track
+    from f1sim.web import write_page
+    from f1sim.web_livery import LOGO_FOLDER
+    track, note = None, ""
+    try:
+        track = build_track(race, client or OpenF1Client())
+    except (ValueError, OpenF1Error) as error:
+        note = str(error)
+    data = build_wet_page_data(race, borrow=borrow, track=track, track_note=note,
+                               logos=LOGO_FOLDER)
     print(wet_summary(data))
     if not data["drivers"]:
         print("No driver can be simulated, so there is no page to write.")

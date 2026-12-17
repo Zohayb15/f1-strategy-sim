@@ -39,10 +39,11 @@ class Client:
 
 
 def season():
-    """Four races: two that work (one without a track), a wet one, one that OpenF1 has no laps for."""
+    """Five races: two dry ones that work (one without a track), a wet one that the wet-race
+    model runs, a wet one it cannot run (no lap times) and one that OpenF1 has no laps for."""
     sessions = [session("São Paulo", "Brazil", "11-03"), session("Monza", "Italy", "09-01"),
                 session("Mexico City", "Mexico", "10-27"), session("Lost", HOSTILE, "12-01"),
-                session("Off", "Nowhere", "12-02", is_cancelled=True)]
+                session("Spa", "Belgium", "11-17"), session("Off", "Nowhere", "12-02", is_cancelled=True)]
     said = []
 
     def load(year, place, client):
@@ -50,13 +51,16 @@ def season():
             raise OpenF1Error("no laps of " + HOSTILE)
         race = circle_race()
         race.session.update(location=place)
-        if place == "São Paulo":
+        if place in ("São Paulo", "Spa"):
             for s in race.stints:
                 s["compound"] = "INTERMEDIATE"
+        if place == "Spa":
+            for lap in race.laps:
+                lap["lap_duration"] = None
         return race
 
     def track(race, client):
-        if race.session["location"] == "Mexico City":
+        if race.session["location"] in ("Mexico City", "Spa"):
             raise ValueError("no clean timed lap")
         return BUILD(race, FakeClient(race))
 
@@ -84,16 +88,22 @@ class Season(unittest.TestCase):
         self.assertEqual(race_label({"location": "Monza", "country_name": "Italy"}), "Monza, Italy")
 
     def test_races_in_calendar_order(self):
-        self.assertEqual([r["key"] for r in self.races], ["monza", "mexico-city", "sao-paulo", "lost"])
-        self.assertEqual([bool(r["data"]) for r in self.races], [True, True, False, False])
+        self.assertEqual([r["key"] for r in self.races], ["monza", "mexico-city", "sao-paulo", "spa", "lost"])
+        self.assertEqual([bool(r["data"]) for r in self.races], [True, True, True, False, False])
         self.assertTrue(self.races[0]["data"]["track"])
         self.assertIsNone(self.races[1]["data"]["track"])
-        self.assertIn("a wet race", self.races[2]["why"])
-        self.assertIn("no laps", self.races[3]["why"])
-        self.assertEqual(len(self.said), 4)
+        self.assertEqual([r["data"].get("kind") for r in self.races[:3]], [None, None, "wet"])
+        self.assertTrue(self.races[2]["data"]["track"])                 # a wet race gets the track view too
+        self.assertEqual(self.races[3]["why"], "a wet race, and the wet-race model cannot simulate it "
+                                                "(Spa 2024: no clean laps to measure the track from)")
+        self.assertIn("no laps", self.races[4]["why"])
+        self.assertEqual(len(self.said), 5)
         self.assertIn("track view", self.said[0])
         self.assertIn("no clean timed lap", self.said[1])
-        self.assertIn("left out", self.said[2])
+        self.assertIn("(wet), track view", self.said[2])
+        self.assertIn("left out", self.said[3])
+        for r in self.races[:2]:                                        # dry data as before: nothing wet in it
+            self.assertFalse({"kind", "wet", "hold", "ghosts"} & set(r["data"]))
 
     def test_no_races(self):
         with self.assertRaises(LookupError):
@@ -102,7 +112,7 @@ class Season(unittest.TestCase):
             render_season(2024, [r for r in self.races if not r["data"]])
 
     def test_each_race_is_packed_once(self):
-        self.assertEqual(list(self.blocks), ["monza", "mexico-city"])
+        self.assertEqual(list(self.blocks), ["monza", "mexico-city", "sao-paulo"])
         for key, block in self.blocks.items():
             self.assertIn('id="selfcheck"', block["html"])
             self.assertIn(f'<option value="{key}" selected>', block["html"])
@@ -113,10 +123,25 @@ class Season(unittest.TestCase):
 
     def test_menu_shows_what_is_not_here(self):
         html = self.blocks["monza"]["html"]
-        self.assertIn('<option value="sao-paulo" disabled>São Paulo, Brazil (not here)</option>', html)
-        self.assertIn("São Paulo, Brazil: a wet race", html)
+        self.assertIn('<option value="sao-paulo">São Paulo, Brazil (wet)</option>', html)
+        self.assertIn('<option value="spa" disabled>Spa, Belgium (not here)</option>', html)
+        self.assertIn("Spa, Belgium: a wet race, and the wet-race model cannot simulate it", html)
         self.assertNotIn("<img", html)
         self.assertNotIn("<img", self.page)
+
+    def test_a_wet_race_on_the_same_script(self):
+        wet, dry = self.blocks["sao-paulo"], self.blocks["monza"]
+        self.assertEqual(wet["data"]["kind"], "wet")
+        for k in ("rain", "wet"):                                       # one picture number per lap, 0 to 1
+            self.assertEqual(len(wet["data"]["wet"][k]), wet["data"]["raceLaps"])
+            self.assertTrue(all(0 <= x <= 1 for x in wet["data"]["wet"][k]))
+        self.assertIn('<option value="sao-paulo" selected>São Paulo, Brazil (wet)</option>', wet["html"])
+        self.assertIn('id="strip-msg"', wet["html"])                    # the wet layout, with the track view
+        self.assertIn('id="tk-gl"', wet["html"])
+        self.assertIn("each car runs alone", wet["html"])                # In traffic: off, and why
+        self.assertNotIn('id="strip-msg"', dry["html"])
+        self.assertEqual(self.page.count("<script>"), 1)                 # one script for both kinds
+        self.assertEqual(self.page.count("function wtUpdate("), 1)
 
     def test_policy_allows_only_its_script(self):
         js = season_script()

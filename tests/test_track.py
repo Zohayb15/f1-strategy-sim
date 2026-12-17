@@ -408,6 +408,31 @@ class Ride(unittest.TestCase):
         self.check(got)
 
 
+# A red flag lap (1500 s) between ordinary ones, and one with a stop: where the car is through it.
+_STOPPAGE = r"""
+const D = {track: %s, hold: [3, 1.6]};
+%s
+const w = tkWorld(), L = w.line.length, B = TK.seconds;
+const row = (lap, base, start, inLoss, outLoss) => ({lap, base, start, inLoss, outLoss, time: base + start + inLoss + outLoss});
+const laps = () => [row(1, B, 5, 0, 0), row(2, B, 0, 0, 0), row(3, 1500, 0, 0, 0), row(4, B, 0, 0, 0), row(5, 1500, 0, 20, 0), row(6, B, 0, 0, 20)];
+const run = tkRun({laps: laps()}), out = {hold: run.rows.map(r => r.hold), total: run.total, sum: run.rows.reduce((t, r) => t + r.time, 0)};
+const H = 1 / 60, a = run.starts[2], b = run.starts[3], held = {stood: 0, drove: 0, far: 0, queue: 0};
+let last = null, jump = 0;
+for (let T = 0; T < run.starts[4]; T += H) {
+  const m = tkMove(w, run, T);
+  if (last && !m.lane && !last.lane) { const d = Math.abs(m.s - last.s); jump = Math.max(jump, Math.min(d, L - d) - m.v * H); }
+  if (T >= a && T < b) {
+    if (m.v < 0.01) { held.stood += H; const s = Math.min(m.s, L - m.s); held.far = Math.max(held.far, s); held.queue = m.queue; }
+    else held.drove += H;
+  }
+  last = m;
+}
+out.held = held; out.jump = jump; out.restart = tkMove(w, run, b + 0.05).v;
+D.hold = null; out.dry = tkRun({laps: laps()}).rows.map(r => r.hold || 0);
+console.log(JSON.stringify(out));
+"""
+
+
 @unittest.skipUnless(shutil.which("node"), "node is not installed")
 class TrackScript(unittest.TestCase):
     @classmethod
@@ -465,6 +490,23 @@ class TrackScript(unittest.TestCase):
         self.assertEqual(got[0], [["ahead", 1, 50], ["behind", 2, 20]])        # over the line behind, and not the other strategy's
         self.assertEqual(got[1], [["ahead", 3, 340], ["behind", 5, 48]])       # from another driver's car, the strategies' cars count
         self.assertEqual(got[2], [None, None])
+
+    def test_red_flag(self):
+        """A wet race's red flag (D.hold): the long lap is driven slowly, then the car stands at the line;
+        the next lap is from a standstill. The clock time is the model's, so the total stays the same."""
+        got = json.loads(run_node(_STOPPAGE % (json.dumps(self.track), "var TK = D.track;\n" + TRACK_JS[
+            TRACK_JS.index("  // Where a car is"):TRACK_JS.index("/*TK-PURE-END*/")])))
+        T = self.track["seconds"]
+        held = got["held"]
+        self.assertEqual(got["hold"], [0, 0, 1500 - 1.6 * T, 0, 0, 0])     # only the long lap, not one with a stop
+        self.assertAlmostEqual(got["total"], got["sum"], places=6)
+        self.assertGreater(held["stood"], 1500 - 1.6 * T - 1)               # stands for the rest of the long lap
+        self.assertLess(held["drove"], 1.6 * T + 1)
+        self.assertLess(held["far"], 1)                                     # stands at the line
+        self.assertEqual(held["queue"], 1)
+        self.assertLess(got["restart"], 1)                                  # the lap after it is from a standstill
+        self.assertLess(got["jump"], 0.5)                                   # metres in a 60th of a second: no jumps
+        self.assertEqual(got["dry"], [0, 0, 0, 0, 0, 0])                    # a dry race has no D.hold: nothing held
 
     def test_page_shows_the_strategy(self):
         """The whole page with the map view (the stand-in has no WebGL)."""

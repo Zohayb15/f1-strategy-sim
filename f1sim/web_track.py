@@ -65,14 +65,33 @@ STRIP = "<div id=\"strip\" aria-hidden=\"true\"></div>\n"
 
 
 def track_section(data: dict) -> str:
-    """The "On track" block, inside the page's result."""
+    """The "On track" block, inside the page's result. A wet race (``f1sim.web_wet``) gets a
+    line under the strip for a refused stop, and its own words on how the cars move."""
     t = data.get("track")
+    wet = data.get("kind") == "wet"
+    strip = STRIP + ("<p id=\"strip-msg\" class=\"error\" role=\"status\" hidden></p>\n" if wet else "")
     if not t:
         why = data.get("trackNote") or "no car positions"
-        return (f"{STRIP}<p class=\"note\"><b>Track view.</b> Not available for this race: "
+        return (f"{strip}<p class=\"note\"><b>Track view.</b> Not available for this race: "
                 f"{_esc(why)}.</p>\n")
     pit = ("The pit lane is one real stop's path, and both cars stop where that car stopped. " if t["pit"] else
            "No real stop shows the pit lane here, so a stop is drawn as a slow lap. ")
+    if wet:
+        from f1sim.web_wet import _laps_text, stoppage
+        held = stoppage(data)[1]
+        how = ("both simulated by the wet-race model. They move with its lap times, so a change to the "
+               "stops or tyres changes the drive. ")
+        alone = ("Nobody is held up here. Safety car and VSC laps take the field's median lap time, so "
+                 "the cars drive them slowly. " + (f"During the red flag, {_laps_text(held)} holds the "
+                 "stoppage: the cars drive it at about a safety car's pace, then stand in a queue at the "
+                 "line until the restart (in reality they waited in the pit lane); the times are the "
+                 "race's. " if held else "") + "The rain and the wet road are an illustration from "
+                 "OpenF1's rain readings and the share of cars on inters or wets, not measured. ")
+    else:
+        how = ("both simulated. They move "
+               "with the simulated lap times, so a change to the stops, tyres or track temperature "
+               "changes the drive. ")
+        alone = "Nobody is held up here (In traffic covers that). "
     return (
         "<div id=\"tk-frame\"><div class=\"tk\" id=\"tk\"><canvas id=\"tk-gl\" role=\"img\" aria-label=\"Both "
         "strategies driving the circuit\"></canvas><canvas id=\"tk-over\" aria-hidden=\"true\">"
@@ -97,15 +116,13 @@ def track_section(data: dict) -> str:
         "<label><input type=\"checkbox\" id=\"tk-field\" checked> Other cars</label></div>\n"
         "<div class=\"tk-row\" id=\"tk-near\" hidden><b id=\"tk-says\">Nearest on the road</b><button type=\"button\" "
         "id=\"tk-ahead\"></button><button type=\"button\" id=\"tk-behind\"></button></div>\n"
-        f"{STRIP}<div class=\"tk-row\" id=\"tk-jumps\"></div>\n"
+        f"{strip}<div class=\"tk-row\" id=\"tk-jumps\"></div>\n"
         "<details class=\"quiet\"><summary>How the cars move, and what is decoration</summary>"
-        "<p>Orange is your strategy, blue the real one, both simulated. They move "
-        "with the simulated lap times, so a change to the stops, tyres or track temperature "
-        "changes the drive. The circuit and the shape of a lap come from "
+        f"<p>Orange is your strategy, blue the real one, {how}The circuit and the shape of a lap come from "
         f"{_esc(t['driver'])}'s real lap {t['lapNumber']} ({t['seconds']:.3f} s), stretched "
         f"evenly to each simulated lap time. {pit}The other cars keep the gaps they really had to "
         "the real car, so a race leader has them all behind, out of the picture: choose one under Follow, or "
-        "press its button under the picture, to ride with it. Nobody is held up here (In traffic covers that). Numbers and teams are "
+        f"press its button under the picture, to ride with it. {_esc(alone)}Numbers and teams are "
         "the race's own. The paint is a likeness of each team's colours, and the cars' shape, "
         "the track width, kerbs, barriers, buildings, trees, sky and the hour's light are decoration. "
         "The surroundings are the right kind of place (a city, a desert, open country), not a copy "
@@ -158,7 +175,18 @@ _TRACK_JS = r"""
   // A run with the clock time each lap starts at.
   function tkRun(result) {
     var at = 0, starts = result.laps.map(function (r) { var s = at; at += r.time; return s; });
+    if (D.hold) result.laps.forEach(function (r) { r.hold = r.inLoss || r.outLoss ? 0 : tkHoldOf(r.time); });
     return {rows: result.laps, starts: starts, total: at};
+  }
+  // A wet race's red flag (f1sim.web_wet, D.hold): a lap D.hold[0] times the reference lap or more holds the
+  // stoppage. Its car drives it in D.hold[1] reference laps, about a safety car's pace, and stands for the rest.
+  function tkHoldOf(time) { return D.hold && time > D.hold[0] * TK.seconds ? time - D.hold[1] * TK.seconds : 0; }
+  // a lap's rain or wet road (0 to 1, D.wet) at x laps done, eased from the middle of one lap to the next
+  function tkWetAt(a, x) {
+    if (!a || !a.length || !(x >= 0)) return 0;
+    var y = x - 0.5, i = Math.floor(y), u = tkEase(y - i), top = a.length - 1;
+    var lo = a[Math.max(0, Math.min(top, i))], hi = a[Math.max(0, Math.min(top, i + 1))];
+    return lo + (hi - lo) * u;
   }
   function tkLapAt(run, T) {
     var lo = 0, hi = run.rows.length - 1;
@@ -611,7 +639,7 @@ _TRACK_JS = r"""
   // than a real one takes (over 7 s on a lap) that the car would have to fly round the rest of the lap.
   function tkStops(w, run, i) {
     var a = run.rows[i], b = run.rows[i + 1], least = 0.6 * TK.seconds;
-    return !!(w.lane && a && b && (a.inLoss || b.outLoss) && a.inLoss > w.lane.lossIn - 7 && b.outLoss > w.lane.lossOut - 7 && a.base > 0 && b.base > 0 && a.time > least && b.time > least);
+    return !!(w.lane && a && b && (a.inLoss || b.outLoss) && !(a.hold > 0 || b.hold > 0) && a.inLoss > w.lane.lossIn - 7 && b.outLoss > w.lane.lossOut - 7 && a.base > 0 && b.base > 0 && a.time > least && b.time > least);
   }
   // How a lap is driven: on the track from the share f0 at t0 to f1 at t1 at "rate" (shares a second),
   // and in the lane before t0 (out) and after t1 (in). away: seconds lost getting off the line.
@@ -619,22 +647,25 @@ _TRACK_JS = r"""
     var plans = run.plans || (run.plans = []), p = plans[i];
     if (p) return p;
     var row = run.rows[i], l = w.lane, enter = tkStops(w, run, i), leave = tkStops(w, run, i - 1);
-    p = plans[i] = {t0: 0, f0: 0, t1: row.time, f1: 1, away: 0, out: null, "in": null};
+    p = plans[i] = {t0: 0, f0: 0, t1: row.time, f1: 1, away: 0, halt: 0, out: null, "in": null};
     if (enter) { p.f1 = l.share0; p.t1 = row.time - row.base * (1 - l.share0) - row.inLoss; }
     if (leave) { p.f0 = l.share1; p.t0 = p.t1 - row.base * (p.f1 - l.share1) - (enter ? 0 : row.inLoss) ; }
-    // the first lap and a restart are from a standstill; a shorter loss than a real start is made up on the lap
-    if (!leave && (i === 0 || row.start > 0.5)) p.away = Math.min((p.t1 - p.t0) / 3, Math.max(4, row.start));
+    // a stoppage: the lap is driven in its first part, braking to a stand over 2 x halt seconds, then held
+    if (row.hold > 0 && !enter && !leave) { p.t1 = row.time - row.hold; p.halt = Math.min(6, p.t1 / 4); }
+    // the first lap and a restart are from a standstill (so is the lap after a stoppage); a shorter loss than a
+    // real start is made up on the lap
+    if (!leave && (i === 0 || row.start > 0.5 || (i > 0 && run.rows[i - 1].hold > 0))) p.away = Math.min((p.t1 - p.t0) / 3, Math.max(4, row.start));
     // The page's losses nearly always fit a drive at the pit limit with a stop of 2 to 3 seconds. One
     // that does not takes its own time, and the rest of the lap makes up for it.
     var box = run.box || (l && l.box), mid = l && (enter || leave) && tkThrough(w, box);
     for (var n = 0; n < 4; n++) {
-      p.rate = (p.f1 - p.f0) / Math.max(p.t1 - p.t0 - p.away, 1);
+      p.rate = (p.f1 - p.f0) / Math.max(p.t1 - p.t0 - p.away - p.halt, 1);
       var t0 = p.t0, t1 = p.t1;
       if (enter) { p["in"] = tkDrive(w, l.join0, l.start, row.time - p.t1, tkRunTo(w.line, l.share0)[1] * p.rate, mid, box, p.rate); p.t1 = row.time - p["in"].time; }
       if (leave) { p.out = tkDrive(w, l.start, l.join1, p.t0, mid, tkRunTo(w.line, l.share1)[1] * p.rate, box, p.rate); p.t0 = p.out.time; }
       if (Math.abs(p.t0 - t0) + Math.abs(p.t1 - t1) < 1e-6) break;
     }
-    p.rate = (p.f1 - p.f0) / Math.max(p.t1 - p.t0 - p.away, 1);
+    p.rate = (p.f1 - p.f0) / Math.max(p.t1 - p.t0 - p.away - p.halt, 1);
     return p;
   }
   // Where a run's car is at clock time T: on the lap {lane: false, s: metres round it, v: m/s} or on
@@ -650,6 +681,11 @@ _TRACK_JS = r"""
       return o;
     }
     var late = Math.max(0, e - row.time), t = Math.min(e, row.time) - p.t0, f = p.f0, v = p.rate, last = p["in"] ? null : tkPlan(w, run, Math.min(i + 1, run.rows.length - 1));
+    if (p.halt && t > p.t1 - p.t0 - 2 * p.halt) {      // braking to a stand for a stoppage, then standing in the queue
+      var r = Math.max(0, p.t1 - p.t0 - t);
+      d = tkRunTo(w.line, p.f1 - p.rate * r * r / (4 * p.halt));
+      return {lane: false, s: d[0], v: d[1] * p.rate * r / (2 * p.halt), queue: tkEase(1 - r / (2 * p.halt)), queueLap: row.lap};
+    }
     if (p.away && t < 2 * p.away) { f += p.rate * t * t / (4 * p.away); v *= t / (2 * p.away); } else f += p.rate * (t - p.away);
     // the pace turns gently into that of the lap before and after, with no time won or lost
     function ease(x, span, dv, sign) { var u = x / span; if (u < 1) { f += sign * dv * x * (1 - u) * (1 - u); v += dv * (1 - u) * (1 - 3 * u); } }
@@ -661,7 +697,10 @@ _TRACK_JS = r"""
       o = Math.min(late, 10); f += p.rate * (late - o * o / 40 - (late - o) / 2); v = p.rate * (1 - o / 20);
     }
     d = tkRunTo(w.line, f);
-    return {lane: false, s: d[0], v: d[1] * v};
+    o = {lane: false, s: d[0], v: d[1] * v};
+    // away from a stoppage's queue: the queue thins out over the lap, as a grid does
+    if (i > 0 && run.rows[i - 1].hold > 0) { o.queue = 1 - tkEase((f - p.f0) / 0.9); o.queueLap = run.rows[i - 1].lap; }
+    return o;
   }
   // the clock time at which the car turns off the track for the stop on lap i, null if it does not
   function tkTurnIn(w, run, i) {
@@ -1068,17 +1107,27 @@ _TRACK_JS = r"""
       m.a = (tkMove(world, r, t + 0.12).v - tkMove(world, r, Math.max(0, t - 0.12)).v) / 0.24;
       return m;
     }
+    // the other cars: the traffic view's on a dry race, a wet race's own line crossings (D.ghosts) on a wet one
+    var GHOSTS = D.traffic ? D.traffic.ghosts : D.ghosts || [];
     function ghost(number) {
       var found = null;
-      if (D.traffic) D.traffic.ghosts.forEach(function (g) { if (g.n === number) found = g; });
+      GHOSTS.forEach(function (g) { if (g.n === number) found = g; });
       return found;
     }
     function grid(g) {               // metres behind the front on lap 1: the order after that lap
       var r = 0;
       if (!g || !g.cross[1]) return 0;
-      D.traffic.ghosts.forEach(function (o) { if (o.cross[1] && o.cross[1] < g.cross[1]) r++; });
+      GHOSTS.forEach(function (o) { if (o.cross[1] && o.cross[1] < g.cross[1]) r++; });
       return 8 * r;
     }
+    // metres behind the line in the queue of a stoppage on lap n: the order in which the cars began that lap
+    function queue(g, n) {
+      var r = 0, t = g && g.cross[n - 1];
+      if (!t) return 0;
+      GHOSTS.forEach(function (o) { if (o.cross[n - 1] && o.cross[n - 1] < t) r++; });
+      return 8 * r;
+    }
+    function held(g, m) { return m.queue ? m.queue * queue(g, m.queueLap) : 0; }
     function behind(g, lap, f) { return lap === 1 ? grid(g) * (1 - tkEase(f / 0.9)) : 0; }
     // The other cars keep their real gaps to the real car, so they are drawn at the real
     // time at which the real car was where the simulated one is now: clock[i] is that time when
@@ -1095,8 +1144,8 @@ _TRACK_JS = r"""
       // the boxes before that of the two strategies, and well after it: they need the lane there to pull away
       var all = world.lane ? world.lane.boxes : [null], boxes = all.filter(function (b) { return b < all[0] - 20 || b > all[0] + 40; });
       if (!boxes.length) boxes = all;
-      var first = D.traffic.ghosts.map(function (g) { return g.cross[n0] || 1e12; });
-      D.traffic.ghosts.forEach(function (g, at) {
+      var first = GHOSTS.map(function (g) { return g.cross[n0] || 1e12; });
+      GHOSTS.forEach(function (g, at) {
         if (g === me) return;
         // left and right of the line in turn, in the order after the first lap, as cars in a queue do
         var r = null, place = first.filter(function (t) { return t < first[at]; }).length, line = (place % 2 ? 1 : -1) * (0.4 + (at * 7 % 10) * 0.12);
@@ -1106,6 +1155,10 @@ _TRACK_JS = r"""
           if (!r) { r = {g: g, rows: [], starts: [], total: 0, box: own(g, boxes) || boxes[(at >> 1) % boxes.length], line: line}; out.runs.push(r); }
           var row = {lap: k, time: e - s, start: k === 1 ? Math.max(0, D.start) : 0,
             inLoss: g.ins.indexOf(k) >= 0 ? D.pit.inLap : 0, outLoss: g.ins.indexOf(k - 1) >= 0 ? D.pit.outLap : 0};
+          if (D.hold) {               // a stoppage, and a stop in it or just out of it, is not driven through the lane
+            row.hold = tkHoldOf(row.time);
+            if (row.hold || (r.rows.length && r.rows[r.rows.length - 1].hold)) row.inLoss = row.outLoss = 0;
+          }
           row.base = row.time - row.start - row.inLoss - row.outLoss;
           r.rows.push(row); r.starts.push(s); r.total = e; r.ended = k >= D.raceLaps - 3;
         }
@@ -1168,13 +1221,16 @@ _TRACK_JS = r"""
         // the two strategies' cars turn off to the lane's side and come back from it: leave that to them
         var way = r.line > 0 ? 1 : -1, own = lane ? tkPitting(world, r, now) : 0;
         way += (-other - way) * busy; way += (other - way) * own;
-        out.push({m: m, later: function (dt) { return tkMove(world, r, now + dt * pace); }, side: Math.abs(r.line) * way, line: Math.abs(r.line), free: tkEase(Math.abs(way) * 1.5), box: r.box, back: behind(r.g, r.rows[k].lap, (now - r.starts[k]) / r.rows[k].time), label: r.g.code, n: r.g.n, tyre: [0.4, 0.4, 0.42], clock: now});
+        out.push({m: m, later: function (dt) { return tkMove(world, r, now + dt * pace); }, side: Math.abs(r.line) * way, line: Math.abs(r.line), free: tkEase(Math.abs(way) * 1.5), box: r.box, back: behind(r.g, r.rows[k].lap, (now - r.starts[k]) / r.rows[k].time) + held(r.g, m), label: r.g.code, n: r.g.n, tyre: [0.4, 0.4, 0.42], clock: now,
+          lapNow: r.rows[k].lap - 1 + Math.max(0, Math.min(1, (now - r.starts[k]) / r.rows[k].time))});
       });
       return out;
     }
     // every car's place: the two strategies' and the field's, none through another
     function places(a, b) {
-      var me = ghost(run.drv.n), A = {m: move(run.mine, T), side: 1.7, fixed: true, back: behind(me, a.row.lap, a.f)}, R = {m: move(run.real, T), side: -1.7, fixed: true, back: behind(me, b.row.lap, b.f)};
+      var me = ghost(run.drv.n), mA = move(run.mine, T), mR = move(run.real, T);
+      var A = {m: mA, side: 1.7, fixed: true, back: behind(me, a.row.lap, a.f) + held(me, mA), lapNow: a.row.lap - 1 + (a.done ? 1 : a.f)},
+        R = {m: mR, side: -1.7, fixed: true, back: behind(me, b.row.lap, b.f) + held(me, mR), lapNow: b.row.lap - 1 + (b.done ? 1 : b.f)};
       tkFollow(world, A.m, R.m);
       var cars = field(b), lane = world.lane;
       cars.forEach(function (c) { tkDodge(world, [A.m, R.m], c.m, c.box, T, c.later); });
@@ -1195,7 +1251,7 @@ _TRACK_JS = r"""
         var p = tkPose(world, c.m, c.side, c.back, c.box || (lane && lane.box));
         if (c.n !== undefined) livery.dress(p, c.n);
         p.clock = c.clock === undefined ? T : c.clock; p.boxS = c.box || (lane && lane.box); p.pitSide = lane ? lane.boxSide : 1;
-        p.tyre = c.tyre; p.label = c.label; p.ride = "car" + c.n;
+        p.tyre = c.tyre; p.label = c.label; p.ride = "car" + c.n; p.lapNow = c.lapNow;
         return p;
       });
     }
@@ -1242,8 +1298,9 @@ _TRACK_JS = r"""
     function card(node, title, w, p) {
       var row = w.row, rows = [title, w.done ? "Finished" : Math.round(p.kmh) + " km/h",
         "Lap " + row.lap + " of " + run.drv.laps + (p.lane ? ", in the pit lane" : ""),
-        row.compound + ", " + plural(row.age, "lap") + " old", "This lap: " + row.time.toFixed(2) + " s",
-        "Tyre wear costs " + row.worn.toFixed(2) + " s"];
+        row.compound + ", " + plural(row.age, "lap") + " old", "This lap: " + row.time.toFixed(2) + " s"];
+      if (row.worn !== undefined) rows.push("Tyre wear costs " + row.worn.toFixed(2) + " s");      // a wet race has no wear
+      while (node.childNodes.length > rows.length) node.removeChild(node.lastChild);
       while (node.childNodes.length < rows.length) node.appendChild(el(node.childNodes.length ? "div" : "b", node.childNodes.length === 1 ? "kmh" : null));
       rows.forEach(function (t, i) { if (node.childNodes[i].textContent !== t) node.childNodes[i].textContent = t; });
       node.childNodes[3].style.color = rgb((TYRES[row.compound] || GREY).map(function (v) { return 0.35 + 0.65 * v; }));
@@ -1300,6 +1357,8 @@ _TRACK_JS = r"""
         var half = Math.floor(size.w / 2), panes = follow === "both" ? [[A, 0, half], [R, half, size.w - half]] : [[lead, 0, size.w]];
         panes.forEach(function (q) {
           var cam = tkCamera(q[0], view, q[2] > 1.3 * size.h, cams, paint.eye), r = [q[1], 0, q[2], size.h]; cam.still = view === "tv"; cam.lamps = lamps; cam.props = props; cam.t = scene;
+          // a wet race: how hard it rains and how wet the road looks where the car followed is in its race
+          if (D.wet) { cam.rain = tkWetAt(D.wet.rain, q[0].lapNow); cam.wet = tkWetAt(D.wet.wet, q[0].lapNow); }
           var m = paint(r, cam, cars, q[0], playing, window.performance.now());
           tags(m, r, cars.filter(function (c) { return c !== q[0] || (view !== "chase" && view !== "onboard"); }), cam, s);
         });
@@ -1356,7 +1415,9 @@ _TRACK_JS = r"""
           if (x.inLoss) add(name + " stop, lap " + x.lap, (t === null ? r.starts[i] + x.time - x.inLoss - x.base * (TK.pit ? 1 - TK.pit.entry : 0) : t) - 4);
         });
       }
-      add("Start", 0); stops(run.mine, "Your"); stops(run.real, "Real"); add("Finish", Math.min(run.mine.total, run.real.total) - 10);
+      add("Start", 0); stops(run.mine, "Your"); stops(run.real, "Real");
+      run.mine.rows.forEach(function (x, i) { if (x.hold > 0) add("Red flag, lap " + x.lap, run.mine.starts[i] + x.time - x.hold - 25); });
+      add("Finish", Math.min(run.mine.total, run.real.total) - 10);
     }
     play.addEventListener("click", function () { setPlaying(!playing); });
     $("tk-back").addEventListener("click", function () { setPlaying(false); });
