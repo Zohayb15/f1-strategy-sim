@@ -19,7 +19,7 @@ precision highp float; precision highp int; precision highp sampler2DShadow; pre
 """
 
 _FRAME = _HEAD + """
-layout(std140) uniform Frame { mat4 VP; mat4 S0; mat4 S1; vec4 eye; vec4 sun; vec4 sunC; vec4 air; vec4 lamp; vec4 roof; };
+layout(std140) uniform Frame { mat4 VP; mat4 S0; mat4 S1; vec4 eye; vec4 sun; vec4 sunC; vec4 air; vec4 lamp; vec4 roof; vec4 rain; };
 """
 
 # After dark (lamp.w 1) the light that casts shadows (sun, sunC) is the floodlights straight above,
@@ -79,7 +79,15 @@ float glint(float NH, float NL, float NV, float rough) {     // GGX times the sh
   float a = rough * rough, a2 = a * a, d = NH * NH * (a2 - 1.0) + 1.0;
   return a2 / (d * d) * 0.5 / max(mix(2.0 * NL * NV, NL + NV, a), 1e-3);
 }
-vec3 sky(vec3 R, float rough) { return textureLod(env, R, sqrt(rough) * 5.0).rgb; }
+// In the rain (rain: x how hard it rains, y how wet the road is, z how grey the sky, 0 to 1; all 0 when dry):
+// the sky under cloud is flat and pale, lighter overhead, keeping a little of its clouds' shapes; d: the way
+vec3 grey(vec3 c, vec3 d) {
+  if (rain.z <= 0.0) return c;
+  float h = clamp(d.y, -1.0, 1.0), l = clamp(dot(c, vec3(0.3, 0.6, 0.1)), 0.0, 1.5);
+  vec3 g = mix(vec3(0.12, 0.125, 0.13), vec3(0.46, 0.49, 0.53) * (0.72 + 0.38 * max(h, 0.0)), smoothstep(-0.04, 0.04, h)) * (0.88 + 0.16 * l);
+  return mix(c, g, rain.z);
+}
+vec3 sky(vec3 R, float rough) { return grey(textureLod(env, R, sqrt(rough) * 5.0).rgb, R); }
 // surf: base colour, metal and roughness; coat: clear lacquer on top; ao: how open to the sky;
 // s: how much of the sun (or the lamps above) reaches it; fl: flood(), for the lamps' light from the sides
 vec3 lit(vec3 base, float metal, float rough, float coat, vec3 N, vec3 NC, vec3 E, float ao, float s, float wrap, float fl) {
@@ -88,7 +96,7 @@ vec3 lit(vec3 base, float metal, float rough, float coat, vec3 N, vec3 NC, vec3 
   vec3 F = F0 + (1.0 - F0) * pow(1.0 - EH, 5.0);
   vec3 c = (diff * max((raw + wrap) / (1.0 + wrap), 0.0) + F * min(glint(NH, NL, NV, rough), 60.0) * NL) * sunC.rgb * s;
   vec2 k = skyPart(rough, NV); float shut = clamp(pow(NV + ao, exp2(-16.0 * rough - 1.0)) - 1.0 + ao, 0.0, 1.0);
-  vec3 fill = textureLod(irr, N, 0.0).rgb; fill = mix(fill, vec3(dot(fill, vec3(0.3, 0.6, 0.1))), 0.45);   // shade is cool, not navy
+  vec3 fill = grey(textureLod(irr, N, 0.0).rgb, N); fill = mix(fill, vec3(dot(fill, vec3(0.3, 0.6, 0.1))), 0.45);   // shade is cool, not navy
   // under a roof the sky's light mostly goes (the sun's goes by the shadow maps), and strip lamps above light it
   // (no sunlight at all under it: no hard patches between the columns, no hard shadows of the cars; only soft
   // daylight near the columns)
@@ -106,7 +114,8 @@ vec3 lit(vec3 base, float metal, float rough, float coat, vec3 N, vec3 NC, vec3 
 vec3 hazed(vec3 c, vec3 P) {
   vec3 d = P - eye.xyz; float l = length(d); d /= l;
   float f = 1.0 - exp(-pow(l * air.x, 1.25));
-  return mix(c, textureLod(env, normalize(vec3(d.x, 0.05 + max(d.y, 0.0), d.z)), 2.5).rgb * vec3(0.92, 0.97, 1.0), f);
+  vec3 w = normalize(vec3(d.x, 0.05 + max(d.y, 0.0), d.z));
+  return mix(c, grey(textureLod(env, w, 2.5).rgb, w) * vec3(0.92, 0.97, 1.0), f);
 }
 vec3 film(vec3 c) {                                 // a film curve with a soft shoulder, then sRGB
   c *= air.y;
@@ -690,7 +699,8 @@ in vec2 at; out vec4 color; uniform sampler2D skyMap; uniform mat4 undo;
 void main() {
   vec4 a = undo * vec4(at, 1.0, 1.0); vec3 d = normalize(a.xyz / a.w - eye.xyz); float t = atan(d.z, d.x) / 6.2831853;
   vec3 c = textureLod(skyMap, vec2(t < 0.0 ? t + 1.0 : t, sqrt((clamp(d.y, -0.02, 1.0) + 0.02) / 1.02)), 0.0).rgb;
-  if (lamp.w < 0.5) c += vec3(40.0, 34.0, 26.0) * smoothstep(0.99990, 0.99996, dot(d, sun.xyz));
+  if (lamp.w < 0.5) c += vec3(40.0, 34.0, 26.0) * smoothstep(0.99990, 0.99996, dot(d, sun.xyz)) * (1.0 - rain.z);
+  if (rain.z > 0.0) c = mix(c, grey(c, d), smoothstep(-0.01, 0.03, d.y) * 0.7 + 0.3);         // the far hills fade into it too
   color = vec4(film(c), 1.0);
 }
 """
@@ -885,6 +895,7 @@ _GL_JS = r"""
   // key: what casts the shadows (the sun, or after dark the floodlights, straight above), keyC its
   // colour; lamps: what the lamps of masts and street lights and the shop signs give (-1: switched off).
   var TK_GLOW = {white: 1, colour: 2, warm: 3};                  // a city's light in its windows (_ROOMS)
+  function tkClamp01(x) { x = +x; return x > 0 ? Math.min(1, x) : 0; }     // (also NaN and undefined: 0)
   function tkHour(setting) {
     var s = setting || {}, light = s.light === "night" ? 2 : s.light === "dusk" ? 1 : 0, around = s.around === "desert" ? 1 : s.around === "city" ? 2 : 0;
     var o = {light: light, around: around, tall: Math.max(0, Math.min(1, +s.tall || 0)), glow: TK_GLOW[s.glow] || 0, sun: TK_SUN, key: TK_SUN, keyC: [4.0, 3.68, 3.2], exposure: 1.12, haze: 0.0003, lamps: -1};
@@ -985,7 +996,7 @@ _GL_JS = r"""
     if (document.readyState === "loading") await new Promise(function (go) { document.addEventListener("DOMContentLoaded", go); });
     var aniso = gl.getExtension("EXT_texture_filter_anisotropic"), together = gl.getExtension("KHR_parallel_shader_compile");
     var gone = false; canvas.addEventListener("webglcontextlost", function () { gone = true; });
-    var hour = tkHour(setting), SUN = hour.key;
+    var hour = tkHour(setting), SUN = hour.key, OVERCAST = tkClamp01(setting && setting.overcast);
 
     // ---- programs: started first, so the browser can build them while the rest loads
     // (WebGL2 promises only 16 units: the light map shares 14 with depth, which only the last step reads,
@@ -1510,7 +1521,7 @@ _GL_JS = r"""
     var black = flat(0, 0, 0, 255);
 
     var lamps = {};                      // {material: share of its light}, from cam.lamps
-    var frame = new Float32Array(72), ubo = gl.createBuffer(); gl.bindBuffer(gl.UNIFORM_BUFFER, ubo); gl.bufferData(gl.UNIFORM_BUFFER, 288, gl.DYNAMIC_DRAW); gl.bindBufferBase(gl.UNIFORM_BUFFER, 0, ubo);
+    var frame = new Float32Array(76), ubo = gl.createBuffer(); gl.bindBuffer(gl.UNIFORM_BUFFER, ubo); gl.bufferData(gl.UNIFORM_BUFFER, 304, gl.DYNAMIC_DRAW); gl.bindBufferBase(gl.UNIFORM_BUFFER, 0, ubo);
     gl.enable(gl.CULL_FACE); gl.depthFunc(gl.LEQUAL);
     var radius = [things.wheel_front, things.wheel_rear].map(function (w) { return w.mesh.lods[0].max[1]; });
 
@@ -1602,7 +1613,13 @@ _GL_JS = r"""
       SHADOWS.forEach(function (s) { bind(s.unit, gl.TEXTURE_2D, s.t); });
 
       // what every shader knows
-      frame.set(view, 0); frame.set(shade[0], 16); frame.set(q[1] ? shade[1] : NOWHERE, 32); frame.set([eye[0], eye[1], eye[2], 1, SUN[0], SUN[1], SUN[2], 0, hour.keyC[0], hour.keyC[1], hour.keyC[2], q[4] ? 0 : 1, hour.haze, hour.exposure, cam.near < 0.1 ? 0 : 6.5, clock(cam)], 48); frame.set(LAMP, 64); frame.set(ROOF, 68);
+      // the rain (cam.rain, cam.wet, 0 to 1, eased by the page) and the grey sky (the setting's overcast, or the rain's):
+      // the sun weaker, the picture a little brighter to make up for it, the air thicker; all as before when dry
+      var wetR = tkClamp01(cam.rain), wetW = tkClamp01(cam.wet), wetG = Math.max(OVERCAST, Math.min(1, wetR * 1.6)), keyC = hour.keyC, exposure = hour.exposure, haze = hour.haze;
+      if (wetG > 0) { keyC = keyC.map(function (k) { return k * (1 - 0.82 * wetG); }); exposure *= 1 + 0.32 * wetG; }
+      if (wetR > 0) haze += 0.0032 * wetR;
+      frame.set(view, 0); frame.set(shade[0], 16); frame.set(q[1] ? shade[1] : NOWHERE, 32); frame.set([eye[0], eye[1], eye[2], 1, SUN[0], SUN[1], SUN[2], 0, keyC[0], keyC[1], keyC[2], q[4] ? 0 : 1, haze, exposure, cam.near < 0.1 ? 0 : 6.5, clock(cam)], 48); frame.set(LAMP, 64); frame.set(ROOF, 68);
+      frame.set([wetR, wetW, wetG, 0], 72);
       gl.bindBuffer(gl.UNIFORM_BUFFER, ubo); gl.bufferSubData(gl.UNIFORM_BUFFER, 0, frame);
       bind(UNITS.env, gl.TEXTURE_CUBE_MAP, env); bind(UNITS.irr, gl.TEXTURE_CUBE_MAP, irr); bind(UNITS.lightMap, gl.TEXTURE_2D, lightMap); bind(UNITS.roofMap, gl.TEXTURE_2D, roofMap);
 
