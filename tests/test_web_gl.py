@@ -19,6 +19,11 @@ var m = tkLightMap(line, [lane], null), withMasts = tkLightMap(line, [lane], [[2
 function at(map, x, z) { var a = Math.floor((x - map.at[0]) / map.span * map.size), b = Math.floor((z - map.at[1]) / map.span * map.size); return map.data[(b * map.size + a) * 2]; }
 console.log(JSON.stringify({
   hours: [undefined, {}, {light: "day", around: "desert"}, {light: "dusk", around: "desert"}, {light: "night", around: "city", tall: 3}].map(tkHour),
+  roof: (function () {
+    var r = tkRoofMap([{x: 100, y: 4, z: 50, heading: Math.PI / 2, scale: 1}, {x: 110, y: 4, z: 50, heading: Math.PI / 2, scale: 1}]);
+    function at(x, z) { var a = Math.floor((x - r.at[0]) / r.span * r.size), b = Math.floor((z - r.at[1]) / r.span * r.size); return r.data.slice((b * r.size + a) * 2, (b * r.size + a) * 2 + 2); }
+    return {inside: at(105, 52), side: at(105, 59), past: at(122, 50), size: r.size};
+  })(),
   glows: ["white", "colour", "warm", undefined, "pink"].map(function (g) { return tkHour({light: "night", glow: g}).glow; }),
   size: m.size, road: at(m, -250, 0), lane: at(m, 268, 5), off20: at(m, -278, 0), off60: at(m, -318, 0), inside: at(m, 0, 0),
   height: m.data[1], mast: at(withMasts, 250, 0), noMast: at(m, 250, 0),
@@ -105,6 +110,13 @@ class Hour(unittest.TestCase):
             self.assertGreater(h["lamps"], 0)
         self.assertGreater(dusk["sun"][1], -0.1)             # only just
         self.assertEqual([night["around"], night["tall"]], [2, 1])
+
+    def test_a_tunnel_covers_its_road_and_nothing_else(self):
+        r = self.o["roof"]                                   # two modules along x, from x 95 to 115
+        self.assertEqual(r["inside"], {"0": 1, "1": 4})      # covered, and the road's height
+        self.assertEqual(r["side"]["0"], 0)                  # 9 m to the side: past its walls
+        self.assertEqual(r["past"]["0"], 0)                  # 7 m past its end
+        self.assertLessEqual(r["size"], 1024)
 
     def test_each_city_has_its_own_window_light(self):
         self.assertEqual(self.o["glows"], [1, 2, 3, 0, 0])   # none or unknown: as before

@@ -19,13 +19,21 @@ precision highp float; precision highp int; precision highp sampler2DShadow; pre
 """
 
 _FRAME = _HEAD + """
-layout(std140) uniform Frame { mat4 VP; mat4 S0; mat4 S1; vec4 eye; vec4 sun; vec4 sunC; vec4 air; vec4 lamp; };
+layout(std140) uniform Frame { mat4 VP; mat4 S0; mat4 S1; vec4 eye; vec4 sun; vec4 sunC; vec4 air; vec4 lamp; vec4 roof; };
 """
 
 # After dark (lamp.w 1) the light that casts shadows (sun, sunC) is the floodlights straight above,
 # as strong at each place as the light map says: lamp.xy is the map's corner, lamp.z 1 / its size.
 _LIGHT = _FRAME + """
-uniform samplerCube env, irr; uniform sampler2DShadow shade0, shade1; uniform sampler2D noise, lightMap;
+uniform samplerCube env, irr; uniform sampler2DShadow shade0, shade1; uniform sampler2D noise, lightMap, roofMap;
+// Under a roof (a tunnel): the roof map (roof.xy its corner, roof.z 1 / its size, roof.w 1 where there is one)
+// says how much is covered, and the road's height there. roofed: under() at the place being lit, for lit()
+float roofed = 0.0;
+float under(vec3 P) {
+  if (roof.w < 0.5) return 0.0;
+  vec2 m = texture(roofMap, (P.xz - roof.xy) * roof.z).rg;
+  return m.r * (1.0 - smoothstep(m.g + 6.6, m.g + 7.0, P.y));         // the roof's top, 7.2 m up, is out in the open
+}
 float flood(vec3 P) {                               // how much of the floodlights reaches P: 1 by day
   if (lamp.w < 0.5) return 1.0;
   vec2 m = texture(lightMap, (P.xz - lamp.xy) * lamp.z).rg;          // how lit, and the road's height there
@@ -80,11 +88,14 @@ vec3 lit(vec3 base, float metal, float rough, float coat, vec3 N, vec3 NC, vec3 
   vec3 c = (diff * max((raw + wrap) / (1.0 + wrap), 0.0) + F * min(glint(NH, NL, NV, rough), 60.0) * NL) * sunC.rgb * s;
   vec2 k = skyPart(rough, NV); float shut = clamp(pow(NV + ao, exp2(-16.0 * rough - 1.0)) - 1.0 + ao, 0.0, 1.0);
   vec3 fill = textureLod(irr, N, 0.0).rgb; fill = mix(fill, vec3(dot(fill, vec3(0.3, 0.6, 0.1))), 0.45);   // shade is cool, not navy
-  c += diff * fill * 1.32 * ao + sky(reflect(-E, N), rough) * (F0 * k.x + k.y) * shut;
+  // under a roof the sky's light mostly goes (the sun's goes by the shadow maps), and strip lamps above light it
+  float open = 1.0 - 0.93 * roofed;
+  c += (diff * fill * 1.32 * ao + sky(reflect(-E, N), rough) * (F0 * k.x + k.y) * shut) * open;
+  if (roofed > 0.0) c += diff * vec3(1.0, 0.9, 0.74) * (roofed * ao * (0.45 + 0.55 * max(N.y, 0.0)) * 1.6);
   if (lamp.w > 0.5) c += diff * sunC.rgb * (fl * ao * (0.2 + 0.1 * N.y));     // the masts all round light the sides too
   if (coat > 0.0) {
     float nv = clamp(abs(dot(NC, E)), 0.02, 1.0), f = (0.04 + 0.96 * pow(1.0 - nv, 5.0)) * coat, nl = max(dot(NC, L), 0.0);
-    c = c * (1.0 - f) + sky(reflect(-E, NC), 0.03) * f * mix(0.3, 1.0, ao) + sunC.rgb * s * (0.04 + 0.96 * pow(1.0 - EH, 5.0)) * coat * min(glint(max(dot(NC, H), 0.0), nl, nv, 0.14), 40.0) * nl;
+    c = c * (1.0 - f) + (sky(reflect(-E, NC), 0.03) * open + vec3(0.5, 0.45, 0.37) * roofed) * f * mix(0.3, 1.0, ao) + sunC.rgb * s * (0.04 + 0.96 * pow(1.0 - EH, 5.0)) * coat * min(glint(max(dot(NC, H), 0.0), nl, nv, 0.14), 40.0) * nl;
   }
   return c;
 }
@@ -242,6 +253,7 @@ void main() {
   // shine that is finer than a pixel is spread out, so edges do not sparkle
   vec3 dn = fwidth(n); rough = clamp(sqrt(rough * rough + min(0.25, 0.35 * dot(dn, dn))), 0.06, 1.0);
   float s = sunlit(W, normalize(N) * (gl_FrontFacing ? 1.0 : -1.0)) * smoothstep(0.05, 0.4, ao), fl = flood(W);
+  roofed = under(W);
   vec3 c = lit(b, metal, rough, coat, n, nc, E, ao, s * fl, kind == 5 ? 0.2 : 0.0, fl);
 #ifdef CUT
   c += b * sunC.rgb * s * 0.3 * pow(max(dot(-E, sun.xyz), 0.0), 3.0);      // light through leaves
@@ -405,6 +417,7 @@ void main() {
   rough = clamp(rough + 0.1 * fade, 0.3, 1.0);
   // after dark: the pools under the lamps stronger on the ground, and the light all round from the lamps too
   float s = sunlit(W, normalize(N)), fl = flood(W); fl *= sqrt(fl); float ao = lamp.w > 0.5 ? 0.3 + 0.7 * min(fl, 1.0) : 1.0;
+  roofed = under(W);
   vec3 c = lit(a, 0.0, rough, 0.0, n, n, E, ao, s * fl, 0.0, fl);
   if (K.z > 1.5) c = water(E, far, s);      // (sunlit() a second time makes the shader too big for some cards)
   color = vec4(film(hazed(c, W)), still);
@@ -800,6 +813,30 @@ _GL_JS = r"""
   // lane bright and even, with gentle pools between the masts, the rest falling off into the dark within
   // some tens of metres. masts: [x, z] of each mast or street light, or none. Gives {size, at: [x, z]
   // of its corner, span: metres across, data: for each dot (rows along z) how lit, and the road's height}.
+  // Where a roof covers the ground, worked out once: tunnels ({x, y, z, heading, scale} of each `tunnel`
+  // module, 10 m along its z and 13.6 m wide between its walls). A dot a metre (or more on a long one), at
+  // most 1024 across. Gives {size, at: [x, z] of its corner, span, data: for each dot how covered (0 to 1),
+  // and the road's height}.
+  function tkRoofMap(roofs) {
+    var lo = [1e9, 1e9], hi = [-1e9, -1e9], i, a, b;
+    var boxes = roofs.map(function (o) {
+      var s = typeof o.scale === "number" ? [o.scale, o.scale, o.scale] : o.scale || [1, 1, 1], f = [Math.sin(o.heading), Math.cos(o.heading)];
+      var w = 7.1 * s[0], l = 5 * s[2], r = Math.hypot(w, l);
+      lo[0] = Math.min(lo[0], o.x - r); lo[1] = Math.min(lo[1], o.z - r); hi[0] = Math.max(hi[0], o.x + r); hi[1] = Math.max(hi[1], o.z + r);
+      return {x: o.x, z: o.z, y: o.y, f: f, w: w, l: l, r: r};
+    });
+    var span = Math.max(hi[0] - lo[0], hi[1] - lo[1]) + 8, step = Math.max(1, span / 1024), size = Math.ceil(span / step), x0 = lo[0] - 4, z0 = lo[1] - 4;
+    var data = new Float32Array(size * size * 2);
+    boxes.forEach(function (o) {
+      var cx = (o.x - x0) / step - 0.5, cz = (o.z - z0) / step - 0.5, r = o.r / step + 1;
+      for (b = Math.max(0, Math.floor(cz - r)); b <= Math.min(size - 1, Math.ceil(cz + r)); b++) for (a = Math.max(0, Math.floor(cx - r)); a <= Math.min(size - 1, Math.ceil(cx + r)); a++) {
+        var dx = (a - cx) * step, dz = (b - cz) * step, along = dx * o.f[0] + dz * o.f[1], across = dx * o.f[1] - dz * o.f[0];
+        var k = Math.max(0, Math.min(1, (o.w - Math.abs(across)) / step + 0.5)) * Math.max(0, Math.min(1, (o.l + 0.5 * step - Math.abs(along)) / step + 1)), j = (b * size + a) * 2;
+        if (k > data[j]) { data[j] = k; data[j + 1] = o.y; }
+      }
+    });
+    return {size: size, at: [x0, z0], span: size * step, data: data};
+  }
   function tkLightMap(line, lanes, masts) {
     var pts = [], lo = [1e9, 1e9], hi = [-1e9, -1e9], R = 80, i, a, b;        // the light is smooth: a dot every 4 m or more does
     function walk(l, half) {
@@ -867,7 +904,7 @@ _GL_JS = r"""
     // ---- programs: started first, so the browser can build them while the rest loads
     // (WebGL2 promises only 16 units: the light map shares 14 with depth, which only the last step reads,
     // after the scene is drawn; every picture binds the light map again before its scene)
-    var UNITS = {env: 0, irr: 1, shade0: 2, shade1: 3, noise: 4, albedo: 5, normals: 6, orm: 7, mask: 8, decals: 9, ground: 10, groundN: 11, skyMap: 12, scene: 13, depth: 14, glow: 15, lightMap: 14};
+    var UNITS = {env: 0, irr: 1, shade0: 2, shade1: 3, noise: 4, albedo: 5, normals: 6, orm: 7, mask: 8, decals: 9, ground: 10, groundN: 11, skyMap: 12, scene: 13, depth: 14, glow: 15, lightMap: 14, roofMap: 13};
     function program(v, f, flags) {
       var p = gl.createProgram(), top = (flags || []).map(function (d) { return "#define " + d + "\n"; }).join("");
       [[gl.VERTEX_SHADER, v], [gl.FRAGMENT_SHADER, f]].forEach(function (x) {
@@ -1053,11 +1090,12 @@ _GL_JS = r"""
     await tkPause();
     function bytes(c) { return (Math.round(Math.min(1, c[0]) * 255) | Math.round(Math.min(1, c[1]) * 255) << 8 | Math.round(Math.min(1, c[2]) * 255) << 16 | Math.round((c[3] === undefined ? 1 : c[3]) * 255) << 24) >>> 0; }
     // the scenery, sorted into squares of 90 m so that most of it can be skipped at once
-    var scenery = [], masts = [];
+    var scenery = [], masts = [], roofs = [];
     (function () {
       var by = {};
       tkDress(line, lanes, bend, land, teams || [], plan || null, setting).forEach(function (o) {
         if (TK_LIT.indexOf(o.mesh) >= 0) masts.push([o.x, o.z]);
+        if (o.mesh === "tunnel") roofs.push(o);
         if (things[o.mesh]) (by[o.mesh] = by[o.mesh] || []).push(o);
       });
       for (var name in by) {
@@ -1160,6 +1198,13 @@ _GL_JS = r"""
       var lm = tkLightMap(line, lanes, masts);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG16F, lm.size, lm.size, 0, gl.RG, gl.FLOAT, lm.data); LAMP = [lm.at[0], lm.at[1], 1 / lm.span, 1];
     } else gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG16F, 1, 1, 0, gl.RG, gl.FLOAT, new Float32Array([1, 0]));
+    // ---- under a roof: the tunnels (none: a single dot, and roof.w 0)
+    // (it shares unit 13 with the finished scene, which only the last step reads)
+    var roofMap = texture(UNITS.roofMap, gl.TEXTURE_2D, gl.CLAMP_TO_EDGE), ROOF = [0, 0, 0, 0];
+    if (roofs.length) {
+      var rm = tkRoofMap(roofs);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG16F, rm.size, rm.size, 0, gl.RG, gl.FLOAT, rm.data); ROOF = [rm.at[0], rm.at[1], 1 / rm.span, 1];
+    } else gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG16F, 1, 1, 0, gl.RG, gl.FLOAT, new Float32Array([0, 0]));
     await tkPause();
     var garages = [];                    // their blocks stay, so only the pictures change later
     scenery.forEach(function (s) {
@@ -1378,7 +1423,7 @@ _GL_JS = r"""
     var black = flat(0, 0, 0, 255);
 
     var lamps = {};                      // {material: share of its light}, from cam.lamps
-    var frame = new Float32Array(68), ubo = gl.createBuffer(); gl.bindBuffer(gl.UNIFORM_BUFFER, ubo); gl.bufferData(gl.UNIFORM_BUFFER, 272, gl.DYNAMIC_DRAW); gl.bindBufferBase(gl.UNIFORM_BUFFER, 0, ubo);
+    var frame = new Float32Array(72), ubo = gl.createBuffer(); gl.bindBuffer(gl.UNIFORM_BUFFER, ubo); gl.bufferData(gl.UNIFORM_BUFFER, 288, gl.DYNAMIC_DRAW); gl.bindBufferBase(gl.UNIFORM_BUFFER, 0, ubo);
     gl.enable(gl.CULL_FACE); gl.depthFunc(gl.LEQUAL);
     var radius = [things.wheel_front, things.wheel_rear].map(function (w) { return w.mesh.lods[0].max[1]; });
 
@@ -1468,9 +1513,9 @@ _GL_JS = r"""
       SHADOWS.forEach(function (s) { bind(s.unit, gl.TEXTURE_2D, s.t); });
 
       // what every shader knows
-      frame.set(view, 0); frame.set(shade[0], 16); frame.set(q[1] ? shade[1] : NOWHERE, 32); frame.set([eye[0], eye[1], eye[2], 1, SUN[0], SUN[1], SUN[2], 0, hour.keyC[0], hour.keyC[1], hour.keyC[2], q[4] ? 0 : 1, hour.haze, hour.exposure, cam.near < 0.1 ? 0 : 6.5, clock(cam)], 48); frame.set(LAMP, 64);
+      frame.set(view, 0); frame.set(shade[0], 16); frame.set(q[1] ? shade[1] : NOWHERE, 32); frame.set([eye[0], eye[1], eye[2], 1, SUN[0], SUN[1], SUN[2], 0, hour.keyC[0], hour.keyC[1], hour.keyC[2], q[4] ? 0 : 1, hour.haze, hour.exposure, cam.near < 0.1 ? 0 : 6.5, clock(cam)], 48); frame.set(LAMP, 64); frame.set(ROOF, 68);
       gl.bindBuffer(gl.UNIFORM_BUFFER, ubo); gl.bufferSubData(gl.UNIFORM_BUFFER, 0, frame);
-      bind(UNITS.env, gl.TEXTURE_CUBE_MAP, env); bind(UNITS.irr, gl.TEXTURE_CUBE_MAP, irr); bind(UNITS.lightMap, gl.TEXTURE_2D, lightMap);
+      bind(UNITS.env, gl.TEXTURE_CUBE_MAP, env); bind(UNITS.irr, gl.TEXTURE_CUBE_MAP, irr); bind(UNITS.lightMap, gl.TEXTURE_2D, lightMap); bind(UNITS.roofMap, gl.TEXTURE_2D, roofMap);
 
       gl.bindFramebuffer(gl.FRAMEBUFFER, T.ms); gl.viewport(0, 0, w, h); gl.clear(gl.DEPTH_BUFFER_BIT);
       reset(); chooseCars(list, planes, eye, t, 0.004, 0); choose(planes, eye, t * q[2], 0.0035, 0); chooseProps(props, planes, eye, t * q[2], 0.0035, 0); send();
