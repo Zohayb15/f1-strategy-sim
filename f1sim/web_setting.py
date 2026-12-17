@@ -80,9 +80,10 @@ MARKS = {
         {"mesh": "garden", "at": 0.2649, "side": "left", "off": 43},
         {"mesh": "garden", "at": 0.3655, "side": "right", "off": 31, "scale": 0.7},
         {"mesh": "pool", "at": 0.6875, "side": "left", "off": 30},
-        {"park": True, "from": 0.29, "to": 0.405, "side": "right", "off": [10, 70], "palms": 0.45},     # round the hairpin
-        {"park": True, "from": 0.29, "to": 0.405, "side": "left", "off": [10, 50], "palms": 0.45},
+        {"park": True, "from": 0.28, "to": 0.425, "side": "right", "off": [10, 90], "palms": 0.4},     # round the hairpin
+        {"park": True, "from": 0.28, "to": 0.425, "side": "left", "off": [10, 70], "palms": 0.4},
         {"park": True, "from": 0.645, "to": 0.716, "side": "left", "off": [14, 52], "palms": 0.6},      # round the pool
+        {"park": True, "from": 0.716, "to": 0.8, "side": "left", "off": [8, 16], "palms": 0.8},        # the quay to the Rascasse
     ],
     "Las Vegas": [
         {"mesh": "sphere", "at": 0.3017, "side": "left", "off": 105},
