@@ -8,7 +8,8 @@ from tests.test_models import ASSETS, KINDS, cross, dot, load_tkm, picture_size,
 
 BUILDINGS = ["old_a", "old_b", "old_c", "flat_a", "flat_b", "flat_c", "glass_a", "glass_b", "glass_c", "low_a", "low_b"]
 OTHERS = ["palm_a", "palm_b", "palm_c", "floodmast", "streetlamp", "rock", "scrub"]
-FACADES = ["facade_old", "facade_stone", "facade_flat", "facade_glass", "facade_shed"]
+RESORTS = ["resort_a", "resort_b", "resort_c"]
+FACADES = ["facade_old", "facade_stone", "facade_flat", "facade_glass", "facade_fins", "facade_shed", "wash"]
 
 
 def triangles(lod):
@@ -23,7 +24,7 @@ class CityAndDesert(unittest.TestCase):
         cls.meshes, cls.materials = model["meshes"], model["materials"]
 
     def test_every_mesh_and_its_levels(self):
-        for name in BUILDINGS + OTHERS:
+        for name in BUILDINGS + RESORTS + OTHERS:
             with self.subTest(mesh=name):
                 lods = self.meshes[name]["lods"]
                 self.assertGreaterEqual(len(lods), 2)
@@ -43,6 +44,22 @@ class CityAndDesert(unittest.TestCase):
                 self.assertLessEqual(hi[2] - lo[2], mesh["length"] + 1.5)
                 for lod in mesh["lods"]:
                     self.assertTrue(any(part["material"].startswith("facade_") for part in lod["parts"]))
+
+    def test_resorts(self):
+        self.assertTrue(self.materials["wash"]["wash"])
+        self.assertEqual("light", self.materials["band"]["kind"])
+        for name in RESORTS:
+            with self.subTest(mesh=name):
+                mesh = self.meshes[name]
+                lo, hi = mesh["lods"][0]["min"], mesh["lods"][0]["max"]
+                self.assertAlmostEqual(-2.0, lo[1], places=2)
+                self.assertTrue(0 <= hi[0] <= 1.85, hi[0])
+                self.assertLessEqual(hi[2] - lo[2], mesh["length"] + 1.5)
+                self.assertTrue(95 <= mesh["anchors"]["top"][1] <= 145)
+                self.assertGreaterEqual(hi[1], mesh["anchors"]["top"][1])
+                for lod in mesh["lods"]:
+                    self.assertTrue(any(part["material"] == "wash" for part in lod["parts"]))
+                self.assertTrue(any(part["material"] == "band" for part in mesh["lods"][0]["parts"]))
 
     def test_facades(self):
         for name in FACADES:
@@ -72,11 +89,11 @@ class CityAndDesert(unittest.TestCase):
             self.assertLess(len(gzip.compress(f.read(), 9)), 1_600_000)
 
     def test_walls_face_out(self):
-        for name in BUILDINGS:
+        for name in BUILDINGS + RESORTS:
             lod = self.meshes[name]["lods"][0]
             right = wrong = 0.0
             for part in lod["parts"]:
-                if not part["material"].startswith("facade_"):
+                if not (part["material"].startswith("facade_") or part["material"] == "wash"):
                     continue
                 idx = part["index"]
                 for i in range(0, len(idx), 3):

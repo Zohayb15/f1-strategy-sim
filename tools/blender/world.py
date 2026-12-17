@@ -30,11 +30,12 @@ from world_city import CITY
 from world_crew import CREW
 from world_desert import DESERT, paint_palm
 from world_pit import PITS
+from world_resort import RESORTS
 from world_track import CIRCUIT
 from world_trees import TREES
 
 OUT = os.path.normpath(os.path.join(HERE, "..", "..", "f1sim", "assets"))
-PROPS = {**PITS, **CREW, **CIRCUIT, **TREES, **CITY, **DESERT}
+PROPS = {**PITS, **CREW, **CIRCUIT, **TREES, **CITY, **RESORTS, **DESERT}
 
 MATERIALS = {
     "prop": {"kind": "solid", "albedo": "world_prop.webp", "normal": "world_prop_n.webp", "orm": "world_prop_orm.webp",
@@ -74,11 +75,14 @@ MATERIALS.update({
     "frond": {"kind": "cutout", "albedo": "world_palm.webp", "doubleSided": True, "rough": 0.75},
     "railing": {"kind": "cutout", "albedo": "world_palm.webp", "doubleSided": True, "rough": 0.55, "metal": 0.3},
     "trunk": {"kind": "solid", "albedo": "world_palm.webp", "rough": 0.9},
+    # the Strip's LED bands and wordless signs, in the placed building's accent colour
+    "band": {"kind": "light", "color": [1, 1, 1], "glow": 2.4},
 })
 for name, f in world_facade.FACADES.items():
-    MATERIALS["facade_" + name] = {"kind": "facade", "albedo": f"world_facade_{name}.webp", "cells": list(f["cells"]),
-                                   "repeat": [round(1 / f["tile"][0], 6), round(1 / f["tile"][1], 6)],
-                                   "rough": 0.25 if name == "glass" else 0.8}
+    MATERIALS[f.get("material", "facade_" + name)] = {
+        "kind": "facade", "albedo": f"world_facade_{name}.webp", "cells": list(f["cells"]),
+        "repeat": [round(1 / f["tile"][0], 6), round(1 / f["tile"][1], 6)],
+        "rough": 0.25 if name in ("glass", "fins") else 0.8, **f.get("extra", {})}
 for i in range(1, 6):
     MATERIALS[f"start_{i}"] = {"kind": "light", "color": [1, 0.05, 0.03], "glow": 4}
 for name, (_, size, rough, _, _) in world_ground.GROUND.items():
