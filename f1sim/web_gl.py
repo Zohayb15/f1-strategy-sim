@@ -19,11 +19,18 @@ precision highp float; precision highp int; precision highp sampler2DShadow; pre
 """
 
 _FRAME = _HEAD + """
-layout(std140) uniform Frame { mat4 VP; mat4 S0; mat4 S1; vec4 eye; vec4 sun; vec4 sunC; vec4 air; };
+layout(std140) uniform Frame { mat4 VP; mat4 S0; mat4 S1; vec4 eye; vec4 sun; vec4 sunC; vec4 air; vec4 lamp; };
 """
 
+# After dark (lamp.w 1) the light that casts shadows (sun, sunC) is the floodlights straight above,
+# as strong at each place as the light map says: lamp.xy is the map's corner, lamp.z 1 / its size.
 _LIGHT = _FRAME + """
-uniform samplerCube env, irr; uniform sampler2DShadow shade0, shade1; uniform sampler2D noise;
+uniform samplerCube env, irr; uniform sampler2DShadow shade0, shade1; uniform sampler2D noise, lightMap;
+float flood(vec3 P) {                               // how much of the floodlights reaches P: 1 by day
+  if (lamp.w < 0.5) return 1.0;
+  vec2 m = texture(lightMap, (P.xz - lamp.xy) * lamp.z).rg;          // how lit, and the road's height there
+  return m.r * exp2(-max(P.y - m.g - 8.0, 0.0) / 22.0);
+}
 float near9(sampler2DShadow m, vec3 p) {            // nine looks that cover a soft 5 x 5 patch
   float S = float(textureSize(m, 0).x); vec2 q = p.xy * S, b = floor(q + 0.5), f = q + 0.5 - b; b -= 0.5;
   vec3 wx = vec3(4.0 - 3.0 * f.x, 7.0, 1.0 + 3.0 * f.x), wy = vec3(4.0 - 3.0 * f.y, 7.0, 1.0 + 3.0 * f.y);
@@ -42,6 +49,10 @@ float far4(sampler2DShadow m, vec3 p) {
 }
 float sunlit(vec3 P, vec3 N) {
   if (eye.w < 0.5) return 1.0;
+  if (lamp.w > 0.5) {                               // many lamps: soft shadows from the wide map, never quite dark
+    vec3 b = (S1 * vec4(P + N * 0.2, 1.0)).xyz; vec2 e = abs(b.xy - 0.5); float m = max(e.x, e.y);
+    return m > 0.495 ? 1.0 : mix(0.3 + 0.7 * far4(shade1, b), 1.0, smoothstep(0.44, 0.495, m));
+  }
   float lean = 1.0 - max(dot(N, sun.xyz), 0.0);
   vec3 a = (S0 * vec4(P + N * (0.012 + 0.03 * lean), 1.0)).xyz;
   vec2 e = abs(a.xy - 0.5);
@@ -60,8 +71,9 @@ float glint(float NH, float NL, float NV, float rough) {     // GGX times the sh
   return a2 / (d * d) * 0.5 / max(mix(2.0 * NL * NV, NL + NV, a), 1e-3);
 }
 vec3 sky(vec3 R, float rough) { return textureLod(env, R, sqrt(rough) * 5.0).rgb; }
-// surf: base colour, metal and roughness; coat: clear lacquer on top; ao: how open to the sky
-vec3 lit(vec3 base, float metal, float rough, float coat, vec3 N, vec3 NC, vec3 E, float ao, float s, float wrap) {
+// surf: base colour, metal and roughness; coat: clear lacquer on top; ao: how open to the sky;
+// s: how much of the sun (or the lamps above) reaches it; fl: flood(), for the lamps' light from the sides
+vec3 lit(vec3 base, float metal, float rough, float coat, vec3 N, vec3 NC, vec3 E, float ao, float s, float wrap, float fl) {
   vec3 L = sun.xyz, H = normalize(E + L), F0 = mix(vec3(0.04), base, metal), diff = base * (1.0 - metal);
   float NV = clamp(abs(dot(N, E)), 0.02, 1.0), raw = dot(N, L), NL = max(raw, 0.0), NH = max(dot(N, H), 0.0), EH = max(dot(E, H), 0.0);
   vec3 F = F0 + (1.0 - F0) * pow(1.0 - EH, 5.0);
@@ -69,6 +81,7 @@ vec3 lit(vec3 base, float metal, float rough, float coat, vec3 N, vec3 NC, vec3 
   vec2 k = skyPart(rough, NV); float shut = clamp(pow(NV + ao, exp2(-16.0 * rough - 1.0)) - 1.0 + ao, 0.0, 1.0);
   vec3 fill = textureLod(irr, N, 0.0).rgb; fill = mix(fill, vec3(dot(fill, vec3(0.3, 0.6, 0.1))), 0.45);   // shade is cool, not navy
   c += diff * fill * 1.32 * ao + sky(reflect(-E, N), rough) * (F0 * k.x + k.y) * shut;
+  if (lamp.w > 0.5) c += diff * sunC.rgb * (fl * ao * (0.2 + 0.1 * N.y));     // the masts all round light the sides too
   if (coat > 0.0) {
     float nv = clamp(abs(dot(NC, E)), 0.02, 1.0), f = (0.04 + 0.96 * pow(1.0 - nv, 5.0)) * coat, nl = max(dot(NC, L), 0.0);
     c = c * (1.0 - f) + sky(reflect(-E, NC), 0.03) * f * mix(0.3, 1.0, ao) + sunC.rgb * s * (0.04 + 0.96 * pow(1.0 - EH, 5.0)) * coat * min(glint(max(dot(NC, H), 0.0), nl, nv, 0.14), 40.0) * nl;
@@ -100,9 +113,9 @@ layout(location = 0) in vec3 aP; layout(location = 1) in vec4 aN; layout(locatio
 layout(location = 5) in vec4 m0; layout(location = 6) in vec4 m1; layout(location = 7) in vec4 m2;
 layout(location = 8) in vec4 c0; layout(location = 9) in vec4 c1; layout(location = 10) in vec4 c2; layout(location = 11) in vec4 c3;
 uniform vec3 pMin, pSize; uniform vec4 uvBox; uniform vec2 repeat; uniform mat4 press;
-out vec3 W, N, Q; out vec4 T, C; out vec2 uv; flat out vec4 A0, A1, A2, A3;
+out vec3 W, N, Q; out vec4 T, C; out vec2 uv; flat out vec4 A0, A1, A2, A3; flat out vec2 B;
 void main() {
-  vec4 p = vec4(pMin + aP * pSize, 1.0); Q = p.xyz; W = vec3(dot(m0, p), dot(m1, p), dot(m2, p));
+  vec4 p = vec4(pMin + aP * pSize, 1.0); Q = p.xyz; W = vec3(dot(m0, p), dot(m1, p), dot(m2, p)); B = vec2(m0.w, m2.w);
   uv = (uvBox.xy + aUV * uvBox.zw) * repeat;
 #ifdef CAST
   gl_Position = press * vec4(W, 1.0);
@@ -116,13 +129,18 @@ void main() {
 """
 
 _THING_FS = _LIGHT + """
-in vec3 W, N, Q; in vec4 T, C; in vec2 uv; flat in vec4 A0, A1, A2, A3;
+in vec3 W, N, Q; in vec4 T, C; in vec2 uv; flat in vec4 A0, A1, A2, A3; flat in vec2 B;
 uniform int kind; uniform vec4 base, pbr, has, cell; uniform float still, shifts, thin;   // pbr: metal, rough, coat, glow; has: albedo, normal, orm, mask
 uniform sampler2D albedo, normals, orm, mask, decals;
 out vec4 color;
-// kinds: 0 solid, 1 paint, 2 carbon, 3 rubber, 4 glass, 5 cut-out, 6 light, 7 decal, 8 tyre compound
+// kinds: 0 solid, 1 paint, 2 carbon, 3 rubber, 4 glass, 5 cut-out, 6 light, 7 decal, 8 tyre compound, 9 facade
+float dice(vec2 q, vec2 k) {                        // a steady random number for a window q of the building at k
+  uvec2 u = uvec2(ivec2(floor(q)) + 50000) * uvec2(1664525u, 22695477u) + uvec2(ivec2(floor(k)) + 50000) * uvec2(2654435761u, 40503u);
+  u.x ^= u.y >> 13u; u.x *= 2246822519u; u.x ^= u.x >> 16u; u.x *= 3266489917u; u.x ^= u.x >> 15u;
+  return float(u.x >> 8u) / 16777216.0;
+}
 void main() {
-  vec3 E = normalize(eye.xyz - W), n = normalize(N), b = base.rgb * C.rgb; float far = distance(eye.xyz, W), ao = C.a, metal = pbr.x, rough = pbr.y, coat = pbr.z, alpha = 1.0;
+  vec3 E = normalize(eye.xyz - W), n = normalize(N), b = base.rgb * C.rgb; float far = distance(eye.xyz, W), ao = C.a, metal = pbr.x, rough = pbr.y, coat = pbr.z, alpha = 1.0, pane = 0.0;
   // the pit's booms and box lights thin out to nothing near the camera (air.z metres), so a chase
   // camera arriving at the box or leaving it never looks through them
   if (thin > 0.5 && far < air.z && fract(52.98 * fract(dot(gl_FragCoord.xy, vec2(0.06711, 0.00584)))) > smoothstep(air.z * 0.4, air.z, far)) discard;
@@ -139,14 +157,15 @@ void main() {
     vec4 d = texture(decals, (block + (cell.xy + clamp(uv, 0.01, 0.99) * cell.zw) * size) / vec2(4.0, 10.0), -0.5);
     if (d.a < 0.01) discard;
     b = pow(d.rgb / max(d.a, 0.01), vec3(2.2)); alpha = d.a; coat = 0.7; rough = 0.4;
-  } else if (has.x > 0.5) b *= texture(albedo, uv).rgb;
+  } else if (has.x > 0.5) { vec4 t = texture(albedo, uv); b *= t.rgb; pane = t.a; }
 #endif
   // props have a tint of their own; a car's A0 is its paint, and so is a team part's (its accent's alpha is 0):
   // those keep their plain parts and lamps untinted
   vec3 tint = mix(vec3(1.0), A0.rgb, still * step(0.5, A2.a));
   // the steering wheel's shift lights (15 in a row, 6.8 mm apart): the first "shifts" of them glow
   float on = shifts < 0.0 ? 1.0 : step(floor((-Q.x + 0.0476) / 0.0068 + 0.5) + 0.5, shifts) * 0.97 + 0.03;
-  if (kind == 6) { color = vec4(film(hazed(b * tint * max(pbr.w, 0.02) * on, W)), still); return; }
+  if (kind == 6 && pbr.w >= 0.0) { color = vec4(film(hazed(b * tint * max(pbr.w, 0.02) * on, W)), still); return; }
+  if (kind == 6) { b *= 0.3; rough = 0.25; }       // a lamp switched off by the hour: a pale lens
   if (has.z > 0.5) { vec3 o = texture(orm, uv).rgb; ao *= o.r; rough *= o.g; metal *= o.b; }
   if (!gl_FrontFacing && kind != 5) n = -n;
   vec3 nc = n;
@@ -170,6 +189,18 @@ void main() {
     b *= mix(1.0, 0.6 + 0.8 * w, 1.0 - smoothstep(1.5, 5.0, far * fwidth(q.x) * 2.0 + fwidth(q.x) * 4.0));
   } else if (kind == 3) { b = (max(b, vec3(0.02)) + 0.008) * (0.85 + 0.3 * texture(noise, Q.yz * 1.7 + Q.x).r); }
   else if (kind == 8) b *= mix(vec3(1.0), A3.rgb, has.x > 0.5 ? texture(albedo, uv).a : 1.0);     // the picture's alpha: where the compound's colour goes
+  vec3 shine = vec3(0.0);
+  if (kind == 9) {                                  // a building: tinted walls, and windows whose glass mirrors the sky
+    b = mix(b * tint, vec3(0.2, 0.24, 0.28), pane); metal = mix(metal, 0.6, pane); rough = mix(rough, 0.07, pane);
+    if (lamp.w > 0.5) {
+      // after dark a share of the windows is lit, chosen by window and building; warm and cool; where
+      // windows are finer than a few dots, only their average (no shimmer)
+      vec2 w = uv * cell.xy; float share = 0.18 + 0.4 * dice(vec2(7.0), B), r = dice(w, B), hue = dice(w + 0.5, B + 3.0);
+      vec3 room = mix(vec3(1.0, 0.62, 0.3), vec3(0.62, 0.78, 1.0), step(0.65, hue)) * (0.5 + 0.7 * dice(w + 0.25, B + 9.0));
+      float even = smoothstep(0.15, 0.5, length(fwidth(w)));
+      shine = mix(room * step(r, share), vec3(0.85, 0.72, 0.56) * share * 0.85, even) * pane * 0.9;
+    }
+  }
   if (kind == 1 || kind == 2) {
     // a car's front wing, low at the nose, is dull bare carbon: painted, or shining with the road, it reads as a gap
     float low = (1.0 - still) * (1.0 - smoothstep(0.17, 0.21, Q.y)) * smoothstep(2.45, 2.6, Q.z);
@@ -177,12 +208,12 @@ void main() {
   }
   // shine that is finer than a pixel is spread out, so edges do not sparkle
   vec3 dn = fwidth(n); rough = clamp(sqrt(rough * rough + min(0.25, 0.35 * dot(dn, dn))), 0.06, 1.0);
-  float s = sunlit(W, normalize(N) * (gl_FrontFacing ? 1.0 : -1.0)) * smoothstep(0.05, 0.4, ao);
-  vec3 c = lit(b, metal, rough, coat, n, nc, E, ao, s, kind == 5 ? 0.2 : 0.0);
+  float s = sunlit(W, normalize(N) * (gl_FrontFacing ? 1.0 : -1.0)) * smoothstep(0.05, 0.4, ao), fl = flood(W);
+  vec3 c = lit(b, metal, rough, coat, n, nc, E, ao, s * fl, kind == 5 ? 0.2 : 0.0, fl);
 #ifdef CUT
   c += b * sunC.rgb * s * 0.3 * pow(max(dot(-E, sun.xyz), 0.0), 3.0);      // light through leaves
 #endif
-  c += b * pbr.w * (kind == 0 ? 1.0 : 0.0);
+  c += b * pbr.w * (kind == 0 ? 1.0 : 0.0) + shine;
   if (kind == 4) { float f = 0.04 + 0.96 * pow(1.0 - clamp(abs(dot(n, E)), 0.0, 1.0), 5.0); alpha = mix(base.a, 1.0, f); }
   color = vec4(film(hazed(c, W)), kind == 4 || kind == 7 || kind == 5 ? alpha : still);
 }
@@ -212,7 +243,7 @@ void main() { W = aP; N = aN; R = aR; K = aW; X = aX;
 # R: metres right of the road's middle and along it, the same for the pit lane.
 # K: gravel, tarmac, concrete beside the road. X: braking, kerb, paint.
 _GROUND_FS = _LIGHT + """
-in vec3 W, N; in vec4 R; in vec3 K, X; uniform sampler2DArray ground, groundN; uniform float still, tiles[5]; uniform vec4 pit, edge; out vec4 color;
+in vec3 W, N; in vec4 R; in vec3 K, X; uniform sampler2DArray ground, groundN; uniform float still, tiles[6]; uniform vec4 pit, edge, look, sand; out vec4 color;
 vec4 rough4 = vec4(0.0); vec3 tilt = vec3(0.0); vec3 sum = vec3(0.0); float total = 0.0, shine = 0.0;
 vec2 P, PX, PY; float fade, far;
 void layer(float id, float size, float w, vec3 tone, float rough, float bump) {      // one kind of ground, with weight w
@@ -242,12 +273,24 @@ void main() {
   float grass = 1.0 - road - lane;
   float gravel = smoothstep(0.35, 0.65, K.x + rag * 0.7) * grass, tar = smoothstep(0.42, 0.58, K.y + rag * 0.25) * grass, stone = clamp(K.z, 0.0, 1.0) * grass;
   grass = max(0.0, grass - gravel - tar - stone);
+  float off = au - 6.5, dust = 0.0, green = grass;
+  if (look.y > 0.5) {
+    // the desert (look.y 1): paved run-off a few metres past the kerbs, then sand; never green.
+    // The city (2): pavements and tarmac to the walls, now and then a patch of green
+    float paved = grass * (1.0 - smoothstep(look.y > 1.5 ? 7.0 : 8.0, look.y > 1.5 ? 8.0 : 11.0 + 4.0 * mid.r, off));
+    if (look.y < 1.5) { tar += paved; dust = grass - paved; }
+    else {                                          // pavement along the road, then streets and squares
+      float park = smoothstep(0.74, 0.8, big.g) * smoothstep(30.0, 50.0, off);
+      green = (grass - paved) * park; stone += paved; tar += grass - paved - green;
+    }
+    grass = look.y < 1.5 ? 0.0 : green;
+  }
   float macro = 0.72 + 0.56 * big.r, wear = clamp(1.0 - ap / 3.4, 0.0, 1.0);
   layer(0.0, tiles[0], road, vec3(0.60, 0.645, 0.71), 0.82, 0.5);
   layer(1.0, tiles[1], lane, vec3(0.8, 0.845, 0.91), 0.84, 0.5);
   layer(0.0, tiles[0], tar, vec3(0.84, 0.89, 0.97), 0.88, 0.5);
   // grass: mown in soft bands along the road, dry and thin in patches, bare earth where cars run wide
-  float off = au - 6.5, mown = 1.0 - smoothstep(8.0, 22.0, off), cut = 0.5 + 0.5 * clamp(sin(off * 0.79) * 1.4, -1.0, 1.0);
+  float mown = 1.0 - smoothstep(8.0, 22.0, off), cut = 0.5 + 0.5 * clamp(sin(off * 0.79) * 1.4, -1.0, 1.0);
   float dry = smoothstep(0.3, 0.85, texture(noise, P / 41.0).g * 0.65 + big.b * 0.35 + 0.08 * (fine.r - 0.5)), bare = (1.0 - smoothstep(0.3, 1.5 + 1.6 * mid.r, off)) * smoothstep(0.35, 0.6, mid.g * 0.6 + fine.b * 0.4);
   vec3 turf = vec3(macro * mix(1.12, 0.9, big.g), macro, macro * 0.92) * mix(1.0, mix(0.9, 1.1, cut), mown);
   turf *= mix(vec3(1.0), vec3(1.6, 1.18, 1.05), 0.6 * dry); turf *= mix(vec3(1.0), vec3(1.9, 1.15, 1.3), 0.6 * bare);
@@ -259,6 +302,8 @@ void main() {
   layer(2.0, tiles[2], grass, turf * 0.92, 0.95, 0.9);
   layer(3.0, tiles[3], gravel, vec3(0.95 + 0.12 * mid.g), 0.95, 1.0);
   layer(4.0, tiles[4], stone, vec3(0.9), 0.85, 0.5);
+  // sand: its own picture, or else the gravel's, warmer; in long low ripples and broad swells
+  layer(sand.x, tiles[5], dust, sand.yzw * (0.9 + 0.2 * swell + 0.12 * (fine.g - 0.5)), 0.95, 0.7);
   vec3 a = sum / max(total, 0.01); float rough = shine / max(total, 0.01); vec3 bump = tilt / max(total, 0.01);
   if (road > 0.01) {
     // rubber: a dark, slightly polished band where the cars drive, more in corners and braking zones
@@ -303,8 +348,8 @@ void main() {
   bump *= 1.0 - smoothstep(25.0, 120.0, far);
   n = normalize(n + vec3(bump.x, 0.0, bump.z) * 0.8);
   rough = clamp(rough + 0.1 * fade, 0.3, 1.0);
-  float s = sunlit(W, normalize(N)), ao = 1.0;
-  vec3 c = lit(a, 0.0, rough, 0.0, n, n, E, ao, s, 0.0);
+  float s = sunlit(W, normalize(N)), ao = 1.0, fl = flood(W);
+  vec3 c = lit(a, 0.0, rough, 0.0, n, n, E, ao, s * fl, 0.0, fl);
   color = vec4(film(hazed(c, W)), still);
 }
 """
@@ -323,6 +368,25 @@ vec3 clear(vec3 d, vec3 S) {                        // the sky without clouds
   vec3 z = mix(vec3(0.62, 0.74, 0.88), vec3(0.085, 0.21, 0.50), pow(1.0 - exp(-h * 3.4), 0.85));
   z = mix(z, vec3(0.86, 0.87, 0.86), 0.55 * exp(-h * 16.0));
   return z + vec3(1.0, 0.86, 0.66) * (0.10 * pow(c, 5.0) + 0.28 * pow(c, 60.0) + 1.2 * pow(c, 900.0));
+}
+// look: x the hour (0 day, 1 dusk, 2 night), y the land (0 country, 1 desert, 2 city), z how tall the city stands
+uniform vec4 look;
+vec3 dark(vec3 d, vec3 S) {                         // the sky after sunset: dusk's afterglow, or night with a glow of lamps low down
+  float h = max(d.y, 0.0), toward = clamp(0.5 + 0.5 * dot(normalize(d.xz + vec2(1e-5)), normalize(S.xz)), 0.0, 1.0), low = exp(-h * 9.0);
+  if (look.x < 1.5) {
+    vec3 z = mix(vec3(0.16, 0.2, 0.34), vec3(0.018, 0.04, 0.12), pow(1.0 - exp(-h * 3.0), 0.8));
+    vec3 rim = mix(vec3(0.3, 0.24, 0.32), vec3(1.25, 0.5, 0.17), pow(toward, 2.5));
+    return mix(z, rim, low * mix(0.45, 1.0, pow(toward, 2.0)));
+  }
+  vec3 glow = look.y > 1.5 ? vec3(0.075, 0.052, 0.034) : vec3(0.045, 0.038, 0.032);
+  return mix(vec3(0.0035, 0.0055, 0.012), vec3(0.007, 0.009, 0.016), exp(-h * 4.0)) + glow * exp(-h * 14.0);
+}
+// a skyline round the horizon at x (0..1 round it): the height of its roofs, and which building
+vec2 skyline(float x, float n, float o) {
+  float j = floor(x * n), r = hash(vec2(j, 11.0 + o)), r2 = hash(vec2(j, 23.0 + o));
+  float many = smoothstep(0.25, 0.75, soft(vec2(x * 9.0, o)));                     // the city is thicker in some directions
+  float top = (0.004 + 0.003 * r + look.z * 0.03 * pow(r2, 3.0) * many) * mix(0.6, 1.0, many);
+  return vec2(top, j);
 }
 """
 
@@ -349,16 +413,38 @@ float cloud(vec3 d) {
 }
 void main() {
   float t = (at.x * 0.5 + 0.5) * 2.0 * PI, v = at.y * 0.5 + 0.5, y = v * v * 1.02 - 0.02, r = sqrt(max(0.0, 1.0 - y * y));
-  vec3 d = vec3(r * cos(t), y, r * sin(t)), c = clear(d, S);
-  if (y > 0.0) {
+  vec3 d = vec3(r * cos(t), y, r * sin(t)), c = look.x < 0.5 ? clear(d, S) : dark(d, S);
+  if (look.y == 1.0 && look.x < 0.5) c = mix(c, vec3(0.78, 0.78, 0.74), 0.4 * exp(-max(y, 0.0) * 5.0));      // desert air: pale and dusty low down
+  if (y > 0.0 && look.x < 1.5) {
     vec2 q = d.xz / (d.y + 0.16) * 0.9;
     float f = cloud(d), thick = smoothstep(0.0, 0.12, f), lit = clamp(0.55 + (f - cloud(normalize(d + normalize(S + vec3(0.0, 0.8, 0.0)) * 0.045))) * 4.5, 0.0, 1.0);
     float streaks = smoothstep(0.45, 0.95, fbm(q * vec2(0.35, 1.5) + 21.0)) * 0.3;
     vec3 k = mix(vec3(0.46, 0.53, 0.64), vec3(1.5, 1.44, 1.34), lit * (1.0 - 0.35 * smoothstep(0.05, 0.4, f) * (1.0 - lit)));
     float low = smoothstep(0.02, 0.2, y);
+    if (look.x > 0.5) {                             // dusk: thin clouds, lit from under by the sun that has gone
+      float toward = clamp(0.5 + 0.5 * dot(normalize(d.xz + vec2(1e-5)), normalize(S.xz)), 0.0, 1.0);
+      k = mix(vec3(0.07, 0.06, 0.1), vec3(1.0, 0.42, 0.2) * (0.4 + 0.6 * lit), pow(toward, 2.0) * (1.0 - 0.6 * smoothstep(0.0, 0.5, y)));
+      c = mix(c, k, thick * smoothstep(0.004, 0.06, y) * 0.6); thick = 0.0; streaks = 0.0;
+    }
+    if (look.y == 1.0) { thick *= 0.4; streaks *= 0.5; }                    // the desert's sky is clearer
     c = mix(c, vec3(0.95, 0.96, 0.98), streaks * low); c = mix(c, mix(vec3(0.84, 0.87, 0.9), k, 0.35 + 0.65 * low), thick * smoothstep(0.004, 0.06, y) * 0.95);
   }
-  // far hills, in two ranges
+  // far hills, in two ranges: green hills, low sand hills, or a skyline
+  float night = look.x / 2.0, dim = look.x < 0.5 ? 1.0 : look.x < 1.5 ? 0.12 : 0.012;
+  if (look.y == 2.0) {
+    for (int i = 0; i < 2; i++) {
+      float o = float(i), a = t / (2.0 * PI), n = o > 0.5 ? 240.0 : 520.0; vec2 b = skyline(a, n, o);
+      if (y < b.x) {
+        vec3 wall = mix(vec3(0.5, 0.56, 0.64), vec3(0.4, 0.45, 0.52), o) * mix(1.0, 0.85, hash(vec2(b.y, 5.0 + o)));
+        c = wall * dim;
+        if (look.x > 0.5) {                     // windows: lit ones here and there, warm and cool
+          vec2 q = vec2(a * n * 7.0, y * 900.0), f = fract(q), id = floor(q);
+          float on = step(hash(id + o * 31.0), 0.3) * step(0.2, f.x) * step(f.x, 0.75) * step(0.25, f.y) * step(f.y, 0.7) * step(y, b.x - 0.0012);
+          c += on * mix(vec3(1.0, 0.65, 0.32), vec3(0.65, 0.8, 1.0), step(0.6, hash(id.yx + 3.0))) * (0.15 + 0.25 * hash(id + 9.0)) * (look.x > 1.5 ? 1.0 : 0.5);
+        }
+      }
+    }
+  } else
   for (int i = 0; i < 2; i++) {
     float o = float(i), a = t / (2.0 * PI), wide = 0.0, amp = 0.5, f = 7.0 + 5.0 * o;
     for (int k = 0; k < 6; k++) { float x = a * f, j = floor(x), m = x - j; m = m * m * (3.0 - 2.0 * m); wide += amp * mix(hash(vec2(j, o * 7.0 + float(k))), hash(vec2(j + 1.5 > f ? 0.0 : j + 1.0, o * 7.0 + float(k))), m); f *= 2.0; amp *= 0.5; }
@@ -366,9 +452,11 @@ void main() {
     wide = wide * wide * 1.6 + 0.0175 + seam * (0.02 * (soft(vec2(a * 900.0, o)) - 0.5) + 0.015 * (soft(vec2(a * 2300.0, o)) - 0.5));
     float top = mix(0.040, 0.020, o) * wide + 0.002;
     vec3 far = mix(vec3(0.50, 0.61, 0.73), vec3(0.27, 0.35, 0.36), o);
+    if (look.y == 1.0) { top = top * 0.4 + 0.001; far = mix(vec3(0.72, 0.68, 0.62), vec3(0.62, 0.53, 0.42), o); }
+    if (look.x > 0.5) far *= dim;
     c = mix(c, far, smoothstep(top + 0.0012, top - 0.0012, y));
   }
-  if (y < 0.0) c = vec3(0.24, 0.31, 0.27);
+  if (y < 0.0) c = look.y == 0.0 && look.x == 0.0 ? vec3(0.24, 0.31, 0.27) : (look.y == 1.0 ? vec3(0.5, 0.42, 0.32) : vec3(0.25, 0.26, 0.27)) * dim;
   color = vec4(c, 1.0);
 }
 """
@@ -384,7 +472,28 @@ vec3 first(vec3 d) {
   vec3 ground = mix(vec3(0.15, 0.155, 0.16), vec3(0.17, 0.2, 0.13), smoothstep(-0.5, -0.05, d.y));
   float t = atan(d.z, d.x) / (2.0 * PI); vec3 s = textureLod(skyMap, vec2(t < 0.0 ? t + 1.0 : t, sqrt((max(d.y, 0.0) + 0.02) / 1.02)), 0.0).rgb;
   float a = t * 40.0, trees = 0.05 + 0.07 * soft(vec2(a, 1.0)) + 0.03 * soft(vec2(a * 5.0, 4.0));      // a dark edge of trees and stands
-  s = mix(vec3(0.07, 0.09, 0.065), s, smoothstep(trees - 0.01, trees + 0.015, d.y));
+  if (look.x + look.y == 0.0) {
+    s = mix(vec3(0.07, 0.09, 0.065), s, smoothstep(trees - 0.01, trees + 0.015, d.y));
+    return mix(ground, s, smoothstep(-0.012, 0.012, d.y));
+  }
+  // elsewhere: low dunes, or the buildings near by, and the ground as the hour lights it
+  float dim = look.x < 0.5 ? 1.0 : look.x < 1.5 ? 0.15 : 0.03;
+  vec3 edge = vec3(0.07, 0.09, 0.065);
+  if (look.y == 1.0) { trees = 0.012 + 0.02 * soft(vec2(a * 0.5, 1.0)); edge = vec3(0.42, 0.36, 0.28); ground = vec3(0.36, 0.31, 0.25); }
+  if (look.y == 2.0) {
+    float j = floor(t * 160.0); trees = 0.06 + 0.12 * hash(vec2(j, 2.0)) * (0.5 + look.z); edge = vec3(0.2, 0.21, 0.23) * (0.7 + 0.6 * hash(vec2(j, 4.0)));
+    ground = vec3(0.17, 0.17, 0.175);
+    if (look.x > 0.5) {                             // lit windows
+      vec2 q = vec2(t * 160.0 * 6.0, d.y * 140.0), id = floor(q), f = fract(q);
+      edge += step(hash(id), 0.3) * step(0.25, f.x) * step(f.x, 0.75) * step(0.3, f.y) * step(f.y, 0.75) * mix(vec3(1.0, 0.65, 0.32), vec3(0.65, 0.8, 1.0), step(0.6, hash(id.yx))) * 0.6 / dim;
+    }
+  }
+  s = mix(edge * dim, s, smoothstep(trees - 0.004, trees + 0.006, d.y));
+  ground *= look.x < 0.5 ? 1.0 : 0.2;
+  if (look.x > 0.5) {                               // the floodlights round the track: bright spots for paint and glass to mirror
+    float k = t * 56.0, m = fract(k) - 0.5, e = d.y - (0.07 + 0.08 * hash(vec2(floor(k), 7.0)));
+    s += vec3(1.0, 0.98, 0.94) * 40.0 * exp(-m * m * 700.0 - e * e * 60000.0) * step(0.3, hash(vec2(floor(k), 9.0)));
+  }
   return mix(ground, s, smoothstep(-0.012, 0.012, d.y));
 }
 void main() {
@@ -408,7 +517,7 @@ in vec2 at; out vec4 color; uniform sampler2D skyMap; uniform mat4 undo;
 void main() {
   vec4 a = undo * vec4(at, 1.0, 1.0); vec3 d = normalize(a.xyz / a.w - eye.xyz); float t = atan(d.z, d.x) / 6.2831853;
   vec3 c = textureLod(skyMap, vec2(t < 0.0 ? t + 1.0 : t, sqrt((clamp(d.y, -0.02, 1.0) + 0.02) / 1.02)), 0.0).rgb;
-  c += vec3(40.0, 34.0, 26.0) * smoothstep(0.99990, 0.99996, dot(d, sun.xyz));
+  if (lamp.w < 0.5) c += vec3(40.0, 34.0, 26.0) * smoothstep(0.99990, 0.99996, dot(d, sun.xyz));
   color = vec4(film(c), 1.0);
 }
 """
@@ -597,6 +706,70 @@ _GL_JS = r"""
 
   var TK_SUN = tkUnit([0.56, 0.68, 0.47]);
   var TK_GROUNDS = ["asphalt", "asphalt_pit", "grass", "gravel", "concrete"];
+  var TK_LIT = ["floodmast", "streetlamp", "lightpole"];         // meshes whose lamps are lit only after dark
+  // The light of a circuit's hour (setting: f1sim.web_setting's, or nothing for country by day).
+  // light: 0 day, 1 dusk, 2 night; around: 0 country, 1 desert, 2 city. sun: where the sky's sun is;
+  // key: what casts the shadows (the sun, or after dark the floodlights, straight above), keyC its
+  // colour; lamps: what the lamps of masts and street lights and the shop signs give (-1: switched off).
+  function tkHour(setting) {
+    var s = setting || {}, light = s.light === "night" ? 2 : s.light === "dusk" ? 1 : 0, around = s.around === "desert" ? 1 : s.around === "city" ? 2 : 0;
+    var o = {light: light, around: around, tall: Math.max(0, Math.min(1, +s.tall || 0)), sun: TK_SUN, key: TK_SUN, keyC: [4.0, 3.68, 3.2], exposure: 1.12, haze: 0.0003, lamps: -1};
+    if (around === 1 && !light) o.haze = 0.00045;          // desert air
+    if (light) {
+      o.key = tkUnit([0.09, 1, 0.05]); o.keyC = [2.7, 2.8, 3.05]; o.lamps = 1.6; o.exposure = 1.25; o.haze = 0.00035;
+      o.sun = light > 1 ? tkUnit([0.4, -0.6, 0.3]) : tkUnit([-0.75, -0.035, 0.66]);     // dusk: just under the horizon
+    }
+    return o;
+  }
+  // How much of the floodlights reaches each place after dark, worked out once: the road and the pit
+  // lane bright and even, with gentle pools between the masts, the rest falling off into the dark within
+  // some tens of metres. masts: [x, z] of each mast or street light, or none. Gives {size, at: [x, z]
+  // of its corner, span: metres across, data: for each dot (rows along z) how lit, and the road's height}.
+  function tkLightMap(line, lanes, masts) {
+    var pts = [], lo = [1e9, 1e9], hi = [-1e9, -1e9], R = 80, i, a, b;
+    function walk(l, half) {
+      for (var k = 0, last = -1e9; k < l.n; k++) if (l.s[k] - last >= 3 || k === l.n - 1) {
+        last = l.s[k]; pts.push(l.x[k], l.y[k], l.z[k], half, l.s[k]);
+        lo[0] = Math.min(lo[0], l.x[k]); lo[1] = Math.min(lo[1], l.z[k]); hi[0] = Math.max(hi[0], l.x[k]); hi[1] = Math.max(hi[1], l.z[k]);
+      }
+    }
+    walk(line, TK_HALF + 1.5); lanes.forEach(function (l) { walk(l, TK_LANE + 2.5); });
+    var span = Math.max(hi[0] - lo[0], hi[1] - lo[1]) + 2 * R + 40, step = Math.max(2, span / 1024), size = Math.ceil(span / step), x0 = lo[0] - R - 20, z0 = lo[1] - R - 20;
+    var dist = new Float32Array(size * size).fill(R), y = new Float32Array(size * size), at = new Float32Array(size * size), mean = 0;
+    for (i = 0; i < line.n; i++) mean += line.y[i] / line.n;
+    y.fill(mean);
+    for (var p = 0; p < pts.length; p += 5) {
+      var cx = (pts[p] - x0) / step - 0.5, cz = (pts[p + 2] - z0) / step - 0.5, half = pts[p + 3], r = (R + half) / step;
+      var a0 = Math.max(0, Math.floor(cx - r)), a1 = Math.min(size - 1, Math.ceil(cx + r)), b0 = Math.max(0, Math.floor(cz - r)), b1 = Math.min(size - 1, Math.ceil(cz + r));
+      for (b = b0; b <= b1; b++) {
+        var dz = (b - cz) * step, dz2 = dz * dz, row = b * size;
+        for (a = a0; a <= a1; a++) {
+          var dx = (a - cx) * step, d = Math.sqrt(dx * dx + dz2) - half;
+          if (d < dist[row + a]) { dist[row + a] = d; y[row + a] = pts[p + 1]; at[row + a] = pts[p + 4]; }
+        }
+      }
+    }
+    // under the masts: more light round each, on the road and off it
+    var pool = null;
+    if (masts && masts.length) {
+      pool = new Float32Array(size * size); var M = 36 / step;
+      masts.forEach(function (m) {
+        var cx = (m[0] - x0) / step - 0.5, cz = (m[1] - z0) / step - 0.5;
+        for (b = Math.max(0, Math.floor(cz - M)); b <= Math.min(size - 1, Math.ceil(cz + M)); b++) for (a = Math.max(0, Math.floor(cx - M)); a <= Math.min(size - 1, Math.ceil(cx + M)); a++) {
+          var q = ((a - cx) * (a - cx) + (b - cz) * (b - cz)) * step * step / (18 * 18);
+          if (q < 4) pool[b * size + a] = Math.max(pool[b * size + a], Math.exp(-q));
+        }
+      });
+    }
+    var data = new Float32Array(size * size * 2);
+    for (i = 0; i < size * size; i++) {
+      var e = Math.max(0, dist[i]), L = 0.9 * Math.exp(-e * e / 256) + 0.1 * Math.exp(-e / 40);
+      L *= pool ? 0.82 + 0.3 * pool[i] : 0.88 + 0.12 * Math.cos(at[i] * 2 * Math.PI / 52);
+      if (pool) L = Math.max(L, 0.5 * pool[i]);
+      data[i * 2] = Math.max(0.012, L); data[i * 2 + 1] = y[i];
+    }
+    return {size: size, at: [x0, z0], span: size * step, data: data};
+  }
   // Makes the renderer; gives null where WebGL2 or the models are missing. What it gives is
   // paint(box, cam, cars, focus, live, now): one picture in a part of the canvas, seen from cam
   // ({eye, to, fov, still: true for a camera that stands still, lamps: {material: share of its
@@ -613,9 +786,10 @@ _GL_JS = r"""
     if (document.readyState === "loading") await new Promise(function (go) { document.addEventListener("DOMContentLoaded", go); });
     var aniso = gl.getExtension("EXT_texture_filter_anisotropic"), together = gl.getExtension("KHR_parallel_shader_compile");
     var gone = false; canvas.addEventListener("webglcontextlost", function () { gone = true; });
+    var hour = tkHour(setting), SUN = hour.key;
 
     // ---- programs: started first, so the browser can build them while the rest loads
-    var UNITS = {env: 0, irr: 1, shade0: 2, shade1: 3, noise: 4, albedo: 5, normals: 6, orm: 7, mask: 8, decals: 9, ground: 10, groundN: 11, skyMap: 12, scene: 13, depth: 14, glow: 15};
+    var UNITS = {env: 0, irr: 1, shade0: 2, shade1: 3, noise: 4, albedo: 5, normals: 6, orm: 7, mask: 8, decals: 9, ground: 10, groundN: 11, skyMap: 12, scene: 13, depth: 14, glow: 15, lightMap: 14};
     function program(v, f, flags) {
       var p = gl.createProgram(), top = (flags || []).map(function (d) { return "#define " + d + "\n"; }).join("");
       [[gl.VERTEX_SHADER, v], [gl.FRAGMENT_SHADER, f]].forEach(function (x) {
@@ -662,13 +836,14 @@ _GL_JS = r"""
       gl.texImage2D(gl.TEXTURE_2D, 0, colour ? gl.SRGB8_ALPHA8 : gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, image); gl.generateMipmap(gl.TEXTURE_2D); image.close();
       return pictures[name] = t;
     }
-    var KINDS = {solid: 0, paint: 1, carbon: 2, rubber: 3, glass: 4, cutout: 5, light: 6, decal: 7, compound: 8};
+    var KINDS = {solid: 0, paint: 1, carbon: 2, rubber: 3, glass: 4, cutout: 5, light: 6, decal: 7, compound: 8, facade: 9};
     var PLAIN = {carbon: [0.25, 0.25, 0.26], rubber: [0.2, 0.2, 0.2], glass: [0.12, 0.13, 0.14]}, ROUGH = {paint: 0.36, carbon: 0.38, rubber: 0.86, glass: 0.05, compound: 0.75, cutout: 0.85}, COAT = {paint: 1, carbon: 0.5};
     async function material(name, m) {
       var c = (m.color || PLAIN[m.kind] || [1, 1, 1]).map(function (v) { return Math.pow(v, 2.2); }), place = TK_PLACES.indexOf(name.replace("decal:", ""));
       return {name: name, kind: KINDS[m.kind] || 0, base: [c[0], c[1], c[2], 0.45], pbr: [m.metal === undefined ? m.kind === "paint" ? 0.25 : m.orm ? 1 : 0 : m.metal, m.rough === undefined && m.orm ? 1 : m.rough === undefined ? ROUGH[m.kind] || 0.7 : m.rough, m.coat === undefined ? COAT[m.kind] || 0 : m.coat, m.glow === undefined ? m.kind === "light" ? 1 : 0 : m.glow],
         albedo: await picture(m.albedo, true), normals: await picture(m.normal), orm: await picture(m.orm), mask: await picture(m.mask), two: !!m.doubleSided || m.kind === "cutout",
-        repeat: m.repeat || [1, 1], cell: m.kind === "cutout" ? [m.blend ? 1 : 0, 0, 0, 0] : place < 0 ? null : [place % 2 / 2, Math.floor(place / 2) / 5, 0.5, 0.2], blend: !!m.blend, hidden: m.kind === "decal" && place < 0};
+        repeat: m.repeat || [1, 1], cell: m.kind === "cutout" ? [m.blend ? 1 : 0, 0, 0, 0] : m.kind === "facade" ? [(m.cells || [1, 1])[0], (m.cells || [1, 1])[1], 0, 0] : place < 0 ? null : [place % 2 / 2, Math.floor(place / 2) / 5, 0.5, 0.2],
+        blend: !!m.blend, hidden: m.kind === "decal" && place < 0, hour: name === "neon" ? hour.lamps : undefined};
     }
     // a mesh ready to draw: for each level of detail its own buffers, with room for copies (64 bytes
     // each: three rows of the place, then four colours)
@@ -710,6 +885,9 @@ _GL_JS = r"""
           if (look.lamp) own.lamp = Object.assign({}, look.lamp, {shift: true});
           if (look.screen) own.screen = Object.assign({}, look.screen, {albedo: dash.t});
         }
+        if (f === 1 && TK_LIT.indexOf(name) >= 0) {     // their lamps shine after dark only
+          own = {}; for (q in look) own[q] = look[q].kind === KINDS.light ? Object.assign({}, look[q], {hour: hour.lamps}) : look[q];
+        }
         things[name] = {car: f === 0, name: name, anchors: mesh.anchors || {}, lods: mesh.lods.map(function (l) { return level(l, m0.data, own, f === 0); }),
           mid: [0, 1, 2].map(function (k) { return (l0.min[k] + l0.max[k]) / 2; }), r: tkFar(tkFar(l0.max[0] - l0.min[0], l0.max[1] - l0.min[1]), l0.max[2] - l0.min[2]) / 2, mesh: mesh};
       }
@@ -750,9 +928,12 @@ _GL_JS = r"""
       [-4.4, 6.3, -6.3, 4.4, 6.6, 6.3, 0.6], [4.0, 0, -1.2, 5.2, 0.25, 1.2, 0.5]]);
 
     // the ground's pictures, as one stack; tiles: how many metres each covers
-    var tiles = TK_GROUNDS.map(function (g) { var m = models[1].materials[g]; return m && m.repeat ? 1 / m.repeat[0] : 4; });
-    var grounds = []; for (f = 0; f < TK_GROUNDS.length; f++) grounds.push([await tkPicture("world_" + TK_GROUNDS[f] + ".webp", 1024), await tkPicture("world_" + TK_GROUNDS[f] + "_n.webp", 1024)]);
-    [["ground", 0, gl.SRGB8_ALPHA8, [[84, 85, 88], [104, 104, 106], [84, 104, 50], [170, 152, 124], [150, 148, 143]]], ["groundN", 1, gl.RGBA8, null]].forEach(function (g) {
+    // the desert's sand is a sixth, where its picture is there; else the gravel's stands in, warmer
+    var kinds = TK_GROUNDS.concat(hour.around === 1 && tkFile("world_sand.webp") ? ["sand"] : []);
+    var tiles = kinds.map(function (g) { var m = models[1].materials[g]; return m && m.repeat ? 1 / m.repeat[0] : 4; });
+    var sand = kinds.length > 5 ? [5, 1, 1, 1] : [3, 1.12, 0.94, 0.7]; if (tiles.length < 6) tiles.push(tiles[3]);
+    var grounds = []; for (f = 0; f < kinds.length; f++) grounds.push([await tkPicture("world_" + kinds[f] + ".webp", 1024), await tkPicture("world_" + kinds[f] + "_n.webp", 1024)]);
+    [["ground", 0, gl.SRGB8_ALPHA8, [[84, 85, 88], [104, 104, 106], [84, 104, 50], [170, 152, 124], [150, 148, 143], [196, 170, 128]]], ["groundN", 1, gl.RGBA8, null]].forEach(function (g) {
       var any = grounds.some(function (p) { return p[g[1]]; }), S = any ? 1024 : 4;
       texture(UNITS[g[0]], gl.TEXTURE_2D_ARRAY, gl.REPEAT, true);
       gl.texStorage3D(gl.TEXTURE_2D_ARRAY, any ? 11 : 3, g[2], S, S, grounds.length);
@@ -792,10 +973,13 @@ _GL_JS = r"""
     await tkPause();
     function bytes(c) { return (Math.round(Math.min(1, c[0]) * 255) | Math.round(Math.min(1, c[1]) * 255) << 8 | Math.round(Math.min(1, c[2]) * 255) << 16 | Math.round((c[3] === undefined ? 1 : c[3]) * 255) << 24) >>> 0; }
     // the scenery, sorted into squares of 90 m so that most of it can be skipped at once
-    var scenery = [];
+    var scenery = [], masts = [];
     (function () {
       var by = {};
-      tkDress(line, lanes, bend, land, teams || [], plan || null, setting).forEach(function (o) { if (things[o.mesh]) (by[o.mesh] = by[o.mesh] || []).push(o); });
+      tkDress(line, lanes, bend, land, teams || [], plan || null, setting).forEach(function (o) {
+        if (TK_LIT.indexOf(o.mesh) >= 0) masts.push([o.x, o.z]);
+        if (things[o.mesh]) (by[o.mesh] = by[o.mesh] || []).push(o);
+      });
       for (var name in by) {
         var t = things[name], set = {t: t, f: new Float32Array(by[name].length * 16), cells: [], cars: []}, u = new Uint32Array(set.f.buffer), cells = {}, at = 0;
         by[name].forEach(function (o) { var k = Math.floor(o.x / 90) + "," + Math.floor(o.z / 90); (cells[k] = cells[k] || []).push(o); });
@@ -890,6 +1074,13 @@ _GL_JS = r"""
       });
       if (news) { gl.activeTexture(gl.TEXTURE0 + UNITS.decals); gl.bindTexture(gl.TEXTURE_2D, decalMap); gl.generateMipmap(gl.TEXTURE_2D); }
     }
+    // ---- after dark: how lit each place is (a single dot of full light by day)
+    var lightMap = texture(UNITS.lightMap, gl.TEXTURE_2D, gl.CLAMP_TO_EDGE), LAMP = [0, 0, 0, 0];
+    if (hour.light) {
+      var lm = tkLightMap(line, lanes, masts);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG16F, lm.size, lm.size, 0, gl.RG, gl.FLOAT, lm.data); LAMP = [lm.at[0], lm.at[1], 1 / lm.span, 1];
+    } else gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG16F, 1, 1, 0, gl.RG, gl.FLOAT, new Float32Array([1, 0]));
+    await tkPause();
     var garages = [];                    // their blocks stay, so only the pictures change later
     scenery.forEach(function (s) {
       s.cars.forEach(function (c, i) { if (!c) return; number([c]); if (garages.indexOf(c) < 0) garages.push(c); s.u[i * 16 + 15] = bytes([1, 1, 1, (c.block || 0) / 255]); });
@@ -908,7 +1099,9 @@ _GL_JS = r"""
     gl.disable(gl.DEPTH_TEST); gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
     var skyMap = texture(UNITS.skyMap, gl.TEXTURE_2D, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
     gl.texStorage2D(gl.TEXTURE_2D, 1, gl.R11F_G11F_B10F, 4096, 1024); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, skyMap, 0);
-    gl.useProgram(G.sky.p); gl.uniform3fv(G.sky.U.S, TK_SUN); gl.enable(gl.SCISSOR_TEST);
+    var LOOK = [hour.light, hour.around, hour.tall, 0];
+    gl.useProgram(G.env.p); gl.uniform4fv(G.env.U.look, LOOK); gl.useProgram(G.ground.p); gl.uniform4fv(G.ground.U.look, LOOK); gl.uniform4fv(G.ground.U.sand, sand);
+    gl.useProgram(G.sky.p); gl.uniform3fv(G.sky.U.S, hour.sun); gl.uniform4fv(G.sky.U.look, LOOK); gl.enable(gl.SCISSOR_TEST);
     for (f = 0; f < 4; f++) { gl.bindFramebuffer(gl.FRAMEBUFFER, fbo); gl.viewport(0, 0, 4096, 1024); gl.scissor(f * 1024, 0, 1024, 1024); whole(); gl.flush(); await tkPause(); }
     gl.disable(gl.SCISSOR_TEST);
     function cube(unit, size, levels) {
@@ -933,11 +1126,11 @@ _GL_JS = r"""
       var b = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, b); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, t, 0); gl.drawBuffers([gl.NONE]); gl.readBuffer(gl.NONE);
       return {t: t, b: b, size: s[0], r: s[1], unit: UNITS["shade" + s[2]]};
     });
-    var sideways = tkUnit([TK_SUN[2], 0, -TK_SUN[0]]), upward = [TK_SUN[1] * sideways[2], TK_SUN[2] * sideways[0] - TK_SUN[0] * sideways[2], -TK_SUN[1] * sideways[0]];
+    var sideways = tkUnit([SUN[2], 0, -SUN[0]]), upward = [SUN[1] * sideways[2], SUN[2] * sideways[0] - SUN[0] * sideways[2], -SUN[1] * sideways[0]];
     function shadowView(s, c) {          // looks along the sun at c, moved in whole steps so that edges do not swim
       function dot(a) { return a[0] * c[0] + a[1] * c[1] + a[2] * c[2]; }
-      var step = 2 * s.r / s.size, a = Math.round(dot(sideways) / step) * step, b = Math.round(dot(upward) / step) * step, d = dot(TK_SUN), k = 1 / s.r, deep = 1 / 260;
-      return [sideways[0] * k, upward[0] * k, -TK_SUN[0] * deep, 0, sideways[1] * k, upward[1] * k, -TK_SUN[1] * deep, 0, sideways[2] * k, upward[2] * k, -TK_SUN[2] * deep, 0, -a * k, -b * k, d * deep, 1];
+      var step = 2 * s.r / s.size, a = Math.round(dot(sideways) / step) * step, b = Math.round(dot(upward) / step) * step, d = dot(SUN), k = 1 / s.r, deep = 1 / 260;
+      return [sideways[0] * k, upward[0] * k, -SUN[0] * deep, 0, sideways[1] * k, upward[1] * k, -SUN[1] * deep, 0, sideways[2] * k, upward[2] * k, -SUN[2] * deep, 0, -a * k, -b * k, d * deep, 1];
     }
     var HALF = [0.5, 0, 0, 0, 0, 0.5, 0, 0, 0, 0, 0.5, 0, 0.5, 0.5, 0.5, 1], NOWHERE = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 9, 9, 0, 1];
 
@@ -1064,7 +1257,9 @@ _GL_JS = r"""
           if (m !== last) {
             last = m;
             if (m.two !== two) { two = m.two; if (two) gl.disable(gl.CULL_FACE); else gl.enable(gl.CULL_FACE); }
-            var lamp = lamps[m.name]; gl.uniform1i(U.kind, m.kind); gl.uniform1f(U.shifts, m.shift ? dash.lit : -1); gl.uniform4fv(U.base, m.base); gl.uniform4f(U.pbr, m.pbr[0], m.pbr[1], m.pbr[2], lamp === undefined ? m.pbr[3] : m.pbr[3] * lamp); gl.uniform4f(U.has, m.albedo ? 1 : 0, m.normals ? 1 : 0, m.orm ? 1 : 0, m.mask ? 1 : 0);
+            var lamp = lamps[m.name], glow = lamp === undefined ? m.pbr[3] : m.pbr[3] * lamp;
+            if (m.hour !== undefined) glow = m.hour < 0 ? -1 : glow * m.hour;            // lamps lit by the hour (-1: off, a dull lens)
+            gl.uniform1i(U.kind, m.kind); gl.uniform1f(U.shifts, m.shift ? dash.lit : -1); gl.uniform4fv(U.base, m.base); gl.uniform4f(U.pbr, m.pbr[0], m.pbr[1], m.pbr[2], glow); gl.uniform4f(U.has, m.albedo ? 1 : 0, m.normals ? 1 : 0, m.orm ? 1 : 0, m.mask ? 1 : 0);
             gl.uniform2fv(U.repeat, m.repeat); if (m.cell) gl.uniform4fv(U.cell, m.cell);
             bind(5, gl.TEXTURE_2D, m.albedo || white); bind(6, gl.TEXTURE_2D, m.normals || white); bind(7, gl.TEXTURE_2D, m.orm || white); bind(8, gl.TEXTURE_2D, m.mask || white);
           }
@@ -1100,7 +1295,7 @@ _GL_JS = r"""
     var black = flat(0, 0, 0, 255);
 
     var lamps = {};                      // {material: share of its light}, from cam.lamps
-    var frame = new Float32Array(64), ubo = gl.createBuffer(); gl.bindBuffer(gl.UNIFORM_BUFFER, ubo); gl.bufferData(gl.UNIFORM_BUFFER, 256, gl.DYNAMIC_DRAW); gl.bindBufferBase(gl.UNIFORM_BUFFER, 0, ubo);
+    var frame = new Float32Array(68), ubo = gl.createBuffer(); gl.bindBuffer(gl.UNIFORM_BUFFER, ubo); gl.bufferData(gl.UNIFORM_BUFFER, 272, gl.DYNAMIC_DRAW); gl.bindBufferBase(gl.UNIFORM_BUFFER, 0, ubo);
     gl.enable(gl.CULL_FACE); gl.depthFunc(gl.LEQUAL);
     var radius = [things.wheel_front, things.wheel_rear].map(function (w) { return w.mesh.lods[0].max[1]; });
 
@@ -1110,7 +1305,7 @@ _GL_JS = r"""
     gl.bindFramebuffer(gl.FRAMEBUFFER, warm); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, dot, 0);
     gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND); gl.viewport(0, 0, 4, 4); gl.useProgram(G.glow.p);
     gl.uniform2f(G.glow.U.way, 0.25, 0.25); gl.uniform2f(G.glow.U.part, 1, 1); gl.uniform1f(G.glow.U.first, 1);
-    var all = [things.under, dash.t, black, white]; for (name in pictures) all.push(pictures[name]);
+    var all = [things.under, dash.t, black, white, lightMap]; for (name in pictures) all.push(pictures[name]);
     all.filter(Boolean).forEach(function (t, k) { bind(UNITS.scene, gl.TEXTURE_2D, t); whole(); if (k % 16 === 15) gl.flush(); });
     // and every model once, squeezed to a point (no copy has a place yet), so its buffers are on the card too
     gl.useProgram(G.cast.p); gl.uniformMatrix4fv(G.cast.U.press, false, new Float32Array(16)); var k0 = 0;
@@ -1185,9 +1380,9 @@ _GL_JS = r"""
       SHADOWS.forEach(function (s) { bind(s.unit, gl.TEXTURE_2D, s.t); });
 
       // what every shader knows
-      frame.set(view, 0); frame.set(shade[0], 16); frame.set(q[1] ? shade[1] : NOWHERE, 32); frame.set([eye[0], eye[1], eye[2], 1, TK_SUN[0], TK_SUN[1], TK_SUN[2], 0, 4.0, 3.68, 3.2, q[4] ? 0 : 1, 0.0003, 1.12, cam.near < 0.1 ? 0 : 6.5, 0], 48);
+      frame.set(view, 0); frame.set(shade[0], 16); frame.set(q[1] ? shade[1] : NOWHERE, 32); frame.set([eye[0], eye[1], eye[2], 1, SUN[0], SUN[1], SUN[2], 0, hour.keyC[0], hour.keyC[1], hour.keyC[2], q[4] ? 0 : 1, hour.haze, hour.exposure, cam.near < 0.1 ? 0 : 6.5, 0], 48); frame.set(LAMP, 64);
       gl.bindBuffer(gl.UNIFORM_BUFFER, ubo); gl.bufferSubData(gl.UNIFORM_BUFFER, 0, frame);
-      bind(UNITS.env, gl.TEXTURE_CUBE_MAP, env); bind(UNITS.irr, gl.TEXTURE_CUBE_MAP, irr);
+      bind(UNITS.env, gl.TEXTURE_CUBE_MAP, env); bind(UNITS.irr, gl.TEXTURE_CUBE_MAP, irr); bind(UNITS.lightMap, gl.TEXTURE_2D, lightMap);
 
       gl.bindFramebuffer(gl.FRAMEBUFFER, T.ms); gl.viewport(0, 0, w, h); gl.clear(gl.DEPTH_BUFFER_BIT);
       reset(); chooseCars(list, planes, eye, t, 0.004, 0); choose(planes, eye, t * q[2], 0.0035, 0); chooseProps(props, planes, eye, t * q[2], 0.0035, 0); send();
