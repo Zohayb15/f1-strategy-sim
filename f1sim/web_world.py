@@ -514,7 +514,7 @@ WORLD_JS = r"""
     flat_a: [22.2, 14.7, 35, 1.4], flat_b: [27.6, 18.3, 57.1, 0.3], flat_c: [22.2, 14.7, 26, 0.6],
     glass_a: [36.6, 30.3, 164, 1.72], glass_b: [39.6, 31.8, 115, 1.72], glass_c: [35.8, 32.3, 206.4, 1.72],
     low_a: [24.7, 16.3, 9.3, 1.8], low_b: [21.9, 17.7, 12.5, 0.1],
-    resort_a: [72, 56, 128, 2], resort_b: [72, 60, 140, 2], resort_c: [72, 52, 104, 2]
+    resort_a: [72.1, 52.1, 143, 1.6], resort_b: [72.1, 58.1, 152, 1.6], resort_c: [72.1, 46.1, 116.5, 1.6]
   };
   // what else a building keeps clear of: [length along z, depth behind the front, reach in front of it]
   var TK_FOOT = {stand_a: [20, 16.5, 1.6], stand_b: [20, 10.4, 0], screen: [9.6, 1.5, 0.6], marshal: [3.2, 2.2, 0.9]};
