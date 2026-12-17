@@ -293,8 +293,8 @@ def three_towers(lod):
         n = _out(p0, p1) * 0.05
         a, b = np.array([p0[0], 0, p0[1]]) + n, np.array([p1[0], 0, p1[1]]) + n
         if lod < 2:
-            k.quad("glass", a + [0, top + 2.5, 0], b + [0, top + 2.5, 0], b + [0, top + 5.0, 0], a + [0, top + 5.0, 0], R["plain"])
-        k.quad("band", a + [0, top + 5.3, 0], b + [0, top + 5.3, 0], b + [0, top + 6.9, 0], a + [0, top + 6.9, 0], R["plain"], WHITE)
+            k.quad("glass", a + [0, top + 1.0, 0], b + [0, top + 1.0, 0], b + [0, top + 3.6, 0], a + [0, top + 3.6, 0], R["plain"])
+        k.quad("band", a + [0, top + 4.3, 0], b + [0, top + 4.3, 0], b + [0, top + 6.9, 0], a + [0, top + 6.9, 0], R["plain"], WHITE)
     return k
 
 
