@@ -97,14 +97,113 @@ WORLD_JS = r"""
       if ((lx - mx) * vx + (lz - mz) * vz > 0) { vx = -vx; vz = -vz; }
     }
     for (i = 0; i < n; i++) far = Math.max(far, line.x[i] * vx + line.z[i] * vz);
-    return function (x, z) { return tkStep(far + 40, far + 70, x * vx + z * vz); };
+    var sea = function (x, z) { return tkStep(far + 40, far + 70, x * vx + z * vz); }, edge = far + 55;
+    // as a body of water (tkMarks): its shore a straight quay 55 m past the furthest road
+    sea.body = {level: Math.min.apply(null, line.y) - 1.5, near: function (x, z) {
+      var d = edge - (x * vx + z * vz);
+      return {d: d, x: x + d * vx, z: z + d * vz, exact: true};
+    }};
+    return sea;
+  }
+  // The point of the line at metre s of the lap (s taken round the lap).
+  function tkIndex(line, s) {
+    s = ((s % line.length) + line.length) % line.length;
+    var lo = 0, hi = line.n - 1;
+    while (lo < hi) { var m = (lo + hi + 1) >> 1; if (line.s[m] <= s) lo = m; else hi = m - 1; }
+    return lo;
+  }
+  // A closed outline (points [x, z]): near(x, z) gives {d, x, z, exact}: how far from its edge (below 0
+  // inside), and the nearest point of the edge; exact is false (and d only says "at least R metres")
+  // where no edge is within R. Answered from grids of cells, so it is quick for many points.
+  function tkPoly(pts) {
+    var R = 40, C = 24, B = 16, m = pts.length, i, segs = [], x0 = 1e9, z0 = 1e9, x1 = -1e9, z1 = -1e9;
+    for (i = 0; i < m; i++) {
+      var a = pts[i], b = pts[(i + 1) % m];
+      segs.push([a[0], a[1], b[0], b[1]]);
+      x0 = Math.min(x0, a[0]); z0 = Math.min(z0, a[1]); x1 = Math.max(x1, a[0]); z1 = Math.max(z1, a[1]);
+    }
+    var w = Math.ceil((x1 - x0 + 2 * R) / C) + 1, h = Math.ceil((z1 - z0 + 2 * R) / C) + 1, cells = [], rows = [], rh = Math.ceil((z1 - z0) / B) + 1;
+    segs.forEach(function (sg, k) {
+      var a0 = Math.floor((Math.min(sg[0], sg[2]) - x0) / C), a1 = Math.floor((Math.max(sg[0], sg[2]) - x0 + 2 * R) / C);
+      var b0 = Math.floor((Math.min(sg[1], sg[3]) - z0) / C), b1 = Math.floor((Math.max(sg[1], sg[3]) - z0 + 2 * R) / C);
+      for (var u = a0; u <= a1; u++) for (var v = b0; v <= b1; v++) (cells[v * w + u] = cells[v * w + u] || []).push(k);
+      for (var r = Math.floor((Math.min(sg[1], sg[3]) - z0) / B); r <= Math.floor((Math.max(sg[1], sg[3]) - z0) / B); r++) (rows[r] = rows[r] || []).push(k);
+    });
+    function inside(x, z) {
+      var r = Math.floor((z - z0) / B), c = false;
+      if (r < 0 || r >= rh) return false;
+      (rows[r] || []).forEach(function (k) {
+        var sg = segs[k];
+        if ((sg[1] > z) !== (sg[3] > z) && x < sg[0] + (z - sg[1]) / (sg[3] - sg[1]) * (sg[2] - sg[0])) c = !c;
+      });
+      return c;
+    }
+    return {box: [x0, z0, x1, z1], pts: pts, inside: inside, near: function (x, z) {
+      if (x < x0 - R || x > x1 + R || z < z0 - R || z > z1 + R) return {d: Math.max(R, Math.max(x0 - x, x - x1, z0 - z, z - z1)), x: x, z: z, exact: false};
+      var list = cells[(Math.floor((z - z0 + R) / C)) * w + Math.floor((x - x0 + R) / C)], best = 1e18, bx = x, bz = z;
+      var sign = inside(x, z) ? -1 : 1;
+      if (!list) return {d: sign * R, x: x, z: z, exact: false};
+      list.forEach(function (k) {
+        var sg = segs[k], dx = sg[2] - sg[0], dz = sg[3] - sg[1], u = Math.max(0, Math.min(1, ((x - sg[0]) * dx + (z - sg[1]) * dz) / (dx * dx + dz * dz || 1)));
+        var px = sg[0] + dx * u, pz = sg[1] + dz * u, q = (px - x) * (px - x) + (pz - z) * (pz - z);
+        if (q < best) { best = q; bx = px; bz = pz; }
+      });
+      best = Math.sqrt(best);
+      return best > R ? {d: sign * R, x: x, z: z, exact: false} : {d: sign * best, x: bx, z: bz, exact: true};
+    }};
+  }
+  // The circuit's landmarks (setting.marks, f1sim.web_setting), made concrete on this line: places in metres
+  // along the lap, sides (+1 right, -1 left, as the cars drive), the tunnels' stretches and the bodies of
+  // water (each {near, level, poly}). Kept on the line, as its cameras are.
+  function tkMarks(line, setting) {
+    var list = setting && setting.marks || [], key = JSON.stringify(list) + (setting && setting.sea ? "sea" : "");
+    if (line.marked && line.marked.key === key) return line.marked.val;
+    var L = line.length, out = {items: [], tunnels: [], water: []};
+    function at(i, side) { return [line.x[i] - line.hz[i] * side, line.z[i] + line.hx[i] * side]; }
+    function quay(m, f) {                // the quay's distance from the road's middle at share f
+      if (typeof m.quay === "number") return m.quay;
+      var q = m.quay, k;
+      for (k = 1; k < q.length && q[k][0] < f; k++);
+      if (k >= q.length) return q[q.length - 1][1];
+      var a = q[k - 1], b = q[k];
+      return a[1] + (b[1] - a[1]) * Math.max(0, Math.min(1, (f - a[0]) / (b[0] - a[0] || 1)));
+    }
+    list.forEach(function (m) {
+      var sg = m.side === "left" ? -1 : 1, s0 = m.from * L, s1 = m.to * L;
+      if (s1 < s0) s1 += L;
+      if (m.water) {
+        var pts = [], lo = 1e9, s;
+        for (s = s0; s <= s1 + 0.01; s += Math.min(6, s1 - s || 6)) {
+          var i = tkIndex(line, s); pts.push(at(i, sg * quay(m, s / L))); lo = Math.min(lo, line.y[i]);      // (shares past 1 go round again)
+          if (s >= s1) break;
+        }
+        (m.far || []).forEach(function (p) { pts.push(at(tkIndex(line, p[0] * L), sg * p[1])); });
+        var poly = tkPoly(pts);
+        out.water.push({near: poly.near, poly: poly, level: lo + (m.level === undefined ? -1.6 : m.level), quay: m, sg: sg, from: s0, to: s1});
+      } else if (m.mesh === "tunnel") out.tunnels.push([s0, s1]);
+      out.items.push(Object.assign({}, m, {s0: s0, s1: s1, sg: sg, s: (m.at || 0) * L}));
+    });
+    out.quay = function (m, s) { return quay(m, s / L); };
+    line.marked = {key: key, val: out};
+    return out;
   }
   function tkGround(line, lanes, bend, kmh, plan, setting) {
     var n = line.n, i, j, k, s, G = {line: line, lanes: lanes, bend: bend};
     // a street circuit runs between walls close to the road, on paving; the desert's circuits have more
     // tarmac run-off and low dunes. Open country (no setting) is left exactly as it always was.
     var around = setting && setting.around || "country", walls = around === "city" ? (setting.walls === undefined ? 1 : setting.walls) : 0;
-    var desert = around === "desert", paved = walls > 0 ? 1 : 0, sea = tkSea(line, lanes, setting);
+    var desert = around === "desert", paved = walls > 0 ? 1 : 0, sea = tkSea(line, lanes, setting), marks = tkMarks(line, setting);
+    // water: the sea along one side, harbours and bays. Its level is flat, a little below the quay.
+    var bodies = marks.water.concat(sea ? [sea.body] : []);
+    function water(x, z) {               // the nearest body's {d, x, z, exact, level}; d below 0 in the water
+      var best = null;
+      bodies.forEach(function (b) { var q = b.near(x, z); if (!best || q.d < best.d) { best = q; q.level = b.level; } });
+      return best;
+    }
+    G.water = bodies.length ? function (x, z) { return water(x, z).d; } : null;
+    G.waterAt = water;
+    function tunnel(s) { return marks.tunnels.some(function (t) { var f = (s - t[0] + line.length) % line.length; return f <= t[1] - t[0]; }); }
+    G.tunnel = tunnel;
     var lx = [], lz = [], ly = [], lh = [], ls = [], before = 0, ends = [];
     lanes.forEach(function (l) {
       for (i = 0; i < l.n; i++) {
@@ -169,6 +268,14 @@ WORLD_JS = r"""
         soft[k][i] *= 1 - walls; hard[k][i] = hard[k][i] * (1 - walls) + walls;
       }
       wide[k] = tkSmooth(wide[k], n, 6, true); kerb[k] = tkSmooth(kerb[k], n, 3, true);
+      // the verge stops short of the water, and in a tunnel there are no kerbs
+      if (bodies.length) for (i = 0; i < n; i++) {
+        for (var dw = TK_HALF + 1; dw < wide[k][i] + 3; dw += 1.5) {
+          var pw = at(i, (k ? 1 : -1) * dw, 0);
+          if (water(pw[0], pw[2]).d < 1) { wide[k][i] = Math.max(TK_HALF + 2, Math.min(wide[k][i], dw - 2)); break; }
+        }
+      }
+      if (marks.tunnels.length) for (i = 0; i < n; i++) if (tunnel(line.s[i])) kerb[k][i] = 0;
       soft[k] = tkSmooth(soft[k], n, 6, true); hard[k] = tkSmooth(hard[k], n, 6, true);
       edge[k] = tkSmooth(edge[k], n, 10, true).map(function (e, i) { return Math.min(e, wide[k][i] - 0.8); });
     }
@@ -201,7 +308,6 @@ WORLD_JS = r"""
       if (walls) lift *= 1 - 0.7 * walls;
       if (desert) { var ridge = 1 - Math.abs(2 * tkNoise(gx / 55 + 2.2 * tkNoise(gz / 170, gx / 170), gz / 140 + 7) - 1); lift = lift * 0.5 + 3.2 * ridge * ridge * tkStep(45, 160, d); }
       land[j * W + i] = Math.min(sum / wt, low) - 0.35 - 0.75 * (1 - tkStep(36, 60, Math.min(d, l.d + 14))) + lift;
-      if (sea) land[j * W + i] += (Math.min.apply(null, line.y) - 1.5 - land[j * W + i]) * sea(gx, gz);      // flat, a little below the road
     }
     function find(a, v) { var lo = 0, hi = a.length - 2; while (lo < hi) { var m = (lo + hi + 1) >> 1; if (a[m] <= v) lo = m; else hi = m - 1; } return lo; }
     function landAt(x, z) {
@@ -307,14 +413,46 @@ WORLD_JS = r"""
     chunk(mark);
     // the land, in blocks so that those out of sight can be left out
     var base = verts.length / TK_CORNER;
-    // (the sea, until there is water: a dark plain of tarmac, with nothing on it)
-    for (j = 0; j < H; j++) for (i = 0; i < W; i++) corner([nx[i], land[j * W + i], nz[j]], [99, 0, 99, 0, 0, sea ? sea(nx[i], nz[j]) : 0, 0, 0, 0, 0]);
+    // By the water the land's corners within most of a square of the shore move onto it, so that the shore is
+    // the quay's own line, not steps of the net; the land under the water drops well below it, so the quay
+    // stands as a wall; and the land just ashore stays above the water.
+    var shore = bodies.length ? new Uint8Array(W * H) : null, sx = shore && new Float64Array(W * H), sz = shore && new Float64Array(W * H);     // shore: 1 ashore, 2 on the quay, 3 in the water
+    function size(i, j) { return Math.max(nx[Math.min(W - 1, i + 1)] - nx[i], nx[i] - nx[Math.max(0, i - 1)], nz[Math.min(H - 1, j + 1)] - nz[j], nz[j] - nz[Math.max(0, j - 1)]); }
+    for (j = 0; j < H; j++) for (i = 0; i < W; i++) {
+      var px = nx[i], pz = nz[j], py = land[j * W + i], stone = 0;
+      if (shore) {
+        var cs = size(i, j), wq = water(px, pz), o1 = j * W + i;
+        shore[o1] = 1;
+        if (wq.exact && Math.abs(wq.d) < 0.75 * cs) { px = wq.x; pz = wq.z; py = Math.max(landAt(px, pz), wq.level + 1); stone = 1; shore[o1] = 2; }
+        else if (wq.d < 0) { py = wq.level - 10; stone = 1; shore[o1] = 3; }
+        else if (wq.d < 2.6 * cs) py = Math.max(py, wq.level + 1);
+        sx[o1] = px; sz[o1] = pz;
+      }
+      corner([px, py, pz], [99, 0, 99, 0, 0, 0, stone, 0, 0, 0]);
+    }
     for (var bj = 0; bj < H - 1; bj += 14) for (var bi = 0; bi < W - 1; bi += 14) {
       mark = index.length;
       for (j = bj; j < Math.min(H - 1, bj + 14); j++) for (i = bi; i < Math.min(W - 1, bi + 14); i++) {
         var o = base + j * W + i; index.push(o, o + W, o + W + 1, o, o + W + 1, o + 1);
       }
       chunk(mark);
+    }
+    // the water: flat, over every square of the net that is in it or on its quay, so its edge is the quay's
+    // line; its corners carry 2 as the stone channel, which f1sim.web_gl draws as water
+    if (shore) {
+      var wet = {};
+      function wc(i, j) { var o = j * W + i; if (wet[o] === undefined) wet[o] = corner([sx[o], water(sx[o], sz[o]).level, sz[o]], [99, 0, 99, 0, 0, 0, 2, 0, 0, 0]); return wet[o]; }
+      for (bj = 0; bj < H - 1; bj += 14) for (bi = 0; bi < W - 1; bi += 14) {
+        mark = index.length;
+        for (j = bj; j < Math.min(H - 1, bj + 14); j++) for (i = bi; i < Math.min(W - 1, bi + 14); i++) {
+          var o2 = j * W + i;
+          var sh = [shore[o2], shore[o2 + 1], shore[o2 + W], shore[o2 + W + 1]];
+          if (sh.indexOf(1) >= 0 || sh.indexOf(3) < 0) continue;
+          var c00 = wc(i, j), c01 = wc(i, j + 1), c11 = wc(i + 1, j + 1), c10 = wc(i + 1, j);
+          index.push(c00, c01, c11, c00, c11, c10);
+        }
+        chunk(mark);
+      }
     }
     verts = new Float32Array(verts); index = new Uint32Array(index);
     // smooth normals, and a ball round each block
@@ -516,6 +654,15 @@ WORLD_JS = r"""
     low_a: [24.7, 16.3, 9.3, 1.8], low_b: [21.9, 17.7, 12.5, 0.1],
     resort_a: [72, 52.1, 143, 1.6], resort_b: [72, 58.1, 152, 1.6], resort_c: [72, 46.1, 116.5, 1.6]
   };
+  // The landmarks' footprints, as their models in world.tkm measure (tests/test_web_world.py checks): [x from, x to,
+  // z from, z to] in the model's own space (+x its front, z along it)
+  var TK_MARKS = {
+    sphere: [-78.5, 78.5, -78.5, 78.5], lattice_tower: [-31.1, 31.1, -31.1, 31.1], bigwheel: [-16, 16, -80.2, 80.2],
+    ferris: [-15, 19.6, -23.5, 23.5], three_towers: [-60, 0, -125, 215], tunnel: [-7.8, 7.8, -5, 5], tunnel_end: [-10.8, 10.8, -1.7, 0.3],
+    yacht_a: [-4.4, 4.4, -24.1, 22.5], yacht_b: [-3.1, 3.1, -14.1, 12.5], boat: [-1.5, 1.5, -5.1, 4.5], jetty: [-1.5, 1.5, -10, 10],
+    casino: [-32.5, 1.6, -30.8, 30.8], oldwall: [-3, 0.6, -4, 4], oldwall_tower: [-7.1, 4.1, -5.6, 5.6], maiden_tower: [-8.5, 12.2, -8.5, 8.5],
+    flame_tower: [-27, 28.2, -27, 27], marina_hotel: [-34, 0, -100, 100]
+  };
   // what else a building keeps clear of: [length along z, depth behind the front, reach in front of it]
   var TK_FOOT = {stand_a: [20, 16.5, 1.6], stand_b: [20, 10.4, 0], screen: [9.6, 1.5, 0.6], marshal: [3.2, 2.2, 0.9]};
   // What stands around the circuit: a list of {mesh, x, y, z, heading, slope, scale, tint}.
@@ -530,7 +677,7 @@ WORLD_JS = r"""
     var out = [], rnd = tkRandom(20247), n = line.n;
     var around = setting && setting.around || "country", city = around === "city", sand = around === "desert";
     var masts = !!setting && setting.light !== undefined && setting.light !== "day", palms = setting && setting.palms || 0;
-    var wet = tkSea(line, lanes, setting);
+    var wet = ground.water ? function (x, z) { return ground.water(x, z) < 2 ? 1 : 0; } : null;     // (water: tkGround)
     function put(mesh, x, z, heading, more) {
       var o = {mesh: mesh, x: x, y: ground.height(x, z), z: z, heading: heading, slope: 0, scale: 1, tint: null};
       for (var k in more || {}) o[k] = more[k];
@@ -1023,11 +1170,106 @@ WORLD_JS = r"""
         }
       }
     }
+    // ---- the landmarks (setting.marks, tkMarks), each where the table puts it, its footprint kept free of all
+    // else; in the water jetties with yachts moored along them, and small boats
+    var marked = tkMarks(line, setting), landmarks = [], zones = {}, mrnd = tkRandom(4243);
+    function markFoot(mesh, x, z, h, sc) {
+      var b = TK_MARKS[mesh], f = foot(x, z, h, (b[3] - b[2]) * sc, -b[0] * sc, b[1] * sc), mid = (b[2] + b[3]) / 2 * sc;
+      f.cx += f.az[0] * mid; f.cz += f.az[1] * mid; return f;
+    }
+    function corners(f, each) { [[-1, -1], [1, -1], [1, 1], [-1, 1], [0, 0]].forEach(function (c) { each(f.cx + f.ax[0] * f.hx * c[0] + f.az[0] * f.hz * c[1], f.cz + f.ax[1] * f.hx * c[0] + f.az[1] * f.hz * c[1]); }); }
+    function landmark(mesh, x, z, h, more, y, pad) {
+      var sc = more && typeof more.scale === "number" ? more.scale : 1, f = markFoot(mesh, x, z, h, sc), lo = 1e9;
+      if (y === undefined) corners(f, function (a, b) { lo = Math.min(lo, ground.height(a, b)); });
+      var o = {mesh: mesh, x: x, y: y === undefined ? lo : y, z: z, heading: h, slope: 0, scale: sc, tint: null, mark: true};
+      for (var k in more || {}) if (k !== "scale" && more[k] !== undefined) o[k] = more[k];
+      landmarks.push(o); keep(f);
+      var g = Object.assign({}, f, {hx: f.hx + (pad === undefined ? 2 : pad), hz: f.hz + (pad === undefined ? 2 : pad)});
+      g.r = tkFar(g.hx, g.hz); g.over = /^tunnel/.test(mesh); cellsOf(g, 0, function (c) { (zones[c] = zones[c] || []).push(g); });
+      return o;
+    }
+    function looks(m) { return {scale: m.scale, tint: m.tint, second: m.second, accent: m.accent}; }
+    function inWater(f, by) { var ok = true; corners(f, function (a, b) { ok = ok && ground.water(a, b) < -by; }); return ok; }
+    function placeMarks() {
+      marked.items.forEach(function (m) {
+        var q, i, h;
+        if (m.water) return;
+        if (m.mesh === "tunnel") {         // modules of 10 m over the road, a portal at each end
+          var count = Math.max(1, Math.round((m.s1 - m.s0) / 10));
+          for (var c = 0; c < count; c++) { q = tkAt(line, m.s0 + 5 + 10 * c); landmark("tunnel", q.x, q.z, Math.atan2(q.hx, q.hz), looks(m), q.y, 4.8); }
+          q = tkAt(line, m.s0); landmark("tunnel_end", q.x, q.z, Math.atan2(q.hx, q.hz) + Math.PI, null, q.y, 1);
+          q = tkAt(line, m.s0 + 10 * count); landmark("tunnel_end", q.x, q.z, Math.atan2(q.hx, q.hz), null, q.y, 1);
+        } else if (m.mesh === "jetty") jetties(m);
+        else if (m.from !== undefined) {   // a wall along the road "off" metres from its middle, its front to the road
+          var pts = [], s, len = 0, next = 4, made = 0, period = m.every ? m.every[0] : 0;
+          for (s = m.s0; s <= m.s1; s += 1) {      // (never inside the road's own wall)
+            q = tkAt(line, s); var d = Math.max(m.off, ground.edge[m.sg > 0 ? 1 : 0][tkIndex(line, s)] + (m.tower ? 5.2 : 1.6));
+            pts.push([q.x - q.hz * m.sg * d, q.z + q.hx * m.sg * d]);
+          }
+          for (i = 1; i < pts.length; i++) {
+            var step = tkFar(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
+            len += step;
+            if (len < next) continue;
+            var a = pts[Math.max(0, i - 4)], b = pts[Math.min(pts.length - 1, i + 4)], mesh = m.mesh;
+            h = Math.atan2(b[0] - a[0], b[1] - a[1]) + (m.sg > 0 ? 0 : Math.PI);
+            if (m.tower && made === period) { mesh = m.tower; made = 0; period = m.every[0] + Math.floor(mrnd() * (m.every[1] - m.every[0] + 1)); }
+            else made++;
+            landmark(mesh, pts[i][0], pts[i][1], h, looks(m), undefined, 1.5);
+            next += 8;
+          }
+        } else {                            // one, "off" metres from the road's middle, facing it
+          i = tkIndex(line, m.s); q = ground.at(i, m.sg * m.off, 0);
+          h = Math.atan2(line.hx[i], line.hz[i]) + (m.sg > 0 ? 0 : Math.PI) + (m.turn || 0) * Math.PI / 180;
+          var o = landmark(m.mesh, q[0], q[2], h, looks(m));
+          o.y += m.y || 0;
+        }
+      });
+    }
+    // Jetties every "every" metres out from the quay into the water, "long" metres; yachts moored side by side
+    // along both sides of each, their sterns to it; small boats by the quay.
+    function jetties(m) {
+      for (var s = m.s0 + 10; s < m.s1 - 10; s += m.every) {
+        var q = tkAt(line, s), nx = -q.hz * m.sg, nz = q.hx * m.sg, h = Math.atan2(nx, nz), r0 = TK_HALF + 2, w;
+        while (r0 < 120 && ground.water(q.x + nx * r0, q.z + nz * r0) > -2) r0 += 1;
+        if (r0 >= 120) continue;
+        w = ground.waterAt(q.x + nx * r0, q.z + nz * r0).level;
+        var long = m.long[0] + (m.long[1] - m.long[0]) * mrnd(), count = 0;
+        for (var r = r0 + 10; r <= r0 + long; r += 20) {
+          var f = markFoot("jetty", q.x + nx * r, q.z + nz * r, h, 1);
+          if (!inWater(f, 2) || (!count && !roomFor(f, 3))) break;
+          landmark("jetty", q.x + nx * r, q.z + nz * r, h, null, w, 0); count++;
+        }
+        if (!m.yachts) continue;
+        for (var t = r0 + 4; t < r0 + 20 * count - 3; ) {
+          var big = mrnd() < 0.4, kind = big ? "yacht_a" : "yacht_b", B = TK_MARKS[kind], beam = B[1] - B[0], placed = 0;
+          for (var side = -1; side <= 1; side += 2) {
+            var off = 1.5 + 1.2 - B[2], px = q.x + nx * (t + beam / 2) - nz * side * off, pz = q.z + nz * (t + beam / 2) + nx * side * off;
+            var hy = Math.atan2(-nz * side, nx * side), fy = markFoot(kind, px, pz, hy, 1);
+            if (!inWater(fy, 0.8) || !roomFor(fy, 0.8)) continue;
+            landmark(kind, px, pz, hy, {tint: [0.97 + 0.03 * mrnd(), 0.97, 0.96]}, w, 0); placed++;
+          }
+          t += beam + 1.6;
+        }
+      }
+      for (var b = 0, boats = 0; b < 6 * (m.boats || 0) && boats < m.boats; b++) {      // small boats by the quay
+        var qb = tkAt(line, m.s0 + (m.s1 - m.s0) * mrnd()), ux = -qb.hz * m.sg, uz = qb.hx * m.sg, d = TK_HALF + 2;
+        while (d < 120 && ground.water(qb.x + ux * d, qb.z + uz * d) > -2) d += 1;
+        d += 3 + 25 * mrnd();
+        var bx = qb.x + ux * d, bz = qb.z + uz * d, hb = Math.atan2(qb.hx, qb.hz) + (mrnd() < 0.5 ? 0 : Math.PI) + 0.3 * (mrnd() - 0.5), fb = markFoot("boat", bx, bz, hb, 1);
+        if (!inWater(fb, 0.6) || !roomFor(fb, 1)) continue;
+        landmark("boat", bx, bz, hb, {tint: [0.9 + 0.1 * mrnd(), 0.92 + 0.08 * mrnd(), 0.95]}, ground.waterAt(bx, bz).level, 0); boats++;
+      }
+    }
     barriers(); stands(); corner(); over(); lights(); paddock();
+    placeMarks();
     if (city) streets(); else if (sand) desert(); else trees();
+    if (landmarks.length) out = out.filter(function (o) {      // nothing else on a landmark's ground; the road's
+      var wall = /^(fence|armco|tyrewall|hoarding|gantry|bridge)/.test(o.mesh), B = TK_BUILDINGS[o.mesh], f = B ? foot(o.x, o.z, o.heading, B[0], B[1], B[3]) : foot(o.x, o.z, 0, 1, 0.5, 0.5);
+      return cellsOf(f, 0, function (c) { return !(zones[c] || []).some(function (g) { return (g.over || !wall) && !apart(f, g, 0); }); });      // own walls give way only to a tunnel
+    }).concat(landmarks);
     out = out.filter(function (o) {      // no tree inside a stand, nothing inside the pit complex
       var tree = /^(tree|bush)/.test(o.mesh);
-      if (/^(slab|truck|motorhome)$/.test(o.mesh) || o.building) return true;
+      if (/^(slab|truck|motorhome)$/.test(o.mesh) || o.building || o.mark) return true;
       if (plan && plan.covers(o.x, o.z, tree ? 8 : o.mesh === "stand_a" || o.mesh === "stand_b" ? 14 : o.mesh === "screen" || o.mesh === "lightpole" ? 6 : 1)) return false;
       return !tree || !taken.some(function (t) { return tkFar(t[0] - o.x, t[1] - o.z) < 24; });
     });

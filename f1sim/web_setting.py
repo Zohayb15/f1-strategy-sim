@@ -18,13 +18,16 @@ and drawn by ``f1sim.web_gl``. A circuit that is not in the table is open countr
 - skyline: how many towers stand far off, together, as a town's centre
 - resorts: true for the Strip's resort hotels along the longest straight
 - stone: the old town's stone, "honey" (limestone) or "" (pale pastels)
+- marks: the landmarks (MARKS below)
 - glow: the light of windows and the far skyline after dark: "white" (cool office light), "colour" (neon and
   LED), "warm" (sodium and lamplight), or "" (the plain default)
 """
 
 from __future__ import annotations
 
-COUNTRY = {"around": "country", "light": "day", "walls": 0, "tall": 0, "style": "modern", "palms": 0, "raintrees": 0, "open": 0, "town": 0, "sea": False, "skyline": 0, "resorts": False, "stone": "", "glow": ""}
+import copy
+
+COUNTRY = {"around": "country", "light": "day", "walls": 0, "tall": 0, "style": "modern", "palms": 0, "raintrees": 0, "open": 0, "town": 0, "sea": False, "skyline": 0, "resorts": False, "stone": "", "glow": "", "marks": []}
 
 # by OpenF1's circuit_short_name, which stays the same when the location's name changes
 SETTINGS = {
@@ -48,6 +51,54 @@ SETTINGS = {
 }
 
 
+# The landmarks (tools/blender/FORMAT.md, "The landmarks"), placed by hand. Places are shares of the lap from the
+# line (past 1 goes round again), so that they fit every year's lap of the circuit; "side" is as the cars drive.
+# - one landmark: {"mesh", "at", "side", "off" (metres from the road's middle to its origin), "turn" (degrees),
+#   "scale", "tint", "second", "accent"}; it faces the road (its +x towards it), turned by "turn"
+# - the tunnel: {"mesh": "tunnel", "from", "to"}: modules over the road, a portal at each end
+# - a wall along the road: {"mesh", "from", "to", "side", "off" (to its front), "tower", "every": [min, max] modules}
+# - water: {"water": True, "from", "to", "side", "quay" (metres from the road's middle, or [[share, metres], ...]),
+#   "far": [[share, metres], ...] (the rest of its shore, back towards "from"), "level" (metres to the lowest road)}
+# - jetties: {"mesh": "jetty", "from", "to", "side", "every" (metres), "long": [min, max], "yachts", "boats" (how many)}
+MARKS = {
+    "Monte Carlo": [
+        # the sea along the tunnel and the harbour from its exit round to the Rascasse, on the left
+        {"water": True, "from": 0.437, "to": 0.878, "side": "left", "quay": [[0.437, 11.5], [0.545, 11.5], [0.565, 17], [0.878, 17]],
+         "far": [[0.878, 70], [0.878, 1600], [0.8, 1600], [0.55, 1600], [0.437, 1600]]},
+        {"mesh": "tunnel", "from": 0.4445, "to": 0.5396},
+        {"mesh": "jetty", "from": 0.57, "to": 0.86, "side": "left", "every": 62, "long": [50, 95], "yachts": True, "boats": 40},
+        {"mesh": "casino", "at": 0.257, "side": "left", "off": 24},
+    ],
+    "Las Vegas": [
+        {"mesh": "sphere", "at": 0.3017, "side": "left", "off": 105},
+        {"mesh": "lattice_tower", "at": 0.758, "side": "left", "off": 72},
+        {"mesh": "bigwheel", "at": 0.693, "side": "left", "off": 230},
+    ],
+    "Singapore": [
+        {"water": True, "from": 0.783, "to": 0.939, "side": "right", "quay": 16, "far": [[0.939, 480], [0.85, 520], [0.783, 480]]},
+        {"mesh": "three_towers", "at": 0.845, "side": "right", "off": 560},
+        {"mesh": "bigwheel", "at": 0.987, "side": "right", "off": 140},
+    ],
+    "Baku": [
+        {"mesh": "oldwall", "from": 0.289, "to": 0.346, "side": "left", "off": 11.5, "tower": "oldwall_tower", "every": [5, 6],
+         "tint": [0.97, 0.93, 0.84]},
+        {"mesh": "maiden_tower", "at": 0.308, "side": "left", "off": 40, "tint": [0.97, 0.93, 0.84]},
+        {"mesh": "flame_tower", "at": 0.572, "side": "left", "off": 150},
+        {"mesh": "flame_tower", "at": 0.584, "side": "left", "off": 205, "scale": 0.92, "turn": 120},
+        {"mesh": "flame_tower", "at": 0.596, "side": "left", "off": 150, "scale": 0.96, "turn": 240},
+        {"water": True, "from": 0.715, "to": 1.035, "side": "right", "quay": 55, "far": [[1.035, 3000], [0.87, 3000], [0.715, 3000]]},
+    ],
+    "Suzuka": [
+        {"mesh": "ferris", "at": 0.981, "side": "left", "off": 150},
+    ],
+    "Yas Marina Circuit": [
+        {"water": True, "from": 0.826, "to": 0.885, "side": "left", "quay": 16},
+        {"mesh": "jetty", "from": 0.83, "to": 0.88, "side": "left", "every": 45, "long": [25, 45], "yachts": True, "boats": 12},
+        {"mesh": "marina_hotel", "at": 0.895, "side": "right", "off": 36, "accent": [0.35, 0.6, 1]},
+    ],
+}
+
+
 def setting_for(circuit: str) -> dict:
-    """The setting of a circuit, every field filled in."""
-    return {**COUNTRY, **SETTINGS.get(circuit, {})}
+    """The setting of a circuit, every field filled in (its own copy of the landmarks)."""
+    return {**COUNTRY, **SETTINGS.get(circuit, {}), "marks": copy.deepcopy(MARKS.get(circuit, []))}

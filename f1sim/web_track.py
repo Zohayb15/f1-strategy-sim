@@ -765,11 +765,25 @@ _TRACK_JS = r"""
   function tkCams(line, bend, setting) {
     if (line.cams) return line.cams;
     var cams = line.cams = [], count = Math.max(4, Math.round(line.length / 320)), n = line.n, city = !!setting && setting.around === "city";
+    // a tunnel (tkMarks) has its own cameras, low on its open side between the columns (its left, the +x of
+    // the model), every 50 m or so, and one past its exit looking back in; none looks down on its roof
+    var tunnels = tkMarks(line, setting).tunnels;
+    function under(s, a, b) { return tunnels.some(function (t) { var f = (s - t[0] + a + line.length) % line.length; return f <= t[1] - t[0] + a + b; }); }
     function add(q, out) {
       var sd = bend[q] > 0 ? -1 : 1, up = city ? 20 : 4.5;
       if (city) out = TK_HALF + 1.6;
+      if (under(line.s[q], 30, 50)) return;
       var m = [line.x[q] - line.hz[q] * sd * out, line.y[q] + up, line.z[q] + line.hx[q] * sd * out, line.s[q], []]; look(m); cams.push(m);
     }
+    tunnels.forEach(function (t) {
+      var count = Math.max(1, Math.round((t[1] - t[0]) / 10)), end = t[0] + 10 * count;
+      for (var s = t[0] + 25; s < end - 5; s += 50) {
+        var j = Math.round((s - t[0]) / 10) * 10 + t[0], p = tkAt(line, j), out = TK_HALF + 4.5;     // (on a joint, midway between two columns)
+        var m = [p.x + p.hz * out, p.y + 2.2, p.z - p.hx * out, j + 15, []]; look(m); cams.push(m);
+      }
+      p = tkAt(line, end + 40);
+      m = [p.x + p.hz * (TK_HALF + 1.2), p.y + 3.2, p.z - p.hx * (TK_HALF + 1.2), end + 30, []]; look(m); cams.push(m);
+    });
     cams.around = line.length;
     cams.at = function (s) { return Math.floor(tkBack(line, 0, -s) * n) % n; };       // the line's point at metre s
     function apart(a, b) { var d = Math.abs(a - b); return Math.min(d, line.length - d); }

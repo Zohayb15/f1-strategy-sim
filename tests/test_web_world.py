@@ -21,6 +21,12 @@ from f1sim.web_world import WORLD_JS
 from tests.test_track import FakeClient, circle_race
 from tests.test_web_traffic import run_node
 
+
+def bare(circuit):
+    """A real place's setting without its landmarks, for the made-up shapes."""
+    return {**setting_for(circuit), "marks": []}
+
+
 ROOT = Path(__file__).resolve().parent.parent
 PURE = TRACK_JS[TRACK_JS.index("  // Where a car is"):TRACK_JS.index("  var TK_SHADERS")]
 
@@ -119,8 +125,10 @@ function run(line, lanes, plan, setting) {
   // floodlight masts: their gaps along the lap
   var sea = tkSea(line, lanes, setting), wet = 0;
   out.inSea = sea ? things.filter(function (o) { return sea(o.x, o.z) > 0; }).length : 0;
-  for (var c = 0; c < G.verts.length; c += TK_CORNER) if (G.verts[c + 11] > 0.5) wet++;
-  out.sea = wet / (G.verts.length / TK_CORNER);
+  for (var c = 0, land = 0; c < G.verts.length; c += TK_CORNER) if (G.verts[c + 6] === 99 && G.verts[c + 12] < 1.5) {      // the land's corners under water
+    land++; if (G.water && G.water(G.verts[c], G.verts[c + 2]) < 0) wet++;
+  }
+  out.sea = wet / land;
   // the Strip's resorts along each side in lap order: no two neighbours washed or banded alike
   var near = tkNearest(line.x, line.z), hotels = things.filter(function (o) { return /^resort_/.test(o.mesh); }).map(function (o) { var q = near(o.x, o.z), dx = o.x - line.x[q.i], dz = o.z - line.z[q.i]; return {s: line.s[q.i], side: -dx * line.hz[q.i] + dz * line.hx[q.i] > 0, o: o}; });
   out.resorts = hotels.length; out.alike = 0;
@@ -134,15 +142,42 @@ function run(line, lanes, plan, setting) {
   if (setting && setting.around === "city") {
     var walls = things.filter(function (o) { return o.mesh === "fence"; }), wnear = tkNearest(walls.map(function (o) { return o.x; }), walls.map(function (o) { return o.z; }));
     for (var k = 0; k < 2; k++) for (var i = 0, from = -1; i <= line.n; i++) {
-      var r = i % line.n, p = G.at(r, (k ? 1 : -1) * G.edge[k][r], 0), miss = i < line.n && wnear(p[0], p[2]).d > 3 && lane(p[0], p[2]) > 9;     // (the pit wall stands by the lane)
+      var r = i % line.n, p = G.at(r, (k ? 1 : -1) * G.edge[k][r], 0), miss = i < line.n && wnear(p[0], p[2]).d > 3 && lane(p[0], p[2]) > 9 && !(G.tunnel && G.tunnel(line.s[r]));     // (the pit wall stands by the lane)
       if (miss && from < 0) from = i;
       if (!miss && from >= 0) { if (line.s[r] - line.s[from] > 16) out.gaps.push([k, Math.round(line.s[from]), Math.round(line.s[r] - line.s[from])]); from = -1; }
     }
     things.forEach(function (o) {
-      if (/^(fence|armco|tyrewall|hoarding|gantry|bridge)/.test(o.mesh)) return;      // (gantries and bridges span the road)
+      if (/^(fence|armco|tyrewall|hoarding|gantry|bridge|tunnel)/.test(o.mesh)) return;      // (gantries, bridges and tunnels span the road)
       var q = G.near(o.x, o.z), dx = o.x - line.x[q.i], dz = o.z - line.z[q.i], k = -dx * line.hz[q.i] + dz * line.hx[q.i] > 0 ? 1 : 0;
       if (q.d < G.edge[k][q.i] - 0.3 && lane(o.x, o.z) > 6.5) out.inFront.push(o.mesh + "@" + Math.round(line.s[q.i]));
     });
+  }
+  // the landmarks: none on the road or the pit lane (a tunnel spans it, its walls clear of the road all along),
+  // and no water under the road, the lane or a building
+  out.marks = 0; out.markOnRoad = []; out.tunnelWall = 1e9; out.wetRoad = 0; out.wetHouse = 0; out.wetCorner = 0;
+  things.forEach(function (o) {
+    if (!o.mark) return;
+    out.marks++;
+    var B = TK_MARKS[o.mesh], sc = typeof o.scale === "number" ? o.scale : 1, c = Math.cos(o.heading), s = Math.sin(o.heading);
+    function place(mx, mz) { return [o.x + (mx * c + mz * s) * sc, o.z + (-mx * s + mz * c) * sc]; }
+    if (o.mesh === "tunnel") {
+      for (var side = -1; side <= 1; side += 2) for (var mz = -5; mz <= 5; mz += 1) { var w = place(6.8 * side, mz); out.tunnelWall = Math.min(out.tunnelWall, road(w[0], w[1])); }
+      return;
+    }
+    if (o.mesh === "tunnel_end") return;
+    var nu = Math.ceil((B[1] - B[0]) * sc / 3), nv = Math.ceil((B[3] - B[2]) * sc / 3), bad = false;
+    for (var u = 0; u <= nu; u++) for (var v = 0; v <= nv; v++) {
+      var mx = B[0] + (B[1] - B[0]) * u / nu, mz = B[2] + (B[3] - B[2]) * v / nv, p = place(mx, mz);
+      if (o.mesh === "sphere" && Math.hypot(mx, mz) > B[1]) continue;      // (round)
+      if (road(p[0], p[1]) < TK_HALF + 1 || lane(p[0], p[1]) < 4.8 + 1) bad = true;
+    }
+    if (bad) out.markOnRoad.push(o.mesh + "@" + Math.round(line.s[G.near(o.x, o.z).i]));
+  });
+  if (G.water) {
+    for (var i = 0; i < line.n; i++) for (var k = -1; k <= 1; k += 2) { var e = G.at(i, k * (TK_HALF + 0.5), 0); if (G.water(e[0], e[2]) < 0) out.wetRoad++; }
+    lanes.forEach(function (l) { for (var i = 0; i < l.x.length; i++) if (G.water(l.x[i], l.z[i]) < 0) out.wetRoad++; });
+    houses.forEach(function (b) { b.r.forEach(function (p) { if (G.water(p[0], p[1]) < 0) out.wetHouse++; }); });
+    for (var c = 0; c < G.verts.length; c += TK_CORNER) if (G.verts[c + 12] > 1.5 && (road(G.verts[c], G.verts[c + 2]) < TK_HALF + 1 || lane(G.verts[c], G.verts[c + 2]) < 4.8 + 1)) out.wetCorner++;
   }
   // how near the road the nearest tower stands (glass_*, flat_b)
   out.near = Math.min.apply(null, houses.filter(function (b) { return /^(glass_|flat_b)/.test(b.o.mesh); }).map(function (b) { return road(b.o.x, b.o.z); }).concat([1e9]));
@@ -218,11 +253,11 @@ class Made(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.city = {**setting_for("Monte Carlo"), "light": "night"}
-        cls.got = circle([cls.city, setting_for("Sakhir"), setting_for("Miami"), setting_for("Jeddah")])
+        cls.city = {**bare("Monte Carlo"), "light": "night"}
+        cls.got = circle([cls.city, bare("Sakhir"), bare("Miami"), bare("Jeddah")])
         race = circle_race()
         track = json.dumps(build_track(race, FakeClient(race)))
-        cls.hill = json.loads(run_node(_js(_HILL.replace("__TRACK__", track).replace("__CITY__", json.dumps(setting_for("Monte Carlo"))))))
+        cls.hill = json.loads(run_node(_js(_HILL.replace("__TRACK__", track).replace("__CITY__", json.dumps(bare("Monte Carlo"))))))
 
     def check_streets(self, o):
         self.assertGreater(o["buildings"], 50)
@@ -299,7 +334,7 @@ class Real(unittest.TestCase):
     def test_real_circuits(self):
         client = CacheOnly(cache_dir=ROOT / "data")
         found = 0
-        for place in ("Monaco", "Baku", "Jeddah", "Singapore", "Las Vegas", "Sakhir", "Lusail", "Yas Marina"):
+        for place in ("Monaco", "Baku", "Jeddah", "Singapore", "Las Vegas", "Sakhir", "Lusail", "Yas Marina", "Suzuka"):
             with self.subTest(place=place):
                 try:
                     race = load_race(2024, place, client)
@@ -308,9 +343,14 @@ class Real(unittest.TestCase):
                     continue
                 found += 1
                 setting = setting_for(str(race.session.get("circuit_short_name") or ""))
-                self.assertIn(setting["around"], ("city", "desert"))
                 case = _REAL.replace("__TRACK__", json.dumps(track)).replace("__SETTING__", json.dumps(setting))
                 o = json.loads(run_node(_js(case)))["real"]
+                self.assertEqual((o["markOnRoad"], o["wetRoad"], o["wetHouse"], o["wetCorner"]), ([], 0, 0, 0))
+                self.assertEqual(o["marks"] > 0, bool(setting["marks"]))
+                if any(m.get("mesh") == "tunnel" for m in setting["marks"]):
+                    self.assertGreater(o["tunnelWall"], 6.5 + 0.1)      # the tunnel's walls clear of the road
+                if setting["around"] == "country":
+                    continue
                 self.assertEqual((o["onRoad"], o["onLane"], o["inPit"], o["touching"]), (0, 0, 0, 0), o)
                 self.assertEqual((o["floating"], o["buried"], o["hidden"]), (0, 0, 0), o)
                 self.assertLessEqual(o["buildings"], 1500)
@@ -357,6 +397,18 @@ class Sizes(unittest.TestCase):
                     self.assertAlmostEqual(reach, max(0, hi[0]), delta=0.6)           # reach in front
                     if table == "TK_BUILDINGS":
                         self.assertAlmostEqual(size[2], hi[1], delta=0.1 * size[2])  # height
+
+    def test_the_landmarks_match_their_models(self):
+        meshes = _world_meshes()
+        marks = _table("TK_MARKS")
+        used = {m.get("mesh") for c in SETTINGS for m in setting_for(c)["marks"]} | {m.get("tower") for c in SETTINGS for m in setting_for(c)["marks"]}
+        self.assertLessEqual(used - {None}, set(marks))      # every landmark used has a footprint
+        for name, box in marks.items():
+            with self.subTest(mesh=name):
+                self.assertIn(name, meshes)
+                lo, hi = meshes[name]["lods"][0]["min"], meshes[name]["lods"][0]["max"]
+                for got, want in zip(box, (lo[0], hi[0], lo[2], hi[2])):
+                    self.assertAlmostEqual(got, want, delta=0.6)
 
     def test_every_setting_has_its_buildings(self):
         names = set(_table("TK_BUILDINGS"))
