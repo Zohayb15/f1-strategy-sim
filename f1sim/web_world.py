@@ -177,7 +177,7 @@ WORLD_JS = r"""
     G.edge = edge; G.wide = wide; G.deck = deck; G.brake = brake; G.kerb = kerb; G.soft = soft; G.hard = hard;
 
     // ---- the land: a net that is fine near the track and coarse far away
-    var hiy = Math.max.apply(null, line.y), hills = 5 + 0.3 * (hiy - Math.min.apply(null, line.y));
+    var hiy = Math.max.apply(null, line.y), loy = Math.min.apply(null, line.y), hills = 5 + 0.3 * (hiy - loy);
     function net(v) {                    // the places of its lines across one direction
       var lo = Math.min.apply(null, v) - 160, hi = Math.max.apply(null, v) + 160, m = Math.ceil((hi - lo) / 22), o = [], q, g;
       for (q = 0; q <= m; q++) o.push(lo + (hi - lo) * q / m);
@@ -201,7 +201,7 @@ WORLD_JS = r"""
       if (walls) lift *= 1 - 0.7 * walls;
       if (desert) { var ridge = 1 - Math.abs(2 * tkNoise(gx / 55 + 2.2 * tkNoise(gz / 170, gx / 170), gz / 140 + 7) - 1); lift = lift * 0.5 + 3.2 * ridge * ridge * tkStep(45, 160, d); }
       land[j * W + i] = Math.min(sum / wt, low) - 0.35 - 0.75 * (1 - tkStep(36, 60, Math.min(d, l.d + 14))) + lift;
-      if (sea) land[j * W + i] += (Math.min.apply(null, line.y) - 1.5 - land[j * W + i]) * sea(gx, gz);      // flat, a little below the road
+      if (sea) land[j * W + i] += (loy - 1.5 - land[j * W + i]) * sea(gx, gz);      // flat, a little below the road
     }
     function find(a, v) { var lo = 0, hi = a.length - 2; while (lo < hi) { var m = (lo + hi + 1) >> 1; if (a[m] <= v) lo = m; else hi = m - 1; } return lo; }
     function landAt(x, z) {
