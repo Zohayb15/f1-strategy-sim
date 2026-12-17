@@ -3,6 +3,7 @@
     blender --background --factory-startup --python tools/blender/world.py
     ... -- --only garage,crew_gun     rebuild some meshes and keep the rest of the file
     ... -- --only none --pictures prop,team,cut,mesh,ground     only some pictures
+    ... -- --only old_a,palm --pictures facade,palm,sand          the city's and the desert's
 """
 
 import argparse
@@ -21,16 +22,19 @@ import numpy as np
 import tkm
 import world_atlas
 import world_cut
+import world_facade
 import world_ground
 import world_kit
 import world_paint
+from world_city import CITY
 from world_crew import CREW
+from world_desert import DESERT, paint_palm
 from world_pit import PITS
 from world_track import CIRCUIT
 from world_trees import TREES
 
 OUT = os.path.normpath(os.path.join(HERE, "..", "..", "f1sim", "assets"))
-PROPS = {**PITS, **CREW, **CIRCUIT, **TREES}
+PROPS = {**PITS, **CREW, **CIRCUIT, **TREES, **CITY, **DESERT}
 
 MATERIALS = {
     "prop": {"kind": "solid", "albedo": "world_prop.webp", "normal": "world_prop_n.webp", "orm": "world_prop_orm.webp",
@@ -64,6 +68,17 @@ MATERIALS = {
     "exit_blue": {"kind": "light", "color": [0.15, 0.4, 1], "glow": 3},
     "decal:logo_garage": {"kind": "decal"}, "decal:number_garage": {"kind": "decal"},
 }
+MATERIALS.update({
+    # the city and the desert (FORMAT.md): walls with windows, lit shops and signs, palms and railings
+    "neon": {"kind": "light", "color": [1, 0.97, 0.9], "glow": 2.2},
+    "frond": {"kind": "cutout", "albedo": "world_palm.webp", "doubleSided": True, "rough": 0.75},
+    "railing": {"kind": "cutout", "albedo": "world_palm.webp", "doubleSided": True, "rough": 0.55, "metal": 0.3},
+    "trunk": {"kind": "solid", "albedo": "world_palm.webp", "rough": 0.9},
+})
+for name, f in world_facade.FACADES.items():
+    MATERIALS["facade_" + name] = {"kind": "facade", "albedo": f"world_facade_{name}.webp", "cells": list(f["cells"]),
+                                   "repeat": [round(1 / f["tile"][0], 6), round(1 / f["tile"][1], 6)],
+                                   "rough": 0.25 if name == "glass" else 0.8}
 for i in range(1, 6):
     MATERIALS[f"start_{i}"] = {"kind": "light", "color": [1, 0.05, 0.03], "glow": 4}
 for name, (_, size, rough, _, _) in world_ground.GROUND.items():
@@ -81,7 +96,7 @@ def build(name):
         anchors.update(kit.anchors if lod == 0 else {})
         mesh = kit.finish(ORDER)
         if shade is not None:
-            world_kit.shade(mesh, repeat=length, skip=("leaf", "crowd", "fence", "tree_far", "glass"), **shade)
+            world_kit.shade(mesh, **{"repeat": length, "skip": ("leaf", "crowd", "fence", "tree_far", "glass", "frond", "railing"), **shade})
         if after:
             after(mesh)
         out.append(world_kit.parts(mesh))
@@ -130,8 +145,15 @@ def pictures(out, which):
         save("cut", world_cut.paint_cut(), 72)
     if "mesh" in which:
         save("mesh", world_cut.paint_mesh(), 90)
-    if "ground" in which:
+    if "facade" in which:
+        for name in world_facade.FACADES:
+            save("facade_" + name, world_facade.paint(name), 80)
+    if "palm" in which:
+        save("palm", paint_palm(), 75)
+    if "ground" in which or "sand" in which:
         for name, (_, _, _, qa, qn) in world_ground.GROUND.items():
+            if "ground" not in which and name != "sand":
+                continue
             a, n = world_ground.paint(name)
             save(name, a, qa), save(name + "_n", n, qn)
     for name, size in sizes.items():
@@ -162,7 +184,7 @@ def main():
     tkm.write(path, meshes, MATERIALS)
     raw, packed = add_header(path, {})
     print(f"world.tkm: {len(meshes)} meshes, {raw / 1e6:.2f} MB, {packed / 1e6:.2f} MB gzipped")
-    which = [w for w in a.pictures.split(",") if w] if a.only or a.pictures else ["prop", "team", "cut", "mesh", "ground"]
+    which = [w for w in a.pictures.split(",") if w] if a.only or a.pictures else ["prop", "team", "cut", "mesh", "ground", "facade", "palm"]
     pictures(a.out, which)
     files = [f for f in os.listdir(a.out) if f.startswith("world_") and f.endswith(".webp")]
     print(f"pictures: {len(files)}, {sum(os.path.getsize(os.path.join(a.out, f)) for f in files) / 1e6:.2f} MB")
