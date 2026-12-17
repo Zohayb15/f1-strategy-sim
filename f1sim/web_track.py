@@ -765,14 +765,14 @@ _TRACK_JS = r"""
   // hang between the kerb and the wall, where no building stands.
   function tkCams(line, bend, setting) {
     if (line.cams) return line.cams;
-    var cams = line.cams = [], count = Math.max(4, Math.round(line.length / 320)), n = line.n, city = !!setting && setting.around === "city", sand = !!setting && setting.around === "desert";
+    var cams = line.cams = [], count = Math.max(4, Math.round(line.length / (setting && setting.around === "desert" ? 220 : 320))), n = line.n, city = !!setting && setting.around === "city", sand = !!setting && setting.around === "desert";
     // a tunnel (tkMarks) has its own cameras: low inside against its closed wall (its right, the -x of the
     // model; the columns are on its left), every 40 m, each filming the cars as they draw away down it towards
     // the bright exit, and one past its exit looking back in; none looks down on its roof
     var marked = tkMarks(line, setting), tunnels = marked.tunnels.concat(marked.across);      // (and none in a landmark across the road)
     function under(s, a, b) { return tunnels.some(function (t) { var f = (s - t[0] + a + line.length) % line.length; return f <= t[1] - t[0] + a + b; }); }
     function add(q, out) {
-      var sd = bend[q] > 0 ? -1 : 1, up = city ? 20 : sand ? 10 : 4.5;      // (in the desert, high over the wide run-off and its fence)
+      var sd = bend[q] > 0 ? -1 : 1, up = city ? 20 : sand ? 7 : 4.5;      // (in the desert, over the wide run-off and its fence)
       if (city) out = TK_HALF + 1.6;
       if (under(line.s[q], 30, 50)) return;
       var m = [line.x[q] - line.hz[q] * sd * out, line.y[q] + up, line.z[q] + line.hx[q] * sd * out, line.s[q], []]; look(m); cams.push(m);
@@ -794,6 +794,16 @@ _TRACK_JS = r"""
     marked.items.forEach(function (c) {
       if (c.camera !== "low") return;
       var e = TK_HALF + 1.6, m, p, q, s;
+      if (c.across) {                    // across the road from "side", "off" metres out (less where another road is
+        p = tkAt(line, c.at * line.length); s = p.s; var sa = c.side === "left" ? -1 : 1, o;      // nearer), "up" metres up
+        for (o = c.off; o > TK_HALF + 3; o -= 1) {
+          var ax = p.x - p.hz * sa * o, az = p.z + p.hx * sa * o, clear = true;
+          for (var j = 0; j < n && clear; j += 2) if (tkFar(line.x[j] - ax, line.z[j] - az) < TK_HALF + 3) clear = false;
+          if (clear) break;
+        }
+        m = [p.x - p.hz * sa * o, p.y + c.up, p.z + p.hx * sa * o, s + 40, []]; m.cover = [s - c.span, s + c.span]; cams.push(m);
+        return;
+      }
       if (!c.toward) {
         p = tkAt(line, c.at * line.length); s = p.s === undefined ? c.at * line.length : p.s; var sg = c.side === "left" ? -1 : 1;
         m = [p.x - p.hz * sg * e, p.y + 2.6, p.z + p.hx * sg * e, s - c.back / 2 + 40, []]; m.cover = [s - c.back, s - 30]; cams.push(m);
@@ -820,10 +830,18 @@ _TRACK_JS = r"""
       if (!best) return;
       m = [best[1], best[2], best[3], best[4] + 40, []]; m.cover = [best[4] - 50, best[4] + 30]; m.aim = c.toward; m.target = [tx, tz]; cams.push(m);
     });
+    marked.across.forEach(function (a) {   // under a landmark across the road: one camera past its far end, looking back through it
+      var p = tkAt(line, a[1] + 5), m = [p.x - p.hz * (TK_HALF + 1.6), p.y + 3, p.z + p.hx * (TK_HALF + 1.6), a[1] + 5, []];
+      m.cover = [a[0] - 20, a[1]]; cams.push(m);
+    });
     cams.around = line.length; cams.line = line;
+    cams.frame = sand ? 8.5 : 13;        // how many metres high its picture is at the car (in the desert tighter: less sand in front)
     cams.at = function (s) { return Math.floor(tkBack(line, 0, -s) * n) % n; };       // the line's point at metre s
     cams.forEach(function (m) {          // a tunnel's cameras film only their own stretch: elsewhere the car is hidden
       if (m.cover) for (var i = 0; i < n; i++) { var f = (line.s[i] - m.cover[0] + 2 * line.length) % line.length; m[4][i] = f > m.cover[1] - m.cover[0]; }
+      else marked.across.forEach(function (a) {      // the others do not see under a landmark across the road
+        for (var i = 0; i < n; i++) { var f = (line.s[i] - a[0] + 2 * line.length) % line.length; if (f <= a[1] - a[0]) m[4][i] = true; }
+      });
     });
     function apart(a, b) { var d = Math.abs(a - b); return Math.min(d, line.length - d); }
     var hilly = Math.max.apply(null, line.y) - Math.min.apply(null, line.y) > 6;
@@ -875,7 +893,7 @@ _TRACK_JS = r"""
       // the nearest one along the road: one beside another stretch may have a stand or a hill in between
       var best = null, d0 = 1e12, at = cams.at(p.place);
       cams.forEach(function (m) { var d = Math.abs(m[3] - p.place - 40) % cams.around; d = Math.min(d, cams.around - d) + (m[4][at] ? cams.around : m.cover ? -cams.around : 0); if (d < d0) { d0 = d; best = m; } });
-      return {eye: best, to: [p.x, y + 0.6, p.z], fov: Math.max(0.09, Math.min(0.95, 13 / Math.max(tkFar(best[0] - p.x, best[2] - p.z), 10))), fog: 0.0004};
+      return {eye: best, to: [p.x, y + 0.6, p.z], fov: Math.max(0.09, Math.min(0.95, (cams.frame || 13) / Math.max(tkFar(best[0] - p.x, best[2] - p.z), 10))), fog: 0.0004};
     }
     var c = tkChaseAim(p, box), up = tkClear(cams && cams.line, p, c.from), u = Math.min(0.5, up / 10);
     // risen over something, it looks down a little nearer the car, so that the car stays in the picture
