@@ -185,7 +185,7 @@ python -m f1sim.web 2024 Monza --html monza.html
 python -m f1sim.web 2024 all --html 2024.html
 ```
 
-For 2024 that is all 24 races in under 8 MB (7,375,360 bytes). Montréal, Silverstone and São Paulo were wet, which the dry model cannot simulate, so the wet-race model runs them (see [Wet races](#wet-races)), with the same page and script, marked "(wet)" in the menu. A wet race that the wet-race model cannot simulate either stays greyed out, with the reason under "About this page"; in 2024 there is none. Choosing a race loads the page again on it, which takes a few seconds, and keeps the view you had; a link such as `2024.html#race=suzuka` opens on that race. The first run downloads the races that are not cached yet, so give it some minutes; after that it takes about two.
+For 2024 that is all 24 races in under 8 MB (7,375,167 bytes). Montréal, Silverstone and São Paulo were wet, which the dry model cannot simulate, so the wet-race model runs them (see [Wet races](#wet-races)), with the same page and script, marked "(wet)" in the menu. A wet race that the wet-race model cannot simulate either stays greyed out, with the reason under "About this page"; in 2024 there is none. Choosing a race loads the page again on it, which takes a few seconds, and keeps the view you had; a link such as `2024.html#race=suzuka` opens on that race. The first run downloads the races that are not cached yet, so give it some minutes; after that it takes about two.
 
 **Run the tests** (615, offline; the ones that run the pages' JavaScript are skipped without `node`):
 

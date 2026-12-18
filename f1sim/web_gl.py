@@ -1077,8 +1077,7 @@ _GL_JS = r"""
   // ({eye, to, fov, still: true for a camera that stands still, lamps: {material: share of its
   // light, 0 to 1}}). focus is the car it follows;
   // live is true while playing: then slow pictures are made cheaper (fewer dots, nearer scenery, no glow or
-  // blur, plainer and fewer shadows), unless paint.steady is true (or window.TK_STEADY), as for a capture
-  // taken frame by frame: that always gets full quality. paint.level says which step the last picture had.
+  // blur, plainer and fewer shadows). paint.level says which step the last picture had.
   // It gives the view's matrix.
   // teams: the livery's teams, for the garages. setting: where the circuit lies (f1sim.web_setting), or nothing.
   async function tkGL(canvas, line, lanes, bend, kmh, teams, plan, setting) {
@@ -1644,14 +1643,13 @@ _GL_JS = r"""
     if (gone) return null;
 
     // the page's own clock (seconds of the race) for what moves on its own: water, lit skins; it stands still
-    // while paused, and a capture taken frame by frame repeats exactly. (The track view gives it as cam.t; the
+    // while paused, so the same moment always looks the same. (The track view gives it as cam.t; the
     // slider is for a caller that does not.)
     var slider = document.getElementById("tk-time");
     paint.eye = things.body.anchors.eye;      // the driver's eyes, for the onboard camera
     return paint;
     function clock(cam) { return (cam.t !== undefined ? +cam.t : slider ? +slider.value : 0) % 3600 || 0; }
     function paint(box, cam, cars, focus, live, now) {
-      live = live && !paint.steady && !window.TK_STEADY;
       if (live && box[0] === 0) measure(now);
       if (box[0] === 0) speed.frame++;
       paint.level = !live ? 0 : window.TK_STEP >= 0 && window.TK_STEP < STEPS.length ? window.TK_STEP | 0 : speed.level;     // TK_STEP: to try one step
